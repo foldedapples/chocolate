@@ -1,4 +1,6 @@
 /target
+# The standalone tools build in their own folders.
+/tools/*/target/
 **/*.rs.bk
 
 

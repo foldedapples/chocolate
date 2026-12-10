@@ -24,6 +24,16 @@ cap (30, 40 or 60), the streaming and card memory budgets, and the cache and
 data folders. Leave a value empty for the default. A LARP_* environment
 variable set outside the scripts wins over options.ini, and the script says so.
 
+Anything typed after series-x.cmd or series-s.cmd is passed to the game
+unchanged, after the runner's own options.
+
+Slow frames: set LARP_TIMINGS=1 before starting, and every 5 seconds the
+window prints a "timings" line: the CPU's time preparing each frame, the
+graphics card's idle time, waits for shaders being built, streaming waits
+and card memory use. Off by default; when off it costs one check per place.
+  set LARP_TIMINGS=1
+  series-x.cmd
+
 Where your files are
 --------------------
   data\     saves and the game's settings

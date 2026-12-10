@@ -62,9 +62,44 @@ no second GPU.
 | Budget validation, `LARP_UPSCALER=0` consistency, dstorage cap warning, effective-settings block | — (found by audit) | ✅ bad `--stream-budget` / `--card-budget` rejected; settings block printed | launcher-started run: compare its block with a direct run |
 | DirectStorage: a file handle per worker | larpcity/larp#3951 (b624246, e06f3d4, 9f3c31b, 9967897) | ✅ 3 upstream tests pass; synthetic read benchmark (below) | diag-build dstorage report: read ms per request, Submit→status p99, traversal hitches on city-drive |
 | Small-card headroom (512 MB under a budget below 7,680 MB) and shared-memory use in the memory line | Darner `smallcard.rs` @ f8a651e (guard only; Series S switch not ported) | ✅ 4 unit tests | 6–8 GB card: shared use, kept-texture drops, frame times, screenshots/motion A/B with `LARP_SMALL_CARD_HEADROOM_MB=0` |
-| Root constants sent by changed span; `RootConstantsPart` count; `LARP_ROOT_CONSTANTS_WHOLE=1` off switch | VODKA `9ac7af7` (skuza-oss) | ✅ 3 unit tests (10,000 randomized partial sends leave the list holding the new block); larp-gpu, larp-core, larp-hle suites pass; no clippy findings in the change | CPU busy and submit zones with and without the switch; screenshots/motion (BENCHMARKING.md) |
+| Root constants sent by changed span; `RootConstantsPart` count; `LARP_ROOT_CONSTANTS_WHOLE=1` off switch | VODKA `9ac7af7` (skuza-oss) | ✅ 3 unit tests (10,000 randomized partial sends leave the list holding the new block); larp-gpu, larp-core, larp-hle suites pass; no clippy findings in the change; CPU cost on a real D3D12 list (below) | CPU busy and submit zones with and without the switch; screenshots/motion (BENCHMARKING.md) |
 | Build id in the exe, `BUILD.txt` and the zip checks | written here; VODKA v0.4.14's stale exe as the lesson | ✅ see the FULL zip table | — |
 | Frame cap: VODKA's sleep + 1.5 ms spin | VODKA `f57e5a4` / MiniXS #482 | measured only (`tools/pacing-bench`, VODKA.md); **not adopted** | in-game A/B at 30/40/60 on a 6-core CPU |
+| Opt-in timings line, `LARP_TIMINGS=1`: CPU prep, GPU idle, pipeline waits, archive queue waits, VRAM (BENCHMARKING.md) | written here | ✅ 2 unit tests; release build; off by default (one flag load per place, none per draw) | read the line on city-drive; check it against PresentMon `CPUBusy`/`GPUBusy` |
+| `dstorage-stats` lines at info, so a release build prints them | found in review | ✅ builds with `--features larp-hle/dstorage-stats` | the report in a release run |
+| Setup and packaging fixes: `--version` read through Process (PowerShell 5.1 made the exe's stderr note fatal), VC++ check first, title arguments through `CHOCOLATE_TITLE_ARGS`, relative paths, build variables restored | found in review | ✅ `-NoAgility` package with relative `-OutDir`; extracted to a path with spaces; configure; `series-x.cmd -- -windowed "two words" -Debug -- tail` reaches the runner as 5 arguments; relative `cache_dir` lands in the install folder | AmericasLauncher install of a zip with `bin\D3D12` |
+
+### CPU cost of root constants, whole vs changed span (not in game)
+
+`tools/rootconst-bench`: one direct command list on the RTX 3060 (NVIDIA driver 616.56), a root
+signature with one block of 8–60 constants, 20,000 sets per trial, median of 9 trials. Each set
+changes `changed` words starting at `at`. "Whole" is stock: an equal block is skipped, and a
+changed one is sent whole. "Span" is the port: compare, copy the span, send words `lo..=hi`.
+Two runs agreed within a few percent; this is the second.
+
+| Words | Changed | At | Whole ns | Span ns | Saved |
+|---|---|---|---|---|---|
+| 8 | 1 | 4 | 21.7 | 12.6 | 42% |
+| 8 | 4 | 0 | 22.2 | 16.3 | 27% |
+| 8 | 8 | 0 | 20.6 | 19.1 | 7% |
+| 16 | 1 | 8 | 32.3 | 16.0 | 50% |
+| 16 | 8 | 4 | 30.3 | 21.0 | 31% |
+| 16 | 16 | 0 | 31.4 | 30.2 | 4% |
+| 32 | 1 | 16 | 48.6 | 20.4 | 58% |
+| 32 | 16 | 8 | 49.0 | 35.1 | 28% |
+| 32 | 32 | 0 | 49.5 | 48.0 | 3% |
+| 60 | 1 | 30 | 97.6 | 28.6 | 71% |
+| 60 | 4 | 0 | 98.3 | 32.8 | 67% |
+| 60 | 30 | 15 | 102.0 | 74.6 | 27% |
+| 60 | 60 | 0 | 98.2 | 96.4 | 2% |
+
+What this shows:
+- The span is never slower here, even when every word changes.
+- The gain is 10–70 ns per changed block. That matters only in proportion to blocks per frame:
+  10,000 partly changed blocks of 32 words would save about 0.3 ms per frame. The diagnostics
+  build's table-fill line gives the real count ("blocks of constants N (M of them sent in part)").
+- It measures the CPU only. The GPU front end reads a shorter command stream too; that needs a
+  game run.
 
 ### Synthetic check of the #3951 port (not in game)
 

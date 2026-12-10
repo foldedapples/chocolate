@@ -122,7 +122,29 @@ Any difference is a launcher override; resolve it before you compare FPS.
 
 ## Finding the cause of slow frames
 
-Use Chocolate's own diagnostics build, which has frame reports and stall logs:
+### First: the opt-in timings line (any build, `LARP_TIMINGS=1`)
+
+A plain release build (the FULL zip's `chocolate.exe`) prints one more line every 5 s, next to
+the frame line, when `LARP_TIMINGS=1` is set (`crates/larp-gpu/src/timings.rs`). Unset or `0`, the
+places it reads cost one load of a flag and a branch each: a pipeline wait, a storage request, a
+texture placement and the once-a-second report. None of these runs per draw.
+
+| Asked for | Where in the log | Read it as |
+|---|---|---|
+| CPU frame prep | `timings ... CPU prep X ms, waiting for the GPU Y ms` | X near the frame time: the CPU side limits |
+| GPU idle time | `GPU with nothing queued Z ms (W ms of it behind our CPU)` | W large: the card waits for our submissions |
+| Pipeline compile stalls | `pipeline waits N (... ms in all, worst ...)`, `draws dropped without a pipeline` | waits in a warm run: the pipeline list is incomplete |
+| Archive queue waits | `archive queue waits: N requests, mean ... ms, worst ...` | high mean with traversal hitches: streaming is behind |
+| VRAM eviction | `VRAM: used of budget MB, ... MB of the PC's memory used by the card; kept textures dropped, placed past target` | PC memory growing, or drops: over budget |
+| Presentation timing | `times between presents ...` (every run, no switch needed) | p99 and the change from one frame to the next |
+
+Set it for one run from the install folder:
+
+```powershell
+$env:LARP_TIMINGS = '1'; .\series-x.cmd; Remove-Item Env:\LARP_TIMINGS
+```
+
+Then, for detail, use Chocolate's own diagnostics build, which has frame reports and stall logs:
 
 ```powershell
 Set-Location C:\src\chocolate
@@ -151,7 +173,11 @@ rates of 1000, 4000 and 8000 Hz, and with a pad being unplugged and plugged back
 
 ### DirectStorage handles (#3951 port)
 
-The dstorage report exists only in diagnostics builds. Build that, plus stock as the "before":
+`LARP_TIMINGS=1` gives the queue wait in any build. The full dstorage report (read, inflate,
+unpack, write and store ms per request; Submit-to-status waits; file readers opened) needs a
+build with it. In a release build use `--features larp-hle/dstorage-stats`. Before 2026-12-10 that
+feature's lines were logged below info and a release build dropped them; they are now at info.
+Or build diagnostics builds of both, with stock as the "before":
 
 ```powershell
 Set-Location C:\src\chocolate;   cargo build --profile diag -p chocolate --features diagnostics
@@ -179,10 +205,11 @@ Set-Location C:\src\chocolate\tools\dstorage-readbench; cargo build --release
 
 ### Small-card headroom (Darner smallcard port)
 
-On a card with 8 GB or less, run the same route twice: once as shipped, once with
-`LARP_SMALL_CARD_HEADROOM_MB=0`. Compare:
+On a card with 8 GB or less, run the same route twice with `LARP_TIMINGS=1`: once as shipped,
+once with `LARP_SMALL_CARD_HEADROOM_MB=0`. Compare:
 - frame times;
-- the memory line: `the PC's shared memory in use`, and `kept textures dropped`;
+- the timings line's VRAM part (the PC's memory used by the card, kept textures dropped, placed
+  past target), or in a diagnostics build the memory line;
 - screenshots and motion, looking for pop-in.
 
 Keep the console option and every quality setting identical.
@@ -199,6 +226,15 @@ Then look at the `submit: sweep` zone's share of frame time on the city-drive an
 routes. Port #3986 only if that zone shows up in slow frames.
 
 ### Root constants sent by changed span (VODKA `9ac7af7` port)
+
+Without the game, `tools/rootconst-bench` times both on a real D3D12 list (MATRICES.md):
+
+```powershell
+Set-Location C:\src\chocolate\tools\rootconst-bench; cargo build --release
+.\target\release\rootconst-bench.exe 20000
+```
+
+In game:
 
 The diagnostics build's table-fill line now reports "blocks of constants N (M of them sent in
 part)". On city-drive and camera-turns, compare `CPUBusy` and the Tracy submit zones with and

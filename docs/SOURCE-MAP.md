@@ -99,6 +99,14 @@ Each port is one commit, cherry-picked from the commit above where possible, car
 | 7 | 11 | aiming and effects stalls | frame-time spikes while aiming |
 | avoid | auto stream budget, Series S auto-switch, `DARNER_PACE`, mip bias, native 1440p | each changes quality or what the comparison measures | — |
 
+A release build with `LARP_TIMINGS=1` (BENCHMARKING.md) answers most "measure first" cells
+without a special build:
+- `pipeline waits` and `draws dropped without a pipeline` while turning: port 4, then 5 + 9;
+- `archive queue waits`: port 6;
+- `GPU with nothing queued ... behind our CPU` together with a high `CPU prep`: port 3. Confirm
+  it in Tracy (`submit: sweep`) before porting;
+- the VRAM part: ports 7 and 8.
+
 ## Dual-GPU (experimental, not started)
 
 - Darner's `adapter.rs` only chooses which GPU renders.

@@ -10,6 +10,10 @@ use std::path::{Component, Path, PathBuf};
 /// Marker file at the root of the source tree.
 pub const ROOT_MARKER: &str = ".larp-root";
 
+/// Folder under `%LOCALAPPDATA%` for this fork's cache and data, kept apart
+/// from stock larp, Darner and LarpCity so the runners never share a cache.
+pub const USER_DIR_NAME: &str = "kestrel";
+
 /// The source tree this binary was compiled from.
 fn compiled_workspace_root() -> PathBuf {
     // crates/larp-core -> workspace root

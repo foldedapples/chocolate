@@ -1,7 +1,7 @@
-# larp
+# Kestrel
 
-A modified version of [VIctory](https://github.com/Marvisak/VIctory), a
-compatibility layer that runs an Xbox Series title natively on Windows from
+A fork of [CNF Larp](https://github.com/larpcity/larp) (itself a modified version of [VIctory](https://github.com/Marvisak/VIctory), a
+compatibility layer) that runs an Xbox Series title natively on Windows from
 files the user supplies.
 
 **This repository contains no game files, code or assets.** You need your own
@@ -24,9 +24,18 @@ C++17 compiler, and `dxc` (the one `DXC` names, else the newest of the Windows
 Kits, else `dxc` on the path).
 
 ```powershell
-cargo build --release -p larp
-target\release\larp.exe run <game dir>\<the title's exe> --execute
+cargo build --release -p kestrel
+target\release\kestrel.exe run <game dir>\<the title's exe> --execute
 ```
+
+## Fork identity
+
+- Executable: `kestrel.exe`. Window class: `kestrel`.
+- Cache and data: `%LOCALAPPDATA%\kestrel\cache` and `\data` (override
+  with `LARP_CACHE_DIR` / `LARP_DATA_DIR`), separate from stock larp's
+  `%LOCALAPPDATA%\larp`.
+- `LARP_*` environment variables are kept for launcher compatibility.
+- See [NOTICE.md](NOTICE.md) for upstream attribution and pinned commits.
 
 ## License
 

@@ -1,0 +1,25 @@
+# Notices
+
+Kestrel is a fork of **CNF Larp** (github.com/larpcity/larp), imported at tag
+`v1c2a608-stock-original`, commit `85b5b41a99d7685823ce43854b5f524f3109f536`
+("Initial import of larp source (commit 1c2a608, GPL-3.0-or-later)").
+
+Upstream lineage and licences, all preserved:
+
+- **VIctory** (github.com/Marvisak/VIctory) by Marvisak and contributors,
+  GPL-3.0-or-later: the base of larp and of this fork.
+- **larp / CNF Larp** (github.com/larpcity/larp) and its contributors,
+  GPL-3.0-or-later.
+- **XCL** (github.com/ivall/xcl), GPL-2.0-only, was used by larp as a
+  behavioural reference only; no XCL code is included.
+- **Darner** (github.com/tyr0nsur/Darner), GPL-3.0-or-later. Changes ported
+  from Darner are separate commits whose messages carry an
+  `Ported-from: tyr0nsur/Darner@<commit> <path>` line and the original
+  author.
+- **LarpCity v1.3.0** (github.com/larpcity/larp, tag `v1.3.0`, commit
+  `f2d29fea48a920b608c2e750d25ebfe06e0288c2`), used as a benchmark and
+  reference; ports carry `Ported-from: larpcity/larp@<commit> <path>`.
+
+The internal crate names (`larp-core`, `larp-gpu`, ...) and the `LARP_*`
+environment variables are kept on purpose: they keep upstream ports
+reviewable as small diffs, and AmericasLauncher's CNF settings keep working.

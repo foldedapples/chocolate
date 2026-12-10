@@ -241,6 +241,10 @@ pub(crate) fn module() -> HleModule {
     }
 }
 
+/// Held by the tests that change the rate, one at a time.
+#[cfg(test)]
+pub(crate) static TEST_RATE: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +263,7 @@ mod tests {
     /// through changes, at about the rate set.
     #[test]
     fn speed_changes_keep_clocks_going_forward() {
+        let _one = TEST_RATE.lock().unwrap_or_else(|e| e.into_inner());
         let mut last = [0u64; CLOCKS];
         let mut check = |label: &str| {
             let mut v = 0i64;

@@ -102,10 +102,10 @@ pub fn writable(keep: &[Range]) -> Vec<Range> {
 /// The title's images: the executable and its DLLs (base, size).
 pub fn title_images() -> Vec<Range> {
     let mut out = Vec::new();
-    if let Some(base) = crate::runtime::main_image() {
-        if let Some(len) = image_size(base as u64) {
-            out.push(Range { start: base as u64, len });
-        }
+    if let Some(base) = crate::runtime::main_image()
+        && let Some(len) = image_size(base as u64)
+    {
+        out.push(Range { start: base as u64, len });
     }
     out
 }

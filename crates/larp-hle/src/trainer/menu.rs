@@ -34,6 +34,8 @@ const REFRESH: Duration = Duration::from_millis(250);
 
 const COLUMNS: u16 = 46;
 const VISIBLE: usize = 14;
+/// The longest value shown on a row.
+const MOST_VALUE: usize = 18;
 /// The most search results listed.
 const LISTED: usize = 500;
 
@@ -576,7 +578,10 @@ fn cheat_item(s: &mut State, i: usize) -> Item {
 fn progress(m: &Menu) -> String {
     let Some(x) = &m.search else { return String::new() };
     let (done, total) = (x.progress.done.load(std::sync::atomic::Ordering::Relaxed), x.progress.total.load(std::sync::atomic::Ordering::Relaxed));
-    if total == 0 { "starting".into() } else { format!("{}%", done * 100 / total) }
+    match (done * 100).checked_div(total) {
+        Some(percent) => format!("{percent}%"),
+        None => "starting".into(),
+    }
 }
 
 fn owner(at: u64) -> String {
@@ -881,7 +886,10 @@ fn panel(s: &mut State) -> Panel {
         row(Band::Head, vec![span(1, "Chocolate", Tone::Rgb(CHOCOLATE)), span(20, "MENU", Tone::Heading)]),
         row(Band::Title, vec![span(1, page.title(), Tone::Heading), span(COLUMNS - 11, "story mode", Tone::Dim)]),
     ];
-    for slot in 0..VISIBLE {
+    // As many rows as the list has, up to VISIBLE (the viewer's are its
+    // bytes).
+    let shown = if page == Page::Viewer { VISIBLE } else { list.len().clamp(1, VISIBLE) };
+    for slot in 0..shown {
         let Some(it) = list.get(top + slot) else {
             if page == Page::Viewer && slot >= 1 {
                 rows.push(hex_row(s.menu.viewer.wrapping_add(((slot - 1) * 8) as u64)));
@@ -895,6 +903,10 @@ fn panel(s: &mut State) -> Panel {
         let mut spans = vec![span(1, it.label.clone(), label_tone)];
         let editing = s.menu.edit.as_ref().filter(|e| selected && e.id == it.id);
         let right = |text: &str| COLUMNS.saturating_sub(text.chars().count() as u16 + 1);
+        // A value leaves the label room: a long one is cut.
+        let fit = |t: &str| {
+            if t.chars().count() > MOST_VALUE { t.chars().take(MOST_VALUE - 1).collect::<String>() + "~" } else { t.to_owned() }
+        };
         match (&it.show, editing) {
             (_, Some(e)) => {
                 let t = format!("[{}_]", e.text);
@@ -905,13 +917,16 @@ fn panel(s: &mut State) -> Panel {
                 let colour = if !usable { UNUSABLE } else if *on { ON } else { OFF };
                 spans.push(span(COLUMNS - 2, DOT, Tone::Rgb(colour)));
             }
-            (Show::Text(t, tone), None) => spans.push(span(right(t), t.clone(), *tone)),
+            (Show::Text(t, tone), None) => {
+                let t = fit(t);
+                spans.push(span(right(&t), t, *tone));
+            }
             (Show::Choice(t), None) => {
-                let t = if selected { format!("< {t} >") } else { t.clone() };
+                let t = if selected { format!("< {} >", fit(t)) } else { fit(t) };
                 spans.push(span(right(&t), t, Tone::Value));
             }
             (Show::Entry(t), None) => {
-                let t = format!("[{t}]");
+                let t = format!("[{}]", fit(t));
                 spans.push(span(right(&t), t, Tone::Value));
             }
             (Show::Opens(t), None) => {
@@ -1048,6 +1063,28 @@ mod tests {
     }
 
     #[test]
+    fn values_and_labels_do_not_overlap() {
+        let mut s = test_state();
+        s.file.cheats[0].name = "A very long name of a cheat that goes on and on".into();
+        s.menu.stack.push(Page::Cheats(cheats::Page::Player));
+        for page in [Page::Main, Page::Cheats(cheats::Page::Player), Page::Settings, Page::Memory, Page::Frozen, Page::Viewer] {
+            s.menu.stack = vec![page];
+            let p = panel(&mut s);
+            for r in &p.rows {
+                let mut end = 0;
+                for sp in &r.spans {
+                    if r.band == Band::Head {
+                        continue;
+                    }
+                    assert!(sp.column as usize >= end, "{page:?}: {:?} overlaps", r.spans);
+                    end = sp.column as usize + sp.text.chars().count();
+                    assert!(end <= COLUMNS as usize, "{page:?}: {sp:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn typing_a_number() {
         let mut s = test_state();
         s.menu.stack.push(Page::Memory);
@@ -1068,7 +1105,7 @@ mod tests {
     #[test]
     fn a_search_from_the_menu() {
         // The value is put somewhere the whole-process search finds it.
-        let haystack = vec![0x5EED_5EEDu32 ^ 0x1357_9BDF; 16];
+        let haystack = [0x5EED_5EEDu32 ^ 0x1357_9BDF; 16];
         let mut s = test_state();
         s.menu.scan_type = 4; // u32
         s.menu.scan_text = (0x5EED_5EEDu32 ^ 0x1357_9BDF).to_string();
@@ -1097,6 +1134,7 @@ mod tests {
     #[ignore = "makes the docs' pictures: CHOCOLATE_MENU_PREVIEW=<folder>"]
     fn previews() {
         let Ok(dir) = std::env::var("CHOCOLATE_MENU_PREVIEW") else { return };
+        let _rate = clock::TEST_RATE.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::path::PathBuf::from(dir);
         let settings = dir.join("settings-preview");
         std::fs::create_dir_all(&settings).unwrap();
@@ -1118,7 +1156,7 @@ mod tests {
         }
         let shots: [(&str, Page, usize, &str); 8] = [
             ("main", Page::Main, 0, ""),
-            ("player", Page::Cheats(cheats::Page::Player), 3, ""),
+            ("player", Page::Cheats(cheats::Page::Player), 4, ""),
             ("vehicle", Page::Cheats(cheats::Page::Vehicle), 1, "Repair vehicle: done."),
             ("world-time", Page::Cheats(cheats::Page::World), 0, "Game speed 0.5x."),
             ("weapons", Page::Cheats(cheats::Page::Weapons), 0, ""),

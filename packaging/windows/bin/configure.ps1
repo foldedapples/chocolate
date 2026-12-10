@@ -18,12 +18,22 @@ if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'chocolate.exe'))) {
     exit 2
 }
 
+# chocolate.exe imports the Visual C++ 2015-2022 runtime (x64); without it
+# Windows refuses to start it ("VCRUNTIME140.dll was not found").
+$sys = [System.Environment]::GetFolderPath('System')
+$vc = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $sys $_)) }
+if ($vc) {
+    Write-Host "WARNING: the Visual C++ 2015-2022 x64 runtime is missing ($($vc -join ', ')); chocolate.exe will not start."
+    Write-Host '         Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe and run configure.cmd again.'
+}
+
 # The exe must be the build BUILD.txt names: a partly extracted update can
-# leave an old exe beside new scripts.
+# leave an old exe beside new scripts. (Not checkable while the exe cannot
+# start for want of the Visual C++ runtime.)
 $buildTxt = Join-Path $root 'BUILD.txt'
-if (Test-Path -LiteralPath $buildTxt) {
+if ((Test-Path -LiteralPath $buildTxt) -and -not $vc) {
     $want = (Select-String -LiteralPath $buildTxt -Pattern '^build-id (\S+)' | Select-Object -First 1)
-    $said = (& (Join-Path $PSScriptRoot 'chocolate.exe') --version 2>$null | Select-Object -Last 1)
+    $said = Get-ChocolateVersion (Join-Path $PSScriptRoot 'chocolate.exe')
     if ($want -and $said -notmatch "\(build $([regex]::Escape($want.Matches[0].Groups[1].Value))\)$") {
         Write-Host "ERROR: bin\chocolate.exe ($said) is not the build BUILD.txt names ($($want.Matches[0].Groups[1].Value)). Extract the whole zip again."
         exit 6
@@ -97,15 +107,6 @@ if (-not $item.PSIsContainer) {
 
 Set-ChocolateOption $options 'game_exe' $exe
 Write-Host "Game: $exe"
-
-# chocolate.exe imports the Visual C++ 2015-2022 runtime (x64); without it
-# Windows refuses to start it ("VCRUNTIME140.dll was not found").
-$sys = [System.Environment]::GetFolderPath('System')
-$vc = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $sys $_)) }
-if ($vc) {
-    Write-Host "WARNING: the Visual C++ 2015-2022 x64 runtime is missing ($($vc -join ', ')); chocolate.exe will not start."
-    Write-Host '         Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe and run configure.cmd again.'
-}
 
 # What is optional and where it goes.
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'shader-replace'))) {

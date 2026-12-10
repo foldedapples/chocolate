@@ -440,7 +440,10 @@ fn effective_settings(
     // default, and every LARP_* variable below.
     let line: Vec<String> = std::env::args().skip(1).collect();
     println!("command line   {}", line.join(" "));
-    let from = |var: &str| if std::env::var_os(var).is_some() { var.to_owned() } else { "default".to_owned() };
+    // As `Config::load` reads them: an empty variable counts as unset.
+    let from = |var: &str| {
+        if std::env::var_os(var).is_some_and(|v| !v.is_empty()) { var.to_owned() } else { "default".to_owned() }
+    };
     println!("cache dir      {} ({})", cfg.cache_dir.display(), from("LARP_CACHE_DIR"));
     println!("data dir       {} ({})", cfg.data_dir.display(), from("LARP_DATA_DIR"));
     println!(

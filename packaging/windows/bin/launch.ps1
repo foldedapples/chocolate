@@ -2,12 +2,11 @@
 # Every setting comes from options.ini (written by configure.cmd) and is
 # printed with where it came from before the runner starts; the runner then
 # prints its own effective settings, including every LARP_* variable.
+# The title's own arguments come in CHOCOLATE_TITLE_ARGS (series-*.cmd sets
+# it to what follows the script's name), split by Windows' rules.
 param(
     [ValidateSet('series-s', 'series-x')]
-    [string]$Console = 'series-x',
-    # Anything after -- goes to the title.
-    [Parameter(ValueFromRemainingArguments = $true)]
-    [string[]]$Rest
+    [string]$Console = 'series-x'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,9 +27,13 @@ if (-not $exe -or -not (Test-Path -LiteralPath $exe)) {
     exit 11
 }
 
+# A folder from options.ini: environment variables expanded, and a relative
+# path taken from this install's folder (not from wherever it was started).
 function Use-Folder([string]$Value, [string]$Default) {
-    if ($Value) { return [System.Environment]::ExpandEnvironmentVariables($Value) }
-    return (Join-Path $root $Default)
+    if (-not $Value) { return (Join-Path $root $Default) }
+    $path = [System.Environment]::ExpandEnvironmentVariables($Value)
+    if (-not [System.IO.Path]::IsPathRooted($path)) { $path = Join-Path $root $path }
+    return $path
 }
 
 # This install's own folders, so nothing is shared with CNF Larp, LarpCity
@@ -89,9 +92,32 @@ if ($o['card_budget']) {
     $runArgs += @('--card-budget', $o['card_budget'])
     Write-Host ("{0,-15}{1} MB (options.ini card_budget)" -f 'card budget', $o['card_budget'])
 }
-if ($Rest) {
-    $title = @($Rest | Where-Object { $_ -ne '--' })
-    if ($title) { $runArgs += @('--') + $title }
+$titleLine = $env:CHOCOLATE_TITLE_ARGS
+Remove-Item Env:\CHOCOLATE_TITLE_ARGS -ErrorAction SilentlyContinue
+if ($titleLine -and $titleLine.Trim()) {
+    Add-Type -Namespace Chocolate -Name Shell -MemberDefinition @'
+[DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern IntPtr CommandLineToArgvW(string line, out int count);
+[DllImport("kernel32.dll")]
+public static extern IntPtr LocalFree(IntPtr mem);
+public static string[] Split(string line) {
+    int n;
+    IntPtr argv = CommandLineToArgvW("x " + line, out n);
+    if (argv == IntPtr.Zero) { return new string[0]; }
+    try {
+        string[] all = new string[n > 0 ? n - 1 : 0];
+        for (int i = 1; i < n; i++) { all[i - 1] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * IntPtr.Size)); }
+        return all;
+    } finally { LocalFree(argv); }
+}
+'@
+    $title = @([Chocolate.Shell]::Split($titleLine))
+    # A leading "--" is only the separator some people type.
+    if ($title.Count -gt 0 -and $title[0] -eq '--') { $title = @($title | Select-Object -Skip 1) }
+    if ($title.Count -gt 0) {
+        $runArgs += @('--') + $title
+        Write-Host ("{0,-15}{1} (typed after the script's name)" -f 'title args', (($title | ForEach-Object { "[$_]" }) -join ' '))
+    }
 }
 
 Write-Host ''

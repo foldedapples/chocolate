@@ -55,8 +55,43 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $triple = 'x86_64-pc-windows-msvc'
 if (-not $OutDir) { $OutDir = Join-Path $repo 'dist' }
 if (-not $TargetDir) { $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' } }
+# Absolute, from where the script was started: .NET calls below (zip,
+# WriteAllLines) do not follow Push-Location.
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+$TargetDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetDir)
+foreach ($p in 'AgilityDir', 'Sdl3') {
+    $v = Get-Variable -Name $p -ValueOnly
+    if ($v) { Set-Variable -Name $p -Value $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($v) }
+}
+# The build's variables are put back afterwards, so a later cargo build in
+# the same window gets neither this build's id nor its flags.
+$savedEnv = @{}
+foreach ($v in 'CARGO_ENCODED_RUSTFLAGS', 'CHOCOLATE_PACKAGE', 'CHOCOLATE_BUILD_ID', 'CARGO_TARGET_DIR') {
+    $savedEnv[$v] = [System.Environment]::GetEnvironmentVariable($v, 'Process')
+}
 
 function Fail([string]$Why) { Write-Host "PACKAGE CHECK FAILED: $Why" -ForegroundColor Red; exit 1 }
+# The last line an exe prints for --version, through Process: under 'Stop',
+# PowerShell 5.1 turns a redirected stderr line into a terminating error,
+# and chocolate.exe notes a D3D12 runtime fallback on stderr.
+function Get-ExeVersion([string]$Exe) {
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $Exe
+    $info.Arguments = '--version'
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($info)
+    $err = $p.StandardError.ReadToEndAsync()
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    [void]$err.Result
+    $lines = @($out -split "`r?`n" | Where-Object { $_.Trim() })
+    if ($lines.Count -eq 0) { return '' }
+    return $lines[-1].Trim()
+}
+
 function Step([string]$What) { Write-Host "== $What" -ForegroundColor Cyan }
 
 Push-Location $repo
@@ -166,7 +201,7 @@ try {
     # The exe must be this build: same version and build id as BUILD.txt.
     # -SkipBuild with an exe from another commit fails here.
     $expected = "chocolate $Version (build $buildId)"
-    $said = (& (Join-Path $bin 'chocolate.exe') --version 2>$null | Select-Object -Last 1)
+    $said = Get-ExeVersion (Join-Path $bin 'chocolate.exe')
     if ($said -ne $expected) { Fail "chocolate.exe --version says '$said', not '$expected' (a stale or foreign exe)" }
     # Only the layout's files: no game files, saves, logs, caches, symbols or settings.
     $allowed = '^(configure\.cmd|series-[sx]\.cmd|SETUP\.txt|BUILD\.txt|LICENSE|NOTICE\.md|bin\\(chocolate\.exe|configure\.ps1|launch\.ps1|options\.ps1|options\.default\.ini|SDL3\.dll|D3D12\\(D3D12Core|d3d12SDKLayers)\.dll|shader-replace\\[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views)))$'
@@ -216,7 +251,7 @@ try {
             $out = Join-Path $probe 'chocolate.exe'
             [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $out)
             if ((Get-FileHash -Algorithm SHA256 $out).Hash.ToLowerInvariant() -ne $exeHash) { Fail 'bin/chocolate.exe in the zip differs from the staged exe' }
-            $said = (& $out --version 2>$null | Select-Object -Last 1)
+            $said = Get-ExeVersion $out
             if ($said -ne $expected) { Fail "the zipped chocolate.exe says '$said', not '$expected'" }
             $listed = ($check.Entries | Where-Object FullName -eq 'BUILD.txt')
             $reader = [System.IO.StreamReader]::new($listed.Open())
@@ -233,5 +268,6 @@ try {
     Write-Host "  SHA-256 $hash"
     Write-Host "  build $buildId, bin\chocolate.exe SHA-256 $exeHash (checked inside the zip)"
 } finally {
+    foreach ($v in $savedEnv.Keys) { [System.Environment]::SetEnvironmentVariable($v, $savedEnv[$v], 'Process') }
     Pop-Location
 }

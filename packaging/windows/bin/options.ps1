@@ -32,3 +32,26 @@ function Set-ChocolateOption([string]$Path, [string]$Key, [string]$Value) {
     if (-not $done) { $lines.Add("$Key=$Value") }
     [System.IO.File]::WriteAllLines($Path, $lines, [System.Text.UTF8Encoding]::new($false))
 }
+
+# The last line chocolate.exe prints for --version, or '' when it does not
+# run. Run through Process, not `&`: under $ErrorActionPreference = 'Stop',
+# Windows PowerShell 5.1 turns any stderr line of a native program whose
+# stderr is redirected into a terminating error, and chocolate.exe writes a
+# note there when it falls back to Windows' own D3D12 runtime.
+function Get-ChocolateVersion([string]$Exe) {
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $Exe
+    $info.Arguments = '--version'
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    try { $p = [System.Diagnostics.Process]::Start($info) } catch { return '' }
+    $err = $p.StandardError.ReadToEndAsync()
+    $out = $p.StandardOutput.ReadToEnd()
+    $p.WaitForExit()
+    [void]$err.Result
+    $lines = @($out -split "`r?`n" | Where-Object { $_.Trim() })
+    if ($lines.Count -eq 0) { return '' }
+    return $lines[-1].Trim()
+}

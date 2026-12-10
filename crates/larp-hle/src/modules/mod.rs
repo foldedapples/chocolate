@@ -58,5 +58,7 @@ pub(crate) fn all() -> Vec<HleModule> {
         waits::module(),
         xmem::module(),
         xsystem::module(),
+        // Chocolate Menu's game speed: the title's clock imports.
+        crate::trainer::clock::module(),
     ]
 }

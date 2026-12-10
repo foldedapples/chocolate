@@ -46,6 +46,15 @@ NVIDIA's or AMD's upscaler files. See `SETUP.txt` in the zip.
 > game cannot start. alpha.3 includes the runtime, and falls back to Windows' own runtime if it
 > is missing, and says so.
 
+## Chocolate Menu
+
+An in-game trainer for story mode, off until you press **F11** (or RB + d-pad left on a pad):
+game speed, a memory search / freeze / viewer, the frame-rate cap and upscaler, and cheats
+defined in a `cheats.toml` file. The cheats need addresses from your copy of the game and ship
+as placeholders. Nothing for online play. See [docs/CHOCOLATE-MENU.md](docs/CHOCOLATE-MENU.md).
+
+<img src="docs/images/chocolate-menu/player.png" alt="Chocolate Menu, Player page" width="640">
+
 ## AmericasLauncher
 
 AmericasLauncher has two ways in. Only the first works today; see

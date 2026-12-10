@@ -321,6 +321,25 @@ fn menu_input(pads: [Option<PadState>; PADS], keys: Vec<KeyState>) -> ([Option<P
     }
 }
 
+/// Chocolate Menu's share of a poll (`crate::trainer`), after the settings
+/// menu's: its key (F11 by default) is never given to the title, and while
+/// the menu is open the title gets pads at rest and no keys.
+fn trainer_input((pads, mut keys): ([Option<PadState>; PADS], Vec<KeyState>)) -> ([Option<PadState>; PADS], Vec<KeyState>) {
+    let held: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    let menu_pads: Vec<crate::trainer::Pad> = pads
+        .iter()
+        .flatten()
+        .map(|p| crate::trainer::Pad { buttons: p.buttons, left_x: p.left_x, left_y: p.left_y })
+        .collect();
+    let anything = !keys.is_empty() || pads.iter().flatten().any(PadState::pressed);
+    let taken = crate::trainer::input(&held, &menu_pads, anything);
+    if taken.all {
+        return (pads.map(|p| p.map(|_| PadState::default())), Vec::new());
+    }
+    keys.retain(|k| k.virtual_key != taken.key || taken.key == 0);
+    (pads, keys)
+}
+
 /// While the layer makes the title's pipelines the title gets pads at
 /// rest and no keys (`larp_gpu::pipeline::holding_input`): it stands at
 /// its menu, and its world starts with a press made after the last
@@ -640,7 +659,7 @@ impl Hub {
         };
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
-        let (pads, keys) = held_at_menu(menu_input(pads, perf_key(keys)));
+        let (pads, keys) = held_at_menu(trainer_input(menu_input(pads, perf_key(keys))));
         let events = self.state().poll(&self.devices, pads, keys);
         stats::polled();
         self.deliver(events);

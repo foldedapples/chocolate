@@ -17,6 +17,20 @@ no second GPU.
 | VODKA v0.5.1 | `f57e5a4` | `cargo build --release -p larp --bin vodka` | ✅ 175 s, `vodka.exe`; `run --help` takes `--execute`, `--console`, `--stream-budget`, `--card-budget` as `bench.ps1` passes them. A source build reports `vodka 0.1.0`, build id `dev` (its release zips carry a real id) |
 | Chocolate | `main` (see `git log`) | `cargo build --release -p chocolate` | ✅ no warnings; 7 ported unit tests pass; CLI validation checked |
 
+## Will it start and keep running (2026-12-10)
+
+Checked from source against stock, LarpCity main `c69a290`, VODKA `v0.5.2`
+and Darner `765078c`; nine fixes ported, plus setup checks. Details: [BOOT-CHECK.md](BOOT-CHECK.md).
+
+| Check | Result |
+|---|---|
+| Chocolate's own changes on the way to the game starting | ✅ none in the way (launch line, delay-loaded `d3d12.dll` and its exports, root-constant tracking, per-worker reads, paths) |
+| `chocolate nv-profile` against this PC's driver (616.56, RTX 3060) | ✅ reads "not set (the driver's 512 MiB)" for chocolate.exe; nothing written |
+| Warning before `run --execute` when the heap is under 1024 MiB; `LARP_NV_CHECK=0` skips it | ✅ |
+| `configure.ps1` heap read (`Get-ChocolateShaderHeap`), missing exe gives none | ✅ under Windows PowerShell 5.1 |
+| Ported fixes compile and their tests pass (`cargo test -p chocolate -p larp-gpu -p larp-core -p larp-hle -p larp-game`) | ✅ |
+| Game start, chapter 1 past the binoculars, long sessions, sound | ⏳ needs the game |
+
 ## AmericasLauncher compatibility
 
 | Check | CNF stock (Custom 1) | Darner f8a651e (Custom 2) | LarpCity v1.3.0 (Community CNF-Larp: own FULL-zip path) | Chocolate (Custom 3) |

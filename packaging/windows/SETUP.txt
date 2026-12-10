@@ -64,6 +64,31 @@ Direct3D 12 runtime
                        removal. LARP_AGILITY=0 picks Windows' own on purpose
                        (to compare a crash between the two).
 
+NVIDIA cards: shader heap
+-------------------------
+  NVIDIA's driver keeps compiled shaders in a heap of 512 MiB by default.
+  The game can fill it after the loading screen and the card is then lost
+  (error 0x887A0005). configure.cmd reads the setting for chocolate.exe and
+  offers to set 2048 MiB (Windows asks for administrator rights). To do it
+  yourself, in an administrator prompt in this folder:
+    bin\chocolate.exe nv-profile --mb 2048
+  "bin\chocolate.exe nv-profile" shows it, "--remove" takes it away. Each
+  run also warns while it is under 1024 MiB.
+
+If the game stops or will not start
+-----------------------------------
+  - configure.cmd and the script window say when your game executable is
+    not the build Chocolate's fixes are made for ("Xbox Series master").
+    Another build runs without them and may stop.
+  - Keep 10 GB or more free on this folder's drive (the streaming cache
+    stops growing before that) and leave Windows' page file
+    system-managed.
+  - No sound and a stop about 15 s in: Chocolate keeps the game running
+    when Windows' playback device can't be set up; setting the device's
+    spatial sound once (Windows Sonic, then Off) made that setup work on
+    the PC where it was seen.
+  - docs\BOOT-CHECK.md in the source lists what was checked and fixed.
+
 Optional files (not included)
 -----------------------------
   bin\SDL3.dll         more gamepads (Switch Pro, 8BitDo, generic pads).

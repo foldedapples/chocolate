@@ -1,1 +1,6 @@
 launcher-patch/*.patch -text
+# cmd.exe needs CRLF; keep the Windows scripts CRLF in every checkout.
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+packaging/windows/**/*.ini text eol=crlf
+packaging/windows/*.txt text eol=crlf

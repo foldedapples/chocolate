@@ -19,6 +19,7 @@
 //! (`larp_game::settings::When::Reset`).
 
 mod extra;
+mod bridge;
 mod file;
 mod look;
 mod menu;
@@ -38,6 +39,7 @@ pub use menu::{
 };
 #[cfg(test)]
 pub(crate) use menu::{SWALLOW_MAX, Swallow};
+pub use bridge::{LayerOption, option, step_option};
 
 /// An option's value: one of its choices, or `None`, the title's own (the
 /// layer's, for one of the layer's options).

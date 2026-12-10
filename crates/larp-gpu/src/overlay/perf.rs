@@ -99,6 +99,11 @@ fn poll_key() {
 /// The time between two readings of F9 by [`poll_key`].
 const POLL_EVERY_MS: u64 = 50;
 
+/// Whether the panel shows (Chocolate Menu's dot).
+pub fn shown() -> bool {
+    size() != Size::Off
+}
+
 /// The next size: small, medium, off, and small again.
 pub fn toggle() {
     toggles();

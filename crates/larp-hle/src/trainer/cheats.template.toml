@@ -1,0 +1,205 @@
+# Chocolate Menu cheat definitions (story mode, offline only).
+#
+# The menu (F11, or RB + d-pad left on a pad) lists the entries below on its
+# Player, Vehicle, World & Time and Weapons pages. This file was written with
+# the menu's defaults the first time it ran; it is yours to edit, and
+# "Reload cheat file" on the menu's Settings page reads it again.
+#
+# Every entry here is a placeholder: `enabled = false`, no address. Nothing
+# about the game's memory is known yet, so the menu shows them dimmed and
+# does nothing with them. To make one work, find its address in YOUR copy of
+# the game (a pattern of bytes in the game's code, or an offset), fill in the
+# keys described below, and set `enabled = true`. The full format is in
+# docs/CHOCOLATE-MENU.md.
+#
+# Never put anything here that touches online play or online services.
+#
+# Where an address comes from (one of):
+#   pattern = "48 8B 05 ?? ?? ?? ??"   bytes in the game's image, ?? = any
+#     offset = 3                       added to where the pattern matched
+#     rip_relative = true              follow the 32-bit displacement there
+#   rva = 0x1234                       an offset from the image's start
+#   native = 0x0123456789ABCDEF        a function of the [natives] table
+#   module = "main"                    which image (default the game's exe)
+#   pointers = [0x8, 0x280]            then read a pointer, add, read, add...
+#
+# What it does (by kind):
+#   kind = "toggle"   type = "f32", on = 1000.0, off = 200.0 (optional:
+#                     without it the old bytes come back), freeze = true
+#                     (written again 100 times a second while on)
+#   kind = "button"   type + on (written once), or call = { args = [1, 2] }
+#   kind = "value"    type, min, max, step, default, freeze
+#   type is one of u8 i8 u16 i16 u32 i32 u64 i64 f32 f64 bytes;
+#   bytes are written as on = "90 90" or on = [0x90, 0x90].
+
+[meta]
+format = 1
+game = "GTA VI"
+# What the addresses below were found in (the exe's version or hash):
+# shown in the menu so you can tell a file made for another build.
+build = ""
+
+# The table of the game's functions by hash, for `native =` entries.
+# Unknown until the game files are studied; left out, native entries are
+# refused.
+# [natives]
+# pattern = "?? ?? ??"
+# offset = 0
+# rip_relative = true
+# stride = 16
+# hash_at = 0
+# function_at = 8
+# count = 6000
+
+# ---- Player ----------------------------------------------------------
+
+[[cheat]]
+id = "player.god_mode"
+name = "God mode"
+about = "Health stays full."
+page = "player"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "player.never_wanted"
+name = "Never wanted"
+about = "The wanted level stays at zero."
+page = "player"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "player.wanted_level"
+name = "Wanted level"
+about = "Sets the wanted level."
+page = "player"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "player.infinite_stamina"
+name = "Infinite stamina"
+page = "player"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "player.super_jump"
+name = "Super jump"
+page = "player"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "player.fast_run"
+name = "Fast run"
+page = "player"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "player.no_ragdoll"
+name = "No ragdoll"
+page = "player"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "player.refill_health"
+name = "Refill health and armour"
+page = "player"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "player.story_cash"
+name = "Story-mode cash"
+about = "The story character's own cash. Story mode only."
+page = "player"
+kind = "value"
+enabled = false
+
+# ---- Vehicle ---------------------------------------------------------
+
+[[cheat]]
+id = "vehicle.god_mode"
+name = "Vehicle god mode"
+page = "vehicle"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "vehicle.repair"
+name = "Repair vehicle"
+page = "vehicle"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "vehicle.boost"
+name = "Speed boost"
+page = "vehicle"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "vehicle.stay_on_bike"
+name = "Stay on bikes"
+page = "vehicle"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "vehicle.spawn"
+name = "Spawn a vehicle"
+about = "Needs a call into the game's functions."
+page = "vehicle"
+kind = "button"
+enabled = false
+
+# ---- World & Time ----------------------------------------------------
+
+[[cheat]]
+id = "world.hour"
+name = "Hour of day"
+page = "world"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "world.freeze_clock"
+name = "Freeze the in-game clock"
+page = "world"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "world.weather"
+name = "Weather"
+page = "world"
+kind = "value"
+enabled = false
+
+# ---- Weapons ---------------------------------------------------------
+
+[[cheat]]
+id = "weapons.infinite_ammo"
+name = "Infinite ammo"
+page = "weapons"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "weapons.no_reload"
+name = "No reload"
+page = "weapons"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "weapons.give_all"
+name = "Give all weapons"
+page = "weapons"
+kind = "button"
+enabled = false

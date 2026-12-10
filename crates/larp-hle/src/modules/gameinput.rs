@@ -608,6 +608,24 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
     (held, pad_buttons, raw_vks)
 }
 
+/// Chocolate Menu's share of a poll (`crate::trainer`), after the settings
+/// menu's: its key (F11 by default) is never given to the title, and while
+/// the menu is open the title's input is blocked (true).
+fn trainer_input(pads: &[Option<PadState>; PADS], mut keys: Vec<KeyState>) -> (bool, Vec<KeyState>) {
+    let held: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    let menu_pads: Vec<crate::trainer::Pad> = pads
+        .iter()
+        .flatten()
+        .map(|p| crate::trainer::Pad { buttons: p.buttons, left_x: p.left_x, left_y: p.left_y })
+        .collect();
+    let anything = !keys.is_empty() || pads.iter().flatten().any(PadState::pressed);
+    let taken = crate::trainer::input(&held, &menu_pads, anything);
+    if taken.key != 0 {
+        keys.retain(|k| k.virtual_key != taken.key);
+    }
+    (taken.all, keys)
+}
+
 /// The settings menu's share of a poll (`crate::settings`): the actions
 /// held on the host's pads and keyboard. While the menu takes the input
 /// the title gets pads at rest and no keys.
@@ -737,6 +755,7 @@ fn f7_switches_first_person_unless_frame_capture_is_on() {
     assert_eq!(record_keys_taken()[0], capturing);
     if !capturing {
         assert_eq!(first_person(without_record_keys(vec![key(0x76)], record_keys_taken())), menu::FIRST_PERSON);
+
     }
 }
 
@@ -1067,8 +1086,10 @@ impl Hub {
         let keys = record_keys(keys);
         let keys = perf_key(keys);
         // Neutralise mapped mouse buttons as well as host keys/pads while
-        // the settings overlay or pipeline prewarm owns input.
-        let blocked = menu_input(&pads, &keys) || larp_gpu::pipeline::holding_input();
+        // the settings overlay, Chocolate Menu or pipeline prewarm owns input.
+        let settings = menu_input(&pads, &keys);
+        let (trainer, keys) = if settings { (false, keys) } else { trainer_input(&pads, keys) };
+        let blocked = settings || trainer || larp_gpu::pipeline::holding_input();
         let events = self.state().poll(&self.devices, pads, keys, blocked);
         stats::polled();
         self.deliver(events);

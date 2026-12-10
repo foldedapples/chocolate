@@ -245,6 +245,10 @@ pub fn run(
         larp_hle::modules::d3d12x::set_default_present_cap(1920, 1080);
     }
     drop(original);
+    // Chocolate Menu's settings and cheat file, beside it.
+    if let Some(dir) = larp_hle::runtime::title().settings_file().parent() {
+        larp_hle::trainer::load(dir);
+    }
     larp_loader::report_crashes();
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     larp_hle::modules::kernel::report_host_aborts();

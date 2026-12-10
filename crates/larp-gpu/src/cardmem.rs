@@ -105,12 +105,88 @@ pub fn ask(budget: Option<u64>) {
 /// The card's memory as the layer goes by it, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Figures {
-    /// The budget: the system's, or the launch's where that is lower.
+    /// The budget: the system's, the launch's where that is lower, or on a
+    /// small card the system's less [`headroom`] ([`planned_budget`]).
     pub(crate) budget: u64,
     /// The system's own budget.
     pub(crate) system: u64,
     /// The card's own memory in use, by the system's count.
     pub(crate) used: u64,
+    /// The PC's memory shared with the card in use: what Windows moved off
+    /// a card over its budget shows here.
+    pub(crate) shared: u64,
+}
+
+// Ported from tyr0nsur/Darner@f8a651eb678138da0d89122c5c36a8ec99b8c9fa
+// crates/darner-gpu/src/smallcard.rs (the small-card guard only; its
+// automatic Series S for 8 GB cards is not ported, as it changes the
+// title's quality preset).
+
+/// Cards whose system budget is under this are planned [`headroom`] under
+/// it: an 8 GB card's 7.2-7.5 GB budget is in.
+pub(crate) const SMALL_CARD_BUDGET: u64 = 7680 << 20;
+
+/// The least budget [`planned_budget`] plans with.
+const LEAST_BUDGET: u64 = 2048 << 20;
+
+/// What a small card's budget is planned under, in bytes
+/// (`LARP_SMALL_CARD_HEADROOM_MB`: 512 by default, 0 turns it off, at most
+/// 2048). DLSS, the driver and the swap chain take card memory none of the
+/// layer's planners count (Darner measured 419-436 MB on a 6 GB card);
+/// planning at the system's budget left the use over it, and Windows then
+/// paged card memory into the PC's.
+pub(crate) fn headroom() -> u64 {
+    static MB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MB.get_or_init(|| headroom_mb(std::env::var("LARP_SMALL_CARD_HEADROOM_MB").ok().as_deref())) << 20
+}
+
+/// [`headroom`]'s MB from the variable's value; a value that is not a
+/// number is said and the default kept, one over 2048 is held at 2048.
+fn headroom_mb(value: Option<&str>) -> u64 {
+    const DEFAULT: u64 = 512;
+    let Some(text) = value.map(str::trim).filter(|t| !t.is_empty()) else {
+        return DEFAULT;
+    };
+    match text.parse::<u64>() {
+        Ok(mb) if mb <= 2048 => mb,
+        Ok(mb) => {
+            tracing::warn!("card memory: LARP_SMALL_CARD_HEADROOM_MB={mb} is over 2048; 2048 is used");
+            2048
+        }
+        Err(_) => {
+            tracing::warn!("card memory: LARP_SMALL_CARD_HEADROOM_MB={text} is not a number of MB; {DEFAULT} is used");
+            DEFAULT
+        }
+    }
+}
+
+/// The budget planned with for a system budget of `system` bytes: `asked`
+/// when given (the launch's limit, the lower of it and the system's); else,
+/// on a card under [`SMALL_CARD_BUDGET`], `system` less `headroom`, never
+/// under [`LEAST_BUDGET`] nor over `system`; else `system`.
+pub(crate) fn planned_budget(system: u64, asked: Option<u64>, headroom: u64) -> u64 {
+    if let Some(asked) = asked {
+        return system.min(asked);
+    }
+    if system == 0 || system >= SMALL_CARD_BUDGET || headroom == 0 {
+        return system;
+    }
+    system.saturating_sub(headroom).max(LEAST_BUDGET).min(system)
+}
+
+/// Says once that a small card is planned under its budget.
+fn said(system: u64, planned: u64) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    if planned < system {
+        SAID.call_once(|| {
+            tracing::info!(
+                "card memory: small card, planned at {} MB under the system's budget of {} MB \
+                 (LARP_SMALL_CARD_HEADROOM_MB=0 turns it off)",
+                planned >> 20,
+                system >> 20
+            );
+        });
+    }
 }
 
 impl Figures {
@@ -159,10 +235,10 @@ fn look() -> (Option<Figures>, u64) {
         return (l.figures, l.heaps);
     }
     let asked = ASKED.load(Relaxed);
-    l.figures = crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
-        budget: if asked == 0 { system } else { system.min(asked) },
-        system,
-        used,
+    l.figures = crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, _, shared]| {
+        let budget = planned_budget(system, (asked != 0).then_some(asked), headroom());
+        said(system, budget);
+        Figures { budget, system, used, shared }
     });
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     PLACED_SINCE.store(0, Relaxed);
@@ -332,15 +408,22 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         )
     });
     format!(
-        "; the card's budget: target {} of a budget of {}{}, the use {} it by {}; by class: {classes} (what no pool names \
-         is with the required){heaps}; since the last line: {} of {} looks over the target, {} kept textures dropped for \
+        "; the card's budget: target {} of a budget of {}{}, the use {} it by {}, the PC's shared memory in use {}; by class: \
+         {classes} (what no pool names is with the required){heaps}; since the last line: {} of {} looks over the target, {} kept textures dropped for \
          it ({} MB), {} textures placed in a heap made past it, {} given a heap of their own; of {} streamed textures \
          placed {} on 4 KiB, {} MB less than at 64 KiB",
         mb(f.target()),
         mb(f.budget),
-        if f.budget < f.system { " (--card-budget)" } else { "" },
+        if f.budget >= f.system {
+            ""
+        } else if ASKED.load(Relaxed) != 0 {
+            " (--card-budget)"
+        } else {
+            " (small-card headroom)"
+        },
         if f.used > f.target() { "over" } else { "under" },
         mb(f.used.abs_diff(f.target())),
+        mb(f.shared),
         c[LOOKS_OVER],
         c[LOOKS],
         c[KEPT_DROPPED],
@@ -351,4 +434,45 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         c[PLACED_SMALL],
         mb(c[PLACED_SMALL_SAVED]),
     )
+}
+
+#[cfg(test)]
+mod small_card_tests {
+    use super::*;
+
+    const MB: u64 = 1 << 20;
+
+    #[test]
+    fn a_small_card_is_planned_under_its_budget() {
+        // An 8 GB card's budget (7,300 MB) less 512 MB.
+        assert_eq!(planned_budget(7300 * MB, None, 512 * MB), 6788 * MB);
+        // A 6 GB laptop card's (5,116 MB).
+        assert_eq!(planned_budget(5116 * MB, None, 512 * MB), 4604 * MB);
+    }
+
+    #[test]
+    fn a_large_card_off_and_a_launch_limit_are_as_before() {
+        assert_eq!(planned_budget(11_242 * MB, None, 512 * MB), 11_242 * MB);
+        assert_eq!(planned_budget(7300 * MB, None, 0), 7300 * MB);
+        // --card-budget decides, the lower of it and the system's.
+        assert_eq!(planned_budget(7300 * MB, Some(6144 * MB), 512 * MB), 6144 * MB);
+        assert_eq!(planned_budget(7300 * MB, Some(9000 * MB), 512 * MB), 7300 * MB);
+        assert_eq!(planned_budget(0, None, 512 * MB), 0);
+    }
+
+    #[test]
+    fn never_under_the_least_nor_over_the_system() {
+        assert_eq!(planned_budget(2300 * MB, None, 512 * MB), 2048 * MB);
+        assert_eq!(planned_budget(1500 * MB, None, 512 * MB), 1500 * MB);
+    }
+
+    #[test]
+    fn the_variable_is_checked() {
+        assert_eq!(headroom_mb(None), 512);
+        assert_eq!(headroom_mb(Some("")), 512);
+        assert_eq!(headroom_mb(Some(" 768 ")), 768);
+        assert_eq!(headroom_mb(Some("0")), 0);
+        assert_eq!(headroom_mb(Some("5000")), 2048);
+        assert_eq!(headroom_mb(Some("lots")), 512);
+    }
 }

@@ -301,11 +301,12 @@ mod on {
         let (waiting, running) = super::super::depth_now();
         tracing::debug!(
             "dstorage waits: in the queue {}; Submit to status entry {}; queue now {waiting} waiting, {running} \
-             running, most waiting after a Submit {}; staging refusals {}",
+             running, most waiting after a Submit {}; staging refusals {}; file readers opened {}",
             spread(&QUEUE_US),
             spread(&STATUS_US),
             take(&DEPTH),
-            take(&REFUSED)
+            take(&REFUSED),
+            super::super::READERS_OPENED.load(Relaxed)
         );
         store::report();
     }

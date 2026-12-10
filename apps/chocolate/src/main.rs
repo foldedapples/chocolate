@@ -10,6 +10,8 @@ mod heap_events;
 mod hooks;
 mod inspect;
 mod mips;
+#[cfg(windows)]
+mod nvprofile;
 mod pieces;
 mod run;
 mod shader;
@@ -141,6 +143,23 @@ enum Command {
         #[arg(last = true)]
         title_args: Vec<String>,
     },
+    /// Show or set NVIDIA's shader heap for this program (driver setting
+    /// `0x001ABC0F`, 512 MiB by default). Pipelines loaded after the
+    /// loading screen can fill the default heap and the device is lost
+    /// (`0x887A0005`); 1024 or 2048 MiB prevents that. Setting it needs an
+    /// administrator prompt.
+    #[cfg(windows)]
+    NvProfile {
+        /// Set the shader heap to 1024 or 2048 MiB (needs an administrator prompt).
+        #[arg(long, value_name = "MB")]
+        mb: Option<u32>,
+        /// Remove the "Chocolate (shader heap)" profile (needs an administrator prompt).
+        #[arg(long, conflicts_with_all = ["mb", "exes"])]
+        remove: bool,
+        /// Other executables to check, by name or full path; --mb adds them by name.
+        #[arg(long = "exe", value_name = "EXE")]
+        exes: Vec<String>,
+    },
     /// Show the paths the environment gives (`LARP_GAME_DIR`,
     /// `LARP_CACHE_DIR`, `LARP_DATA_DIR`) and check them.
     Config,
@@ -204,8 +223,31 @@ fn main() -> Result<()> {
             stream_budget,
             card_budget,
             title_args,
-        } => run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args),
+        } => {
+            // Before the title starts: whether NVIDIA's shader heap for this
+            // program is big enough (`nv-profile`). Only read; nothing is
+            // changed. `LARP_NV_CHECK=0` skips it.
+            #[cfg(windows)]
+            if execute
+                && std::env::var("LARP_NV_CHECK").map_or(true, |v| v.trim() != "0")
+                && let Some(text) = nvprofile::advice(nvprofile::startup_heap(nvprofile::own_path()))
+            {
+                eprintln!("WARNING        {text}");
+            }
+            run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
+        }
         Command::Config => show_config(),
+        #[cfg(windows)]
+        Command::NvProfile { mb, remove, exes } => {
+            if remove {
+                nvprofile::remove()
+            } else if let Some(mb) = mb {
+                let names = nvprofile::exe_names(Some(&nvprofile::own_name()), &exes);
+                nvprofile::install(mb, &names)
+            } else {
+                nvprofile::status(&exes)
+            }
+        }
     }
 }
 

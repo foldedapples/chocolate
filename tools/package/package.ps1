@@ -72,6 +72,8 @@ try {
             '-Clink-arg=/PDBALTPATH:%_PDB%'
         )
         $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
+        # larp-core then compiles in no build folder (policy.rs).
+        $env:KESTREL_PACKAGE = '1'
         $env:CARGO_TARGET_DIR = $TargetDir
         cargo build --release -p kestrel --locked
         if ($LASTEXITCODE -ne 0) { Fail "cargo build exited with $LASTEXITCODE" }

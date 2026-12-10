@@ -14,10 +14,18 @@ pub const ROOT_MARKER: &str = ".larp-root";
 /// from stock larp, Darner and LarpCity so the runners never share a cache.
 pub const USER_DIR_NAME: &str = "kestrel";
 
-/// The source tree this binary was compiled from.
+/// The folder of the source tree this binary was compiled from (this crate's
+/// folder), or none in a packaged build: `tools/package` sets
+/// `KESTREL_PACKAGE` so a released binary carries no folder of the machine
+/// that built it. The marker check in [`ensure_outside_repo`] still refuses
+/// any checkout.
+const COMPILED_IN: Option<&str> =
+    if option_env!("KESTREL_PACKAGE").is_some() { None } else { Some(env!("CARGO_MANIFEST_DIR")) };
+
+/// The source tree this binary was compiled from (empty when not known).
 fn compiled_workspace_root() -> PathBuf {
     // crates/larp-core -> workspace root
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+    COMPILED_IN.map_or_else(PathBuf::new, |dir| Path::new(dir).join("..").join(".."))
 }
 
 #[derive(Debug, thiserror::Error)]

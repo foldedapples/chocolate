@@ -23,7 +23,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 /// `--stream-budget`: below 256 MB the title cannot keep a frame's
 /// textures resident and thrashes; the upper bound keeps `mb << 20` exact.
-const STREAM_BUDGET_MB: std::ops::RangeInclusive<i64> = 256..=65536;
+const STREAM_BUDGET_MB: std::ops::RangeInclusive<u64> = 256..=65536;
 /// `--card-budget`: 0 means the system's budget; under 1 GB the layer's own
 /// target saturates to 0 and it would evict on every frame.
 const CARD_BUDGET_MB: std::ops::RangeInclusive<u64> = 1024..=65536;

@@ -11,8 +11,8 @@
 
   Per run it records: avg rendered FPS, p50/p95/p99 frame time, 1% low and 0.1% low
   FPS, number of frames above 50 ms, and sustained drops (any 1 s window whose
-  rendered FPS is below the target). A run passes when avg >= 35 FPS and
-  p99 <= 28.6 ms (configurable).
+  rendered FPS is below the target). A run passes when avg >= 40 FPS and
+  p99 <= 25 ms (configurable).
 
   Every run writes the exact hardware, driver, display mode, runner exe hash, the
   resolved LARP_* environment and the command line next to the CSV, so each number
@@ -63,8 +63,8 @@ param(
     # Do not wait for Enter; start capturing after -WarmupSeconds.
     [switch]$NoPrompt,
     [ValidateRange(0, 600)][int]$WarmupSeconds = 20,
-    [double]$TargetFps = 35,
-    [double]$TargetP99Ms = 28.6,
+    [double]$TargetFps = 40,
+    [double]$TargetP99Ms = 25,
     [double]$SpikeMs = 50
 )
 

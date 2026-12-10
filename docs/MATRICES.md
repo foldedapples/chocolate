@@ -18,7 +18,7 @@ no second GPU.
 
 ## AmericasLauncher compatibility
 
-| Check | CNF stock (Custom 1) | Darner f8a651e (Custom 2) | LarpCity v1.3.0 (Community) | Kestrel (Custom 3) |
+| Check | CNF stock (Custom 1) | Darner f8a651e (Custom 2) | LarpCity v1.3.0 (Community CNF-Larp: own FULL-zip path) | Kestrel (Custom 3) |
 |---|---|---|---|---|
 | Source pins to the exact commit | ✅ git sequence verified (tag) | ✅ git sequence verified (commit) | ⏳ prebuilt zip from git.gtahub.st; compare its startup version line | ✅ (branch) |
 | Update check compares with the pinned ref | ✅ ls-remote output verified | ✅ (a pinned commit is its own remote) | n/a (release API) | ✅ |
@@ -33,6 +33,22 @@ no second GPU.
 | Own install / config / cache paths | `%LOCALAPPDATA%\larp` (shared with LarpCity unless `LARP_CACHE_DIR` is set) | `%LOCALAPPDATA%\darner\cache-next` and `\data` (`DARNER_CACHE_DIR` / `DARNER_DATA_DIR`), logs in `%LOCALAPPDATA%\darner\logs` | `%LOCALAPPDATA%\larp` or the package scripts' dirs | ✅ `%LOCALAPPDATA%\kestrel` |
 | Saves and mods kept across switch/update | ⏳ | ⏳ | ⏳ | ⏳ |
 | Launcher vs direct, same resolved settings | ⏳ | ⏳ | ⏳ | ⏳ (Kestrel logs every `LARP_*` var to compare) |
+
+## Kestrel FULL zip (kestrel-v0.1.0-alpha.1-windows-x64-FULL.zip)
+
+| Check | Result |
+|---|---|
+| `tools\package\package.ps1` builds, stages, checks and zips | ✅ 166 files, 85 replacement shaders, 10.1 MB; `.sha256` matches |
+| No local paths, symbols, game files or settings in the zip | ✅ checked by the script (it failed twice on embedded paths until those were fixed) |
+| Clean extraction to a path with spaces; `configure.cmd` with a typed game folder | ✅ picks the game exe and skips a crash reporter |
+| `bin\configure.ps1 -GameDir` through AmericasLauncher's own `Read-Host` wrapper | ✅ |
+| Rerun configure, then extract the zip again over the install | ✅ `options.ini` edits, `data\` and `mods\` kept |
+| `series-s.cmd` / `series-x.cmd`: settings and their sources, runner start, `exit N` line | ✅ up to the runner refusing the stand-in exe (no game files here) |
+| An outside `LARP_FRAME_RATE` wins over options.ini and is reported | ✅ |
+| A bad budget in options.ini is refused with a message and exit 2 | ✅ |
+| Nothing written to `%LOCALAPPDATA%` (install-local `cache\` and `data\`) | ✅ |
+| Game boots and plays from the zip | ⏳ needs your game files |
+| AmericasLauncher installs this zip as a fresh install | ❌ not possible without a launcher change (LAUNCHER.md) |
 
 ## Kestrel changes so far and how each was checked
 

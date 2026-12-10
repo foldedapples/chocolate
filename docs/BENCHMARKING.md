@@ -3,13 +3,26 @@
 ## Acceptance target (same-quality runs only)
 
 For each warm-cache route, every one of at least three runs must meet both:
-- average **rendered** FPS ≥ 35;
-- p99 frame time ≤ 28.6 ms.
+- average **rendered** FPS ≥ 40 (the first lower-end target, at matched visual settings);
+- p99 frame time ≤ 25 ms (a stable 40).
+
+60–100 rendered FPS is a scaling target, for hardware and settings that can sustain it
+(RTX 5070 Ti class). Frame-generated display FPS is reported separately, never in place of
+rendered FPS. `bench.ps1` defaults to 40 FPS and 25 ms; pass `-TargetFps 60 -TargetP99Ms 16.7`
+for the scaling runs.
+
+Test systems:
+- **Lower-end:** an older 4–6 core CPU, 16 GB RAM, and a supported 6–8 GB GPU;
+- **High-end:** the RTX 5070 Ti PC.
+
+Routes: fast city driving, repeated aiming (aim in and out, 10 times, on a fixed spot), a
+GPU-heavy scene, and pause/map transitions. Run each route warm-cache at least 3 times, plus
+one first-launch run (`-ColdCache`) reported on its own. Report numbers only from actual runs.
 
 Also report for every run:
 - 1% and 0.1% lows;
 - the number of frames over 50 ms;
-- sustained drops (seconds in a row below 35 FPS).
+- sustained drops (seconds in a row below 40 FPS).
 
 `tools\bench\bench.ps1` computes all of these. Rendered FPS excludes generated frames, using
 PresentMon 2.x's `FrameType`.

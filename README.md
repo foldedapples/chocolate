@@ -1,42 +1,89 @@
 # Kestrel
 
-A fork of [CNF Larp](https://github.com/larpcity/larp) (itself a modified version of [VIctory](https://github.com/Marvisak/VIctory), a
-compatibility layer) that runs an Xbox Series title natively on Windows from
-files the user supplies.
+Kestrel is an experimental, open-source Windows compatibility layer for an Xbox Series title.
+It is a fork of [CNF Larp](https://github.com/larpcity/larp/tree/v1c2a608-stock-original),
+which is itself based on [VIctory](https://github.com/Marvisak/VIctory). It is written in
+Rust, with replacement shaders in HLSL.
 
-**This repository contains no game files, code or assets.** You need your own
-copy of the game. It is not affiliated with or endorsed by the game's
-developer or publisher.
+**This repository contains no game files, keys or assets.** You need your own copy of the
+game. Kestrel is not affiliated with or endorsed by the game's developer or publisher.
 
-## Credits
+> Status: **experimental prerelease**. It builds and its automated checks pass. Booting the
+> game, gameplay and frame rate are **not verified yet**; see the release notes.
 
-- **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and its
-  contributors is the base of everything here. Licensed GPL-3.0-or-later; so
-  is this fork.
-- **[XCL](https://github.com/ivall/xcl)** by ivall and its contributors
-  (GPL-2.0-only) was used as a reference for how the same title behaves under
-  another layer. Fixes inspired by it were written anew in VIctory's code.
+## Download
 
-## Building
-
-Requirements: Windows 10/11 x64, Rust (pinned in `rust-toolchain.toml`), a
-C++17 compiler, and `dxc` (the one `DXC` names, else the newest of the Windows
-Kits, else `dxc` on the path).
+Get `kestrel-v<version>-windows-x64-FULL.zip` from [Releases](../../releases). Each zip has a
+`.sha256` file beside it. To check the download:
 
 ```powershell
-cargo build --release -p kestrel
-target\release\kestrel.exe run <game dir>\<the title's exe> --execute
+(Get-FileHash .\kestrel-v0.1.0-alpha.1-windows-x64-FULL.zip -Algorithm SHA256).Hash
 ```
 
-## Fork identity
+## Windows setup
 
-- Executable: `kestrel.exe`. Window class: `kestrel`.
-- Cache and data: `%LOCALAPPDATA%\kestrel\cache` and `\data` (override
-  with `LARP_CACHE_DIR` / `LARP_DATA_DIR`), separate from stock larp's
-  `%LOCALAPPDATA%\larp`.
-- `LARP_*` environment variables are kept for launcher compatibility.
-- See [NOTICE.md](NOTICE.md) for upstream attribution and pinned commits.
+1. Extract the zip to a folder of its own, for example `C:\Games\Kestrel`. Spaces in the path
+   are fine.
+2. Run `configure.cmd` and give it the folder of your copy of the game. If that folder holds
+   more than one `.exe`, it asks which one is the game.
+3. Start the game with `series-x.cmd`, or `series-s.cmd` (lighter; try it on 8 GB cards).
 
-## License
+`options.ini` holds the frame-rate cap (30/40/60) and the memory budgets. Your saves and
+settings (`data\`), mods (`mods\`) and caches (`cache\`) stay inside this folder, apart from
+CNF Larp, LarpCity and Darner. Re-running `configure.cmd`, or extracting a newer zip over the
+folder, never overwrites `options.ini`, `data\`, `mods\` or `cache\`.
 
-GPL-3.0-or-later. See [LICENSE](LICENSE).
+Optional files, not included: `bin\SDL3.dll` for gamepads, and `bin\D3D12\` for the Agility
+SDK runtime. See `SETUP.txt` in the zip.
+
+## AmericasLauncher
+
+AmericasLauncher has two ways in. Only the first works today; see
+[docs/LAUNCHER.md](docs/LAUNCHER.md) for the details.
+
+- **Custom Runner (builds from source):**
+  1. Under Custom Runners, add this repository's URL. AmericasLauncher builds it with Cargo
+     and finds `kestrel.exe` itself.
+  2. Play passes `run "<game exe>" --execute --console series-s|series-x`.
+  3. To pin a release, add `#v0.1.0-alpha.1` to the URL. This needs the patch in
+     `launcher-patch/`, which has not been compiled yet. Without it, the launcher builds the
+     default branch.
+- **FULL ZIP:** the launcher's CNF tabs (Original, Community, Larp-AMD) only install from their
+  own fixed download sources, and they require `bin\larp.exe`. They cannot install this zip.
+  Use the zip on its own, as above. A Kestrel tab in the launcher is planned (docs/LAUNCHER.md).
+
+## Build from source
+
+You need Windows 10 or 11 x64, Rust (the version pinned in `rust-toolchain.toml`; rustup
+installs it), Visual Studio 2022 Build Tools (C++), and `dxc` from the Windows SDK.
+
+```powershell
+git clone https://github.com/<owner>/kestrel.git C:\src\kestrel
+Set-Location C:\src\kestrel
+cargo build --release -p kestrel
+target\release\kestrel.exe run "D:\Games\<game>\<game>.exe" --execute --console series-x
+```
+
+Keep the checkout at a short path such as `C:\src`. The shader build fails on paths longer than
+260 characters.
+
+To build the FULL zip and its checksum into `dist\` (this builds, stages, checks and zips):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\package\package.ps1
+```
+
+Other builds:
+- `--features dstorage-stats`: DirectStorage timers in a release build.
+- `--profile diag --features diagnostics`: every diagnostic.
+- `--profile tracy --features tracy`: Tracy zones.
+
+Benchmarks: [docs/BENCHMARKING.md](docs/BENCHMARKING.md) and `tools\bench\bench.ps1`.
+Source map and port plan: [docs/SOURCE-MAP.md](docs/SOURCE-MAP.md).
+
+## Licence and credits
+
+GPL-3.0-or-later; see [LICENSE](LICENSE). Kestrel builds on code by the contributors of
+VIctory, CNF Larp, LarpCity and Darner. [NOTICE.md](NOTICE.md) lists each upstream and the
+commit each ported change comes from. Internal crate names (`larp-*`) and `LARP_*` variables
+are kept, so upstream ports stay small and readable.

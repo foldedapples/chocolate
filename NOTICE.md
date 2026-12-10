@@ -23,3 +23,15 @@ Upstream lineage and licences, all preserved:
 The internal crate names (`larp-core`, `larp-gpu`, ...) and the `LARP_*`
 environment variables are kept on purpose: they keep upstream ports
 reviewable as small diffs, and AmericasLauncher's CNF settings keep working.
+
+## Ported changes in this fork
+
+| Kestrel commit | Source | Authors |
+|---|---|---|
+| `be3e8079`, `ecc1fbcd` | larpcity/larp #3951, squash-merged as `447b9cb` (in v1.3.0): a DirectStorage file handle per worker, seek-penalty check | aptenstudio (PR), merged by Dr.Jumbled |
+| `3c8063ae` | tyr0nsur/Darner@f8a651e `crates/darner-gpu/src/smallcard.rs` (budget headroom only) | Darner contributors |
+
+LarpCity contributors whose commits the port plan names (docs/SOURCE-MAP.md) include
+gamingwithhomie, Dr.Jumbled, Zeref, Thiago Diogo, eyyun, mikakod, hederbrian, Kirk Sweeney,
+biega-dev, erdtreefaithful, Oztürk Yunus, ExzoTikStyle, Bruno Maeda, Bud-Open, vanya890 and
+jstBRA. Each future port records its source commit and author in its commit message.

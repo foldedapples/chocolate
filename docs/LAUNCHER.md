@@ -88,3 +88,45 @@ Notes:
 
 Kestrel logs every `LARP_*` variable it receives at startup, so the effective
 settings of a launcher-started run can be compared with a direct launch line for line.
+
+## Community CNF-Larp and FULL ZIPs (how the CNF tabs install)
+
+Community CNF-Larp is the launcher's profile that installs LarpCity. It is its own launch and
+packaging path, separate from Custom Runners:
+
+- **Release pick** (`MainWindow.CNF.Community.cs` `CommunityFullUrl`):
+  - the first asset ending in `-windows-nvidia-FULL.zip`;
+  - else one ending in `-windows-FULL.zip`;
+  - `-windows-amd-FULL.zip` when the platform is Windows-AMD.
+- **Updates** (`CommunityUpdateUrl`, `CommunityCanUpdate`): an update is the same name with
+  `-UPDATE.zip`. It is allowed only when the folder has `bin\larp.exe`, the DLL folders
+  `bin\dlss`, `bin\fsr` and `bin\D3D12`, and a `BUILD.txt` whose first line names a Windows
+  NVIDIA build.
+- **Install** (`CnfInstallAsync`):
+  - extracts into `%LOCALAPPDATA%\CNF-Larp-Community`, never overwriting `data\` or `mods\`;
+  - then runs `bin\configure.ps1 -GameDir <Game Folder>`, with `Read-Host` redirected to the
+    launcher's log box.
+- **Play** (`CnfRunAsync`): runs `cmd /d /c .\series-s.cmd` or `.\series-x.cmd` in the folder.
+  - It first writes the console choice into `data\7952987A\menu_style.ini`.
+  - It stops the window when a line reads `exit N`, or "Press any key".
+- **Options**: the frame-rate cap and streaming budget come from `options.ini` in the folder.
+  `data\<title>\settings.ini` holds the title settings.
+
+**What this means for Kestrel's FULL zip.** The zip follows the same contract: `configure.cmd`,
+`bin\configure.ps1 -GameDir`, `series-s.cmd` and `series-x.cmd` print `exit N`, and `data\`,
+`mods\` and `options.ini` are kept. That contract is tested from a clean extraction, including
+the launcher's own `Read-Host` wrapper. But none of the three CNF tabs can install it:
+
+- each downloads only from its own fixed source;
+- each requires `bin\larp.exe`.
+
+**Confirming that the launcher picks our FULL asset for a fresh install needs a launcher
+change.** That change is a fourth CNF runner, "Kestrel":
+- its own folder, `%LOCALAPPDATA%\CNF-Larp-Kestrel`;
+- releases from this repository's GitHub API, choosing the asset that ends in
+  `-windows-x64-FULL.zip`;
+- the exe name as a property, instead of the literal `larp.exe` used in 12 places.
+
+`CnfRunner` is used in about 50 places, plus the XAML and the localised strings. That patch is
+not written yet: without the .NET 8 SDK here it could not be compiled or tested, and it also
+needs this repository's final GitHub owner/name for the release URL.

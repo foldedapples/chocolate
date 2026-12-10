@@ -35,8 +35,16 @@ settings (`data\`), mods (`mods\`) and caches (`cache\`) stay inside this folder
 CNF Larp, LarpCity and Darner. Re-running `configure.cmd`, or extracting a newer zip over the
 folder, never overwrites `options.ini`, `data\`, `mods\` or `cache\`.
 
-Optional files, not included: `bin\SDL3.dll` for gamepads, and `bin\D3D12\` for the Agility
-SDK runtime. See `SETUP.txt` in the zip.
+Requirements: Windows 10/11 x64, a Direct3D 12 GPU with Shader Model 6.6, and Microsoft's
+[Visual C++ 2015-2022 x64 runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe)
+(`configure.cmd` checks for it). Keyboard, mouse and Xbox (XInput) controllers work out of the
+box; `bin\SDL3.dll` (optional) adds other pads, and `bin\dlss\` / `bin\fsr\` (optional) hold
+NVIDIA's or AMD's upscaler files. See `SETUP.txt` in the zip.
+
+> **Known issue in v0.1.0-alpha.1 and v0.1.0-alpha.2:** those zips lack `bin\D3D12\` (Microsoft's
+> D3D12 Agility runtime 1.620), and their exe then cannot create a Direct3D 12 device, so the
+> game cannot start. Builds from `main` fall back to Windows' own runtime and say so; release
+> zips from now on include `bin\D3D12\`.
 
 ## AmericasLauncher
 

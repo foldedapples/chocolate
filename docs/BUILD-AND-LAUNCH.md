@@ -9,9 +9,12 @@
   paths to `dxc`, and a checkout under a deep folder fails with "The system cannot find the
   path specified" (MAX_PATH). Cargo resolves junctions and `subst`, so neither works around it.
 - At run time a `D3D12\` folder with `D3D12Core.dll` and `d3d12SDKLayers.dll` from
-  NuGet `Microsoft.Direct3D.D3D12` 1.620.2 (`build/native/bin/x64`) must sit beside the exe.
+  NuGet `Microsoft.Direct3D.D3D12` 1.620.2 (`build/native/bin/x64`) belongs beside the exe.
   AmericasLauncher installs it automatically; for a direct launch, copy it from a launcher
-  install or extract the package yourself.
+  install or extract the package yourself. Without it Chocolate (like LarpCity since
+  `c3f96fc6`) runs on Windows' own D3D12 runtime and prints `D3D12 runtime: asking Windows for
+  SDK version ...`; stock CNF and the published Chocolate alpha.1/alpha.2 zips instead get no
+  device at all (`0x887E0003`).
 
 ## Build all four at the pinned commits
 

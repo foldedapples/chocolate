@@ -1,0 +1,208 @@
+From f53ee7b6c22ac87c566216c29bbfba2a826c85cc Mon Sep 17 00:00:00 2001
+From: Kestrel <kestrel@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 12:00:06 -0700
+Subject: [PATCH] Custom Runners: pin a branch, tag or commit with url#ref
+
+A Custom Runner URL can now end in #<branch>, #<tag> or #<40-character
+commit hash>, e.g. https://github.com/tyr0nsur/Darner#f8a651eb678138da0d89122c5c36a8ec99b8c9fa
+or https://github.com/larpcity/larp#v1.3.0. Without '#' nothing changes.
+
+- First download: a hash is fetched by itself (git init + fetch --depth 1
+  + checkout FETCH_HEAD), since git clone --branch cannot take a hash.
+- Update: a pinned ref is fetched by name and reset to FETCH_HEAD, so
+  changing the pin also switches the source.
+- Update check / health: ls-remote asks for refs/heads/<ref>,
+  refs/tags/<ref> and refs/tags/<ref>^{} exactly, and compares with the
+  branch, else the tag's commit. Before, a tag-pinned runner always showed
+  'update available' (it compared with HEAD), and a bare name such as
+  v1.3.0 also matched release/v1.3.0.
+
+This lets AmericasLauncher run an exact, reviewable build of each runner
+side by side for benchmarking.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/AmericasLauncher/MainWindow.xaml.cs       |  4 +-
+ src/AmericasLauncher/Models/RunnerProfile.cs  | 19 +++++
+ .../Services/RunnerService.cs                 | 72 ++++++++++++++++---
+ 3 files changed, 83 insertions(+), 12 deletions(-)
+
+diff --git a/src/AmericasLauncher/MainWindow.xaml.cs b/src/AmericasLauncher/MainWindow.xaml.cs
+index 9bcead4..fc29acf 100644
+--- a/src/AmericasLauncher/MainWindow.xaml.cs
++++ b/src/AmericasLauncher/MainWindow.xaml.cs
+@@ -63,7 +63,7 @@ public partial class MainWindow : Window
+             var customProfile = _profiles.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+             var url = CustomUrl(id);
+             if (customProfile != null && !string.IsNullOrWhiteSpace(url))
+-                customProfile.GitUrl = url;
++                customProfile.SetGitUrlWithRef(url);
+             var (box, _) = CustomUi(id);
+             if (box != null) box.Text = url;
+         }
+@@ -260,7 +260,7 @@ public partial class MainWindow : Window
+         _configService.Save(_config);
+ 
+         var custom = _profiles.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+-        if (custom != null) custom.GitUrl = url;
++        if (custom != null) custom.SetGitUrlWithRef(url);
+ 
+         if (status != null)
+         {
+diff --git a/src/AmericasLauncher/Models/RunnerProfile.cs b/src/AmericasLauncher/Models/RunnerProfile.cs
+index f5cf9b5..17e7e76 100644
+--- a/src/AmericasLauncher/Models/RunnerProfile.cs
++++ b/src/AmericasLauncher/Models/RunnerProfile.cs
+@@ -93,6 +93,25 @@ public sealed class RunnerProfile : INotifyPropertyChanged
+     public bool IsCustom => Id.StartsWith("custom", StringComparison.OrdinalIgnoreCase);
+     [JsonPropertyName("gitUrl")] public string GitUrl { get; set; } = "";
+     [JsonPropertyName("branch")] public string? Branch { get; set; }
++
++    /// <summary>
++    /// Sets a Custom Runner's source from the URL typed in Settings. "url#ref" pins the runner to a
++    /// branch, a tag or a full 40-character commit hash (for example
++    /// https://github.com/owner/repo#v1.3.0); without "#" the repository's default branch is used.
++    /// </summary>
++    public void SetGitUrlWithRef(string value)
++    {
++        var text = (value ?? "").Trim();
++        var hash = text.IndexOf('#');
++        if (hash < 0) { GitUrl = text; Branch = null; return; }
++        GitUrl = text[..hash].Trim().TrimEnd('/');
++        var reference = text[(hash + 1)..].Trim();
++        Branch = reference.Length == 0 ? null : reference;
++    }
++
++    /// <summary>True when <see cref="Branch"/> is a full commit hash rather than a branch or tag name.</summary>
++    [JsonIgnore]
++    public bool PinsCommit => Branch is { Length: 40 } b && b.All(Uri.IsHexDigit);
+     [JsonPropertyName("dependencies")] public List<Dependency> Dependencies { get; set; } = new();
+ 
+     /// <summary>Commands run (via cmd.exe) inside the cloned source folder.</summary>
+diff --git a/src/AmericasLauncher/Services/RunnerService.cs b/src/AmericasLauncher/Services/RunnerService.cs
+index 94c8ad4..c65b466 100644
+--- a/src/AmericasLauncher/Services/RunnerService.cs
++++ b/src/AmericasLauncher/Services/RunnerService.cs
+@@ -202,15 +202,14 @@ public sealed class RunnerService
+ 
+             var lines = new List<string>();
+             var code = await ProcessRunner.RunAsync(
+-                "git", $"ls-remote \"{p.GitUrl}\" HEAD", null,
++                "git", $"ls-remote \"{p.GitUrl}\" {RemoteRef(p)}", null,
+                 s => { lock (lines) lines.Add(s); }, cts.Token);
+             if (code != 0) return UpdateStatus.Unknown;
+ 
+             string remote;
+             lock (lines)
+             {
+-                remote = lines.Select(l => l.Trim())
+-                    .FirstOrDefault(l => l.Length >= 40 && l[..40].All(Uri.IsHexDigit))?[..40] ?? "";
++                remote = PickRemoteHash(p, lines);
+             }
+             if (remote == "") return UpdateStatus.Unknown;
+ 
+@@ -233,7 +232,7 @@ public sealed class RunnerService
+ 
+             var lines = new List<string>();
+             var code = await ProcessRunner.RunAsync(
+-                "git", $"ls-remote \"{p.GitUrl}\" HEAD", null,
++                "git", $"ls-remote \"{p.GitUrl}\" {RemoteRef(p)}", null,
+                 s => { lock (lines) lines.Add(s); }, cts.Token);
+ 
+             if (code != 0)
+@@ -246,8 +245,7 @@ public sealed class RunnerService
+             string remote;
+             lock (lines)
+             {
+-                remote = lines.Select(l => l.Trim())
+-                    .FirstOrDefault(l => l.Length >= 40 && l[..40].All(Uri.IsHexDigit))?[..40] ?? "";
++                remote = PickRemoteHash(p, lines);
+             }
+ 
+             if (local != "" && remote != "" && !string.Equals(local, remote, StringComparison.OrdinalIgnoreCase))
+@@ -261,6 +259,43 @@ public sealed class RunnerService
+         }
+     }
+ 
++    /// <summary>
++    /// The refs to ask the remote for. A pinned name is asked for exactly as a branch and as a tag (with the
++    /// tag's commit, "^{}"), so "v1.3.0" never also matches a branch such as "release/v1.3.0".
++    /// </summary>
++    private static string RemoteRef(RunnerProfile p) =>
++        string.IsNullOrWhiteSpace(p.Branch) || p.PinsCommit
++            ? "HEAD"
++            : $"\"refs/heads/{p.Branch}\" \"refs/tags/{p.Branch}\" \"refs/tags/{p.Branch}^{{}}\"";
++
++    /// <summary>
++    /// The commit the remote has for the profile's ref, chosen as git clone --branch chooses: a branch of that
++    /// name first, else the tag's commit. A pinned commit is its own answer.
++    /// </summary>
++    private static string PickRemoteHash(RunnerProfile p, IEnumerable<string> lines)
++    {
++        if (p.PinsCommit) return p.Branch!;
++        var refs = lines.Select(l => l.Trim().Split('\t', 2))
++            .Where(f => f.Length == 2 && f[0].Length == 40 && f[0].All(Uri.IsHexDigit))
++            .GroupBy(f => f[1])
++            .ToDictionary(g => g.Key, g => g.First()[0]);
++        if (string.IsNullOrWhiteSpace(p.Branch))
++            return refs.TryGetValue("HEAD", out var head) ? head : refs.Values.FirstOrDefault() ?? "";
++        foreach (var name in new[] { $"refs/heads/{p.Branch}", $"refs/tags/{p.Branch}^{{}}", $"refs/tags/{p.Branch}" })
++            if (refs.TryGetValue(name, out var hash)) return hash;
++        return "";
++    }
++
++    /// <summary>Downloads exactly one commit (a Custom Runner URL ending in "#&lt;40-character hash&gt;").</summary>
++    private static async Task<bool> CloneCommitAsync(RunnerProfile p, string dir, Action<string> log, CancellationToken ct)
++    {
++        Directory.CreateDirectory(dir);
++        return await ProcessRunner.RunAsync("git", "init --quiet", dir, log, ct) == 0
++            && await ProcessRunner.RunAsync("git", $"remote add origin \"{p.GitUrl}\"", dir, log, ct) == 0
++            && await ProcessRunner.RunAsync("git", $"fetch --depth 1 origin {p.Branch}", dir, log, ct) == 0
++            && await ProcessRunner.RunAsync("git", "checkout --quiet --detach FETCH_HEAD", dir, log, ct) == 0;
++    }
++
+     public static bool HasSource(RunnerProfile p) => Directory.Exists(Path.Combine(SourceDir(p), ".git"));
+ 
+     /// <summary>Short git revision of the downloaded source, or "" if there is none.</summary>
+@@ -302,9 +337,23 @@ public sealed class RunnerService
+                 log("[!!] git fetch failed.");
+                 return false;
+             }
+-            // Determine the upstream tracking branch (e.g. origin/main or origin/master)
+-            var trackResult = await ProcessRunner.RunAndCaptureAsync("git", "rev-parse --abbrev-ref --symbolic-full-name @{u}", dir, ct);
+-            var upstream = string.IsNullOrWhiteSpace(trackResult) ? "origin/HEAD" : trackResult.Trim();
++            // A pinned branch, tag or commit: fetch exactly that and check it out (the ref may have changed).
++            string upstream;
++            if (!string.IsNullOrWhiteSpace(p.Branch))
++            {
++                if (await ProcessRunner.RunAsync("git", $"fetch --depth 1 origin \"{p.Branch}\"", dir, log, ct) != 0)
++                {
++                    log($"[!!] git fetch of '{p.Branch}' failed.");
++                    return false;
++                }
++                upstream = "FETCH_HEAD";
++            }
++            else
++            {
++                // The upstream tracking branch (e.g. origin/main or origin/master)
++                var trackResult = await ProcessRunner.RunAndCaptureAsync("git", "rev-parse --abbrev-ref --symbolic-full-name @{u}", dir, ct);
++                upstream = string.IsNullOrWhiteSpace(trackResult) ? "origin/HEAD" : trackResult.Trim();
++            }
+             if (await ProcessRunner.RunAsync("git", $"reset --hard {upstream}", dir, log, ct) != 0)
+             {
+                 log("[!!] git reset failed.");
+@@ -317,7 +366,10 @@ public sealed class RunnerService
+             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);   // leftover from a failed clone
+             Directory.CreateDirectory(Path.GetDirectoryName(dir)!);
+             var branchArg = string.IsNullOrWhiteSpace(p.Branch) ? "" : $"--branch \"{p.Branch}\" ";
+-            if (await ProcessRunner.RunAsync("git", $"clone --depth 1 {branchArg}\"{p.GitUrl}\" \"{dir}\"", null, log, ct) != 0)
++            var cloned = p.PinsCommit
++                ? await CloneCommitAsync(p, dir, log, ct)
++                : await ProcessRunner.RunAsync("git", $"clone --depth 1 {branchArg}\"{p.GitUrl}\" \"{dir}\"", null, log, ct) == 0;
++            if (!cloned)
+             {
+                 log("[!!] git clone failed.");
+                 log("If it says the repository was not found, the runner may have been deleted or the URL is wrong " +
+-- 
+2.56.0.windows.2
+

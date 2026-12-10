@@ -58,7 +58,7 @@ You need Windows 10 or 11 x64, Rust (the version pinned in `rust-toolchain.toml`
 installs it), Visual Studio 2022 Build Tools (C++), and `dxc` from the Windows SDK.
 
 ```powershell
-git clone https://github.com/<owner>/kestrel.git C:\src\kestrel
+git clone https://github.com/foldedapples/kestrel.git C:\src\kestrel
 Set-Location C:\src\kestrel
 cargo build --release -p kestrel
 target\release\kestrel.exe run "D:\Games\<game>\<game>.exe" --execute --console series-x

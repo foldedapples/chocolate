@@ -32,4 +32,4 @@ All commands run in PowerShell from a short-path checkout (for example `C:\src\k
    ```
 
 The direct download URL is then
-`https://github.com/<owner>/kestrel/releases/download/v0.1.0-alpha.1/kestrel-v0.1.0-alpha.1-windows-x64-FULL.zip`.
+`https://github.com/foldedapples/kestrel/releases/download/v0.1.0-alpha.1/kestrel-v0.1.0-alpha.1-windows-x64-FULL.zip`.

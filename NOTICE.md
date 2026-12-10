@@ -20,6 +20,12 @@ Upstream lineage and licences, all preserved:
   `f2d29fea48a920b608c2e750d25ebfe06e0288c2`), used as a benchmark and
   reference; ports carry `Ported-from: larpcity/larp@<commit> <path>`.
 
+Release zips also carry **Microsoft's DirectX 12 Agility SDK runtime** (`bin\D3D12\D3D12Core.dll`
+and `d3d12SDKLayers.dll`, NuGet package `Microsoft.Direct3D.D3D12`). It is Microsoft's software,
+distributed unmodified under Microsoft's licence, which ships beside it as
+`bin\D3D12\LICENSE-Microsoft-D3D12.txt`. It is not covered by the GPL, and nothing in this project
+is from or endorsed by Microsoft.
+
 The internal crate names (`larp-core`, `larp-gpu`, ...) and the `LARP_*`
 environment variables are kept on purpose: they keep upstream ports
 reviewable as small diffs, and AmericasLauncher's CNF settings keep working.

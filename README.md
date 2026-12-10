@@ -19,7 +19,7 @@ Get `chocolate-v<version>-windows-x64-FULL.zip` from [Releases](../../releases).
 `.sha256` file beside it. To check the download:
 
 ```powershell
-(Get-FileHash .\chocolate-v0.1.0-alpha.2-windows-x64-FULL.zip -Algorithm SHA256).Hash
+(Get-FileHash .\chocolate-v0.1.0-alpha.3-windows-x64-FULL.zip -Algorithm SHA256).Hash
 ```
 
 ## Windows setup
@@ -41,10 +41,10 @@ Requirements: Windows 10/11 x64, a Direct3D 12 GPU with Shader Model 6.6, and Mi
 box; `bin\SDL3.dll` (optional) adds other pads, and `bin\dlss\` / `bin\fsr\` (optional) hold
 NVIDIA's or AMD's upscaler files. See `SETUP.txt` in the zip.
 
-> **Known issue in v0.1.0-alpha.1 and v0.1.0-alpha.2:** those zips lack `bin\D3D12\` (Microsoft's
+> **Use v0.1.0-alpha.3 or later.** The alpha.1 and alpha.2 zips lack `bin\D3D12\` (Microsoft's
 > D3D12 Agility runtime 1.620), and their exe then cannot create a Direct3D 12 device, so the
-> game cannot start. Builds from `main` fall back to Windows' own runtime and say so; release
-> zips from now on include `bin\D3D12\`.
+> game cannot start. alpha.3 includes the runtime, and falls back to Windows' own runtime if it
+> is missing, and says so.
 
 ## AmericasLauncher
 
@@ -55,7 +55,7 @@ AmericasLauncher has two ways in. Only the first works today; see
   1. Under Custom Runners, add this repository's URL. AmericasLauncher builds it with Cargo
      and finds `chocolate.exe` itself.
   2. Play passes `run "<game exe>" --execute --console series-s|series-x`.
-  3. To pin a release, add `#v0.1.0-alpha.2` to the URL. This needs the patch in
+  3. To pin a release, add `#v0.1.0-alpha.3` to the URL. This needs the patch in
      `launcher-patch/`, which has not been compiled yet. Without it, the launcher builds the
      default branch.
 - **FULL ZIP:** the launcher's CNF tabs (Original, Community, Larp-AMD) only install from their

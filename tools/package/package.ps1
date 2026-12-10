@@ -117,6 +117,12 @@ try {
         $fv = (Get-Item -LiteralPath $core).VersionInfo
         if ($fv.FileMajorPart -ne 1 -or $fv.FileMinorPart -ne 620) { Fail "-AgilityDir: D3D12Core.dll is version $($fv.FileVersion), not 1.620.x (agility.rs asks for 620)" }
         $agility = "$($fv.FileMajorPart).$($fv.FileMinorPart).$($fv.FileBuildPart)"
+        # Microsoft's licence lets us redistribute the runtime if end users
+        # get terms that protect it as much: its LICENSE.txt ships beside it.
+        # It lies at the package's root, four levels above build\native\bin\x64.
+        $agilityLicense = Join-Path $AgilityDir '..\..\..\..\LICENSE.txt'
+        if (-not (Test-Path -LiteralPath $agilityLicense -PathType Leaf)) { Fail "-AgilityDir: no LICENSE.txt at the NuGet package's root ($agilityLicense); pass build\native\bin\x64 of an extracted package" }
+        if (-not (Select-String -LiteralPath $agilityLicense -Pattern 'DISTRIBUTABLE CODE' -Quiet)) { Fail "-AgilityDir: $agilityLicense is not the Agility SDK licence" }
     }
     # The id compiled into the exe (build.rs) and written to BUILD.txt; the
     # checks below refuse a package whose exe says anything else.
@@ -170,6 +176,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $AgilityDir 'D3D12Core.dll') $d3d
         $layers = Join-Path $AgilityDir 'd3d12SDKLayers.dll'
         if (Test-Path -LiteralPath $layers) { Copy-Item -LiteralPath $layers $d3d }
+        Copy-Item -LiteralPath $agilityLicense (Join-Path $d3d 'LICENSE-Microsoft-D3D12.txt')
     }
     $bundled = @('chocolate.exe', 'shader-replace')
     if ($Sdl3) { $bundled += 'SDL3.dll' }
@@ -192,6 +199,7 @@ try {
 
     Step 'Checking the staged package'
     if (-not $NoAgility -and -not (Test-Path (Join-Path $bin 'D3D12\D3D12Core.dll'))) { Fail 'missing bin\D3D12\D3D12Core.dll' }
+    if (-not $NoAgility -and -not (Test-Path (Join-Path $bin 'D3D12\LICENSE-Microsoft-D3D12.txt'))) { Fail 'missing bin\D3D12\LICENSE-Microsoft-D3D12.txt' }
     foreach ($f in 'configure.cmd', 'series-s.cmd', 'series-x.cmd', 'SETUP.txt', 'BUILD.txt', 'LICENSE', 'NOTICE.md',
                    'bin\chocolate.exe', 'bin\configure.ps1', 'bin\launch.ps1', 'bin\options.ps1', 'bin\options.default.ini') {
         if (-not (Test-Path (Join-Path $stage $f))) { Fail "missing $f" }
@@ -204,7 +212,7 @@ try {
     $said = Get-ExeVersion (Join-Path $bin 'chocolate.exe')
     if ($said -ne $expected) { Fail "chocolate.exe --version says '$said', not '$expected' (a stale or foreign exe)" }
     # Only the layout's files: no game files, saves, logs, caches, symbols or settings.
-    $allowed = '^(configure\.cmd|series-[sx]\.cmd|SETUP\.txt|BUILD\.txt|LICENSE|NOTICE\.md|bin\\(chocolate\.exe|configure\.ps1|launch\.ps1|options\.ps1|options\.default\.ini|SDL3\.dll|D3D12\\(D3D12Core|d3d12SDKLayers)\.dll|shader-replace\\[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views)))$'
+    $allowed = '^(configure\.cmd|series-[sx]\.cmd|SETUP\.txt|BUILD\.txt|LICENSE|NOTICE\.md|bin\\(chocolate\.exe|configure\.ps1|launch\.ps1|options\.ps1|options\.default\.ini|SDL3\.dll|D3D12\\((D3D12Core|d3d12SDKLayers)\.dll|LICENSE-Microsoft-D3D12\.txt)|shader-replace\\[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views)))$'
     $files = @(Get-ChildItem -Recurse -File $stage)
     foreach ($file in $files) {
         $rel = $file.FullName.Substring($stage.Length + 1)

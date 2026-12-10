@@ -52,9 +52,12 @@ Visual C++ runtime
 Direct3D 12 runtime
 -------------------
   bin\D3D12\           Microsoft's D3D12 Agility SDK runtime 1.620
-                       (D3D12Core.dll, redistributable, from the NuGet
+                       (D3D12Core.dll and d3d12SDKLayers.dll, from the NuGet
                        package Microsoft.Direct3D.D3D12 1.620.x,
                        build\native\bin\x64). Release zips include it.
+                       These files are Microsoft's, not GPL: by using them
+                       you agree to Microsoft's terms in
+                       bin\D3D12\LICENSE-Microsoft-D3D12.txt.
                        Without it chocolate.exe says "D3D12 runtime: asking
                        Windows for SDK version ..." and runs on Windows' own
                        runtime, which can stop the game with a device

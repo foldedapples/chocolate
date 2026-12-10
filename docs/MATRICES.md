@@ -39,6 +39,9 @@ no second GPU.
 | Check | Result |
 |---|---|
 | `tools\package\package.ps1` builds, stages, checks and zips | ✅ 166 files, 85 replacement shaders, 10.1 MB; `.sha256` matches |
+| Exe, `BUILD.txt` and the exe read back out of the zip name the same build id and SHA-256 | ✅ checked by the script on every package |
+| A stale exe is refused (new commit, old exe, `-SkipBuild`) | ✅ packaging fails: "a stale or foreign exe" |
+| `configure.cmd` refuses an exe that is not `BUILD.txt`'s build (partly extracted update) | ✅ exit 6 with a message |
 | No local paths, symbols, game files or settings in the zip | ✅ checked by the script (it failed twice on embedded paths until those were fixed) |
 | Clean extraction to a path with spaces; `configure.cmd` with a typed game folder | ✅ picks the game exe and skips a crash reporter |
 | `bin\configure.ps1 -GameDir` through AmericasLauncher's own `Read-Host` wrapper | ✅ |
@@ -58,6 +61,9 @@ no second GPU.
 | Budget validation, `LARP_UPSCALER=0` consistency, dstorage cap warning, effective-settings block | — (found by audit) | ✅ bad `--stream-budget` / `--card-budget` rejected; settings block printed | launcher-started run: compare its block with a direct run |
 | DirectStorage: a file handle per worker | larpcity/larp#3951 (b624246, e06f3d4, 9f3c31b, 9967897) | ✅ 3 upstream tests pass; synthetic read benchmark (below) | diag-build dstorage report: read ms per request, Submit→status p99, traversal hitches on city-drive |
 | Small-card headroom (512 MB under a budget below 7,680 MB) and shared-memory use in the memory line | Darner `smallcard.rs` @ f8a651e (guard only; Series S switch not ported) | ✅ 4 unit tests | 6–8 GB card: shared use, kept-texture drops, frame times, screenshots/motion A/B with `LARP_SMALL_CARD_HEADROOM_MB=0` |
+| Root constants sent by changed span; `RootConstantsPart` count; `LARP_ROOT_CONSTANTS_WHOLE=1` off switch | VODKA `9ac7af7` (skuza-oss) | ✅ 3 unit tests (10,000 randomized partial sends leave the list holding the new block); larp-gpu, larp-core, larp-hle suites pass; no clippy findings in the change | CPU busy and submit zones with and without the switch; screenshots/motion (BENCHMARKING.md) |
+| Build id in the exe, `BUILD.txt` and the zip checks | written here; VODKA v0.4.14's stale exe as the lesson | ✅ see the FULL zip table | — |
+| Frame cap: VODKA's sleep + 1.5 ms spin | VODKA `f57e5a4` / MiniXS #482 | measured only (`tools/pacing-bench`, VODKA.md); **not adopted** | in-game A/B at 30/40/60 on a 6-core CPU |
 
 ### Synthetic check of the #3951 port (not in game)
 

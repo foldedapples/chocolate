@@ -82,6 +82,7 @@ Other builds:
 
 Benchmarks: [docs/BENCHMARKING.md](docs/BENCHMARKING.md) and `tools\bench\bench.ps1`.
 Source map and port plan: [docs/SOURCE-MAP.md](docs/SOURCE-MAP.md).
+VODKA v0.5.1 study and comparison: [docs/VODKA.md](docs/VODKA.md).
 
 ## Licence and credits
 

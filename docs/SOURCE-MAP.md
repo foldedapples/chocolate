@@ -9,6 +9,7 @@ Pinned sources (2026-12-10):
 | LarpCity main (for later ports) | larpcity/larp | `main` | `2344b09` |
 | Darner | tyr0nsur/Darner | `main` | `f8a651e` (release tag `v2026.12.02.02` → `fa84f7e`) |
 | AmericasLauncher | isaac-btw/AmericasLauncher | `main` | `62134d8` |
+| VODKA | skuza-oss/vodka | `v0.5.1` | `f57e5a4` (also `v0.5.0` → `6185e40`, `v0.4.15` → `7c48fd8`) |
 
 **How the histories relate.**
 - Stock `85b5b41` is the root commit of LarpCity's `main`. LarpCity v1.3.0 is that root plus
@@ -18,6 +19,9 @@ Pinned sources (2026-12-10):
   Matching lines suggests it also carries six later LarpCity commits: `dc60746` (#5602),
   `a0820f3`, `d4592b3` (#5490), `0605797` (#5399), `40f252a` (#5324) and `f42ed23` (#4945).
   This matching is heuristic.
+- VODKA has its own history (root `ce75e9b`, a different CNF source drop) and does not contain
+  `85b5b41`. Its changes are re-ported by hand with credit. The full study, with code paths,
+  origins, risks and what was adopted, is in [VODKA.md](VODKA.md).
 - So a Darner feature is either Darner's own work (it has a CARRY.md row and no LarpCity
   commit) or inherited from LarpCity. An inherited feature must be ported from its LarpCity
   commit, never through Darner, or the same subsystem gets pulled in twice.

@@ -9,7 +9,11 @@ All commands run in PowerShell from a short-path checkout (for example `C:\src\c
    ```
 
    This writes `dist\chocolate-v<version>-windows-x64-FULL.zip` and its `.sha256`. `BUILD.txt`
-   in the zip names the commit.
+   in the zip names the commit, the build id (the commit, `-dirty` for uncommitted changes) and
+   the SHA-256 of `bin\chocolate.exe`. The script fails if the exe, or the exe read back out of
+   the finished zip, is not that build, so a stale exe (`-SkipBuild` after a new commit) cannot
+   be released. Put the zip's SHA-256 and the exe's SHA-256 (the script prints both) in the
+   release notes.
 
 2. Test the zip from a clean extraction to a path with spaces: run `configure.cmd`, then
    `series-x.cmd` and `series-s.cmd`. Run configure again, extract the zip again over the

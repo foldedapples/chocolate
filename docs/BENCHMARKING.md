@@ -1,4 +1,4 @@
-# Benchmark protocol: Chocolate vs stock CNF, Darner f8a651e, LarpCity v1.3.0
+# Benchmark protocol: Chocolate vs stock CNF, Darner f8a651e, LarpCity v1.3.0, VODKA v0.5.1
 
 ## Acceptance target (same-quality runs only)
 
@@ -22,18 +22,35 @@ one first-launch run (`-ColdCache`) reported on its own. Report numbers only fro
 Also report for every run:
 - 1% and 0.1% lows;
 - the number of frames over 50 ms;
-- sustained drops (seconds in a row below 40 FPS).
+- sustained drops (seconds in a row below 40 FPS);
+- CPU preparation time and GPU time per frame (PresentMon 2.x `CPUBusy` and `GPUBusy`, median
+  and p99), so each result says whether the CPU or the GPU bounded it.
+
+**VODKA v0.5.1** (`f57e5a4`) is a direct-launch baseline on supported NVIDIA hardware only
+(its README supports NVIDIA RTX cards only). Run `vodka.exe run "<game exe>" --execute --console …`
+directly, not through its own launcher, so no launcher setting differs. VODKA defaults to
+`%LOCALAPPDATA%\larp` like stock and LarpCity, so give it its own `LARP_CACHE_DIR` and
+`LARP_DATA_DIR`. It turns some features on by default that the others lack (thin lists, async
+compute, its audio and pacing changes); record its startup lines with every run, and test those
+features with VODKA's own switches (`LARP_ASYNC_COMPUTE=0`, `LARP_DEFER_LISTS`) only in separate,
+labelled runs. VODKA's published numbers are not used here until reproduced with these settings.
+AmericasLauncher has no VODKA entry; the launcher checks stay with Original CNF, Community
+CNF-Larp, Darner and Chocolate (MATRICES.md).
 
 `tools\bench\bench.ps1` computes all of these. Rendered FPS excludes generated frames, using
 PresentMon 2.x's `FrameType`.
 
-## Matched settings (identical across all four runners)
+## Matched settings (identical across all runners)
 
-Use the same `settings.ini` values for every runner and record them as `-Preset`:
+Use the same save, route, and `settings.ini` values for every runner, and record them as
+`-Preset`:
 - output resolution;
 - upscaler and its mode/scale (or the title's TAA);
+- ray-tracing mode;
+- crowd and traffic density, draw distance;
 - texture detail;
-- the title's quality options (shadows, lighting, reflections, LOD).
+- the title's other quality options (shadows, lighting, reflections, LOD);
+- a warm cache (one discarded run first).
 
 Keep these fixed:
 - **frame_generation = Off**;
@@ -42,7 +59,9 @@ Keep these fixed:
 - no `--stream-budget` / `--card-budget` (they lower mip residency, which is a quality change);
 - the same Series S/X console option.
 
-Lower-quality presets are reported in a separate table and never count toward the target.
+Lower-quality presets are reported in a separate table and never count toward the target. So
+are runs with frame generation on (report generated FPS beside rendered FPS) and runs with any
+runner option that changes the image (VODKA's visual tweaks, budgets, upscaler overrides).
 
 ## Routes
 
@@ -75,7 +94,13 @@ Run each warm-cache route on each runner:
 & $B -Runner larpcity-v1.3.0 -RunnerExe C:\src\larpcity-v1.3.0\target\release\larp.exe   -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q -Env @{ LARP_FRAME_RATE = '1000'; LARP_CACHE_DIR = "$env:LOCALAPPDATA\larpcity-130\cache" }
 & $B -Runner darner          -RunnerExe C:\src\darner\target\release\darner.exe          -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q
 & $B -Runner chocolate         -RunnerExe C:\src\chocolate\target\release\chocolate.exe        -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q -Env @{ LARP_FRAME_RATE = '1000' }
+# NVIDIA only:
+& $B -Runner vodka-v0.5.1    -RunnerExe C:\src\vodka-v0.5.1\target\release\vodka.exe     -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q -Env @{ LARP_FRAME_RATE = '1000'; LARP_CACHE_DIR = "$env:LOCALAPPDATA\vodka-051\cache"; LARP_DATA_DIR = "$env:LOCALAPPDATA\vodka-051\data" }
 ```
+
+Build VODKA from the pinned tag (`git clone https://github.com/skuza-oss/vodka; git checkout v0.5.1`)
+with its own `cargo build --release -p larp`, or use its release zip after checking the SHA-256
+VODKA publishes. Record which one in the notes.
 
 Repeat with `-Route camera-turns|aim|pause-map|gpu-heavy`.
 
@@ -172,10 +197,36 @@ cargo build --profile tracy -p chocolate --features tracy
 Then look at the `submit: sweep` zone's share of frame time on the city-drive and camera-turns
 routes. Port #3986 only if that zone shows up in slow frames.
 
+### Root constants sent by changed span (VODKA `9ac7af7` port)
+
+The diagnostics build's table-fill line now reports "blocks of constants N (M of them sent in
+part)". On city-drive and camera-turns, compare `CPUBusy` and the Tracy submit zones with and
+without `LARP_ROOT_CONSTANTS_WHOLE=1` (whole sends, the old behaviour), same build, same route.
+Check screenshots and motion for any difference; there should be none, because the list ends
+up holding the same words either way.
+
+### Frame cap (30, 40, 60 FPS)
+
+`tools/pacing-bench` measures wake-up lateness without the game (VODKA.md, "Pacing
+measurements"). In game, cap with `LARP_FRAME_RATE=30|40|60` and capture city-drive with
+PresentMon. Repeat with background CPU load (for example a `cargo build`) and while streaming
+(fast driving into a new district). Report p99 frame time, the share of frames more than 1 ms
+over the target interval, CPU use, and any audio crackle or underruns heard or logged. Change
+one thing at a time (timer method, then thread priorities) and repeat the runs after each.
+
+### RTX 50 white cutscenes (VODKA PR #142)
+
+On the RTX 5070 Ti with a 610.x or newer driver, play the first 21:9 letterboxed cutscene and
+one cutscene at night with every runner. A pass is no solid-white or runaway-bright frames
+(auto-exposure). VODKA PR #142 fixed this in VODKA's own `narrow_raw_loads` shader optimizer,
+which Chocolate does not have, so a failure in Chocolate means a different cause. Record the
+driver version and screenshots. Any later shader optimization that narrows raw buffer loads
+must pass this case on RTX 50 and on an AMD card before it is kept.
+
 ## Results tables to fill in
 
-| Runner | Commit | Route | Run | Avg FPS | p99 ms | 1% low | >50 ms | Drops | Pass |
-|---|---|---|---|---|---|---|---|---|---|
+| Runner | Commit | Route | Run | Avg FPS | p99 ms | 1% low | >50 ms | Drops | CPU busy p50/p99 ms | GPU busy p50/p99 ms | Pass |
+|---|---|---|---|---|---|---|---|---|---|---|---|
 
 Record the CPU, RAM, GPU/VRAM, driver, resolution and preset for each machine; `bench.ps1`
 writes these to `meta.json` automatically.

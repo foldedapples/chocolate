@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-  Frame-time benchmark for Chocolate and the three upstream runners (stock CNF larp,
-  Darner, LarpCity v1.3.0), direct or through AmericasLauncher.
+  Frame-time benchmark for Chocolate and the upstream runners (stock CNF larp,
+  Darner, LarpCity v1.3.0, VODKA v0.5.1), direct or through AmericasLauncher.
 
 .DESCRIPTION
   Uses PresentMon (https://github.com/GameTechDev/PresentMon, 2.x CLI) to capture
@@ -11,7 +11,9 @@
 
   Per run it records: avg rendered FPS, p50/p95/p99 frame time, 1% low and 0.1% low
   FPS, number of frames above 50 ms, and sustained drops (any 1 s window whose
-  rendered FPS is below the target). A run passes when avg >= 40 FPS and
+  rendered FPS is below the target). With PresentMon 2.x it also records the
+  median and p99 of CPUBusy (the CPU's preparation time for the frame) and
+  GPUBusy (time the GPU worked on it), which show which side bounds a run. A run passes when avg >= 40 FPS and
   p99 <= 25 ms (configurable).
 
   Every run writes the exact hardware, driver, display mode, runner exe hash, the
@@ -83,6 +85,8 @@ $CacheRoots = @{
     'cnf-stock'       = Join-Path $env:LOCALAPPDATA 'larp\cache'
     'larpcity-v1.3.0' = Join-Path $env:LOCALAPPDATA 'larp\cache'
     'darner'          = Join-Path $env:LOCALAPPDATA 'darner\cache'
+    # VODKA defaults to %LOCALAPPDATA%\larp too; give it its own LARP_CACHE_DIR.
+    'vodka-v0.5.1'    = Join-Path $env:LOCALAPPDATA 'larp\cache'
 }
 if ($Env.ContainsKey('LARP_CACHE_DIR')) { $CacheRoots[$Runner] = $Env['LARP_CACHE_DIR'] }
 
@@ -161,6 +165,11 @@ function Measure-Capture([string]$csv) {
     if ($below -gt 0) { $drops += [ordered]@{ end_s = $sec; seconds = $below } }
 
     $p99 = Get-Percentile $sorted 99
+    # PresentMon 2.x per-frame CPU preparation and GPU work (ms), rendered frames only.
+    $busy = { param($col) if ($cols -contains $col) { [double[]](@($app | ForEach-Object { [double]$_.$col } | Where-Object { $_ -ge 0 }) | Sort-Object) } else { $null } }
+    $cpuBusy = & $busy 'CPUBusy'
+    $gpuBusy = & $busy 'GPUBusy'
+    $pct = { param($v, $p) if ($v) { [math]::Round((Get-Percentile $v $p), 2) } else { $null } }
     [ordered]@{
         frames_rendered   = $ft.Count
         frames_generated  = $generated
@@ -173,6 +182,10 @@ function Measure-Capture([string]$csv) {
         low1_fps          = [math]::Round($low1, 1)
         low01_fps         = [math]::Round($low01, 1)
         spikes_over_50ms  = @($ft | Where-Object { $_ -gt $SpikeMs }).Count
+        cpu_busy_p50_ms   = & $pct $cpuBusy 50
+        cpu_busy_p99_ms   = & $pct $cpuBusy 99
+        gpu_busy_p50_ms   = & $pct $gpuBusy 50
+        gpu_busy_p99_ms   = & $pct $gpuBusy 99
         sustained_drops   = $drops
         pass              = ($avgFps -ge $TargetFps -and $p99 -le $TargetP99Ms)
     }
@@ -233,7 +246,7 @@ for ($i = 1; $i -le $Runs; $i++) {
     $m['run'] = $i
     $results += [pscustomobject]$m
     $verdict = if ($m.pass) { 'PASS' } else { 'MISS' }
-    Write-Host ("   {0}: avg {1} fps, p99 {2} ms, 1% low {3} fps, >50ms x{4}, generated frames {5}" -f $verdict, $m.avg_fps, $m.p99_ms, $m.low1_fps, $m.spikes_over_50ms, $m.frames_generated)
+    Write-Host ("   {0}: avg {1} fps, p99 {2} ms, 1% low {3} fps, >50ms x{4}, generated frames {5}, CPU busy p50 {6} ms, GPU busy p50 {7} ms" -f $verdict, $m.avg_fps, $m.p99_ms, $m.low1_fps, $m.spikes_over_50ms, $m.frames_generated, $m.cpu_busy_p50_ms, $m.gpu_busy_p50_ms)
 
     if ($PSCmdlet.ParameterSetName -eq 'Launch' -and -not $proc.HasExited) {
         if ($NoPrompt -or (Read-Host '   Stop the runner now? [Y/n]') -ne 'n') { Stop-Process -Id $proc.Id; $proc.WaitForExit(15000) | Out-Null }
@@ -241,7 +254,7 @@ for ($i = 1; $i -le $Runs; $i++) {
     }
 }
 
-$results | Select-Object run, avg_fps, p50_ms, p95_ms, p99_ms, max_ms, low1_fps, low01_fps, spikes_over_50ms, frames_rendered, frames_generated, pass |
+$results | Select-Object run, avg_fps, p50_ms, p95_ms, p99_ms, max_ms, low1_fps, low01_fps, spikes_over_50ms, cpu_busy_p50_ms, cpu_busy_p99_ms, gpu_busy_p50_ms, gpu_busy_p99_ms, frames_rendered, frames_generated, pass |
     Export-Csv -NoTypeInformation -Encoding utf8 (Join-Path $runDir 'summary.csv')
 $results | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $runDir 'summary.json')
 $allPass = -not ($results | Where-Object { -not $_.pass })

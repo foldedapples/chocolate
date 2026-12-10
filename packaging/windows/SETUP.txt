@@ -1,0 +1,51 @@
+Kestrel - Windows setup
+=======================
+
+Kestrel is an experimental, open-source compatibility layer (GPL-3.0-or-later)
+forked from CNF Larp. It does not include any game files: you need your own
+copy of the game.
+
+First setup
+-----------
+1. Extract this zip to a folder of its own, for example
+   C:\Games\Kestrel  (spaces in the path are fine).
+2. Run configure.cmd and give it the folder of your copy of the game.
+   If that folder holds more than one .exe, it asks which one is the game.
+3. Start the game with series-x.cmd (Series X) or series-s.cmd (Series S:
+   less memory, lighter picture settings; try it on 8 GB cards).
+
+Each script window shows the settings it used and where each came from,
+then the runner's own lines. "exit N" at the end is the game's exit code.
+
+Options
+-------
+options.ini (made by configure.cmd) holds the game's path, the frame-rate
+cap (30, 40 or 60), the streaming and card memory budgets, and the cache and
+data folders. Leave a value empty for the default. A LARP_* environment
+variable set outside the scripts wins over options.ini, and the script says so.
+
+Where your files are
+--------------------
+  data\     saves and the game's settings
+  mods\     your mods
+  cache\    shader and streaming caches (safe to delete; rebuilt on start)
+These are inside this folder, so they are kept apart from CNF Larp, LarpCity
+and Darner. Extracting a newer zip over this folder, or running
+configure.cmd again, never overwrites options.ini, data\, mods\ or cache\.
+
+Optional files (not included)
+-----------------------------
+  bin\SDL3.dll         gamepad input. Get SDL3.dll (x64) from
+                       https://github.com/libsdl-org/SDL/releases
+  bin\D3D12\           Microsoft's D3D12 Agility SDK runtime (D3D12Core.dll
+                       from the Microsoft.Direct3D.D3D12 NuGet package,
+                       build\native\bin\x64). Without it Windows' own
+                       Direct3D 12 runtime is used.
+  DLSS / FSR           see README.md (LARP_DLSS_PATH, LARP_FSR_PATH).
+
+Status
+------
+This is an experimental build. Boot, gameplay and frame rate have not been
+verified yet; see the release notes for what was and was not tested.
+
+Licence: LICENSE (GPL-3.0-or-later). Credits: NOTICE.md. Build: BUILD.txt.

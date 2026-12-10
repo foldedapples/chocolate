@@ -1,0 +1,178 @@
+<#
+.SYNOPSIS
+  Builds Kestrel, stages and checks the Windows FULL package, writes
+  kestrel-v<version>-windows-x64-FULL.zip and its .sha256.
+
+.DESCRIPTION
+  Layout (the CNF-Larp FULL layout AmericasLauncher expects, with our exe):
+    configure.cmd  series-s.cmd  series-x.cmd  SETUP.txt  BUILD.txt
+    LICENSE  NOTICE.md
+    bin\kestrel.exe  bin\shader-replace\  bin\configure.ps1  bin\launch.ps1
+    bin\options.ps1  bin\options.default.ini
+    [bin\SDL3.dll]  [bin\D3D12\]           (only when -Sdl3 / -AgilityDir)
+  data\, mods\, cache\ and options.ini are made by configure.cmd on the
+  user's machine and are never in the zip, so re-extracting keeps them.
+
+  The build maps local folders out of the binary (--remap-path-prefix,
+  /PDBALTPATH), and the checks refuse a package that still names this
+  machine's user folder, a .pdb, or any file outside the layout.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File tools\package\package.ps1
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File tools\package\package.ps1 -Sdl3 C:\sdl\SDL3.dll -AgilityDir C:\agility\build\native\bin\x64
+#>
+param(
+    # Defaults to apps\kestrel\Cargo.toml's version.
+    [string]$Version,
+    [string]$OutDir,
+    # Cargo's target folder; defaults to CARGO_TARGET_DIR or <repo>\target.
+    [string]$TargetDir,
+    # Package an exe that was already built with this script's flags.
+    [switch]$SkipBuild,
+    # Allow uncommitted changes (the BUILD.txt commit is then marked dirty).
+    [switch]$AllowDirty,
+    # Optional redistributables, bundled only when given.
+    [string]$Sdl3,
+    [string]$AgilityDir
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$triple = 'x86_64-pc-windows-msvc'
+if (-not $OutDir) { $OutDir = Join-Path $repo 'dist' }
+if (-not $TargetDir) { $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' } }
+
+function Fail([string]$Why) { Write-Host "PACKAGE CHECK FAILED: $Why" -ForegroundColor Red; exit 1 }
+function Step([string]$What) { Write-Host "== $What" -ForegroundColor Cyan }
+
+Push-Location $repo
+try {
+    if (-not $Version) {
+        $line = Select-String -Path 'apps\kestrel\Cargo.toml' -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+        if (-not $line) { Fail 'no version in apps\kestrel\Cargo.toml' }
+        $Version = $line.Matches[0].Groups[1].Value
+    }
+    $commit = (git rev-parse HEAD).Trim()
+    $dirty = [bool](git status --porcelain --untracked-files=no)
+    if ($dirty -and -not $AllowDirty) { Fail 'uncommitted changes; commit them or pass -AllowDirty' }
+    $name = "kestrel-v$Version-windows-x64-FULL"
+
+    if (-not $SkipBuild) {
+        Step "cargo build --release -p kestrel --locked ($commit)"
+        # Keep this machine's folders out of the binary: Cargo's registry, the
+        # checkout and the toolchain become fixed names, and the exe names
+        # only its .pdb's file name.
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+        $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
+        $flags = @(
+            "--remap-path-prefix=$cargoHome=/cargo",
+            "--remap-path-prefix=$rustupHome=/rustup",
+            "--remap-path-prefix=$repo=/kestrel",
+            '-Clink-arg=/PDBALTPATH:%_PDB%'
+        )
+        $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
+        $env:CARGO_TARGET_DIR = $TargetDir
+        cargo build --release -p kestrel --locked
+        if ($LASTEXITCODE -ne 0) { Fail "cargo build exited with $LASTEXITCODE" }
+    }
+    $exe = Join-Path $TargetDir 'release\kestrel.exe'
+    # The build compiles the replacement shaders into <repo>\target\shader-replace.
+    $shaders = Join-Path $repo 'target\shader-replace'
+    if (-not (Test-Path $exe)) { Fail "$exe is not built" }
+    if (-not (Test-Path $shaders)) { Fail "$shaders is not built" }
+
+    Step "Staging $name"
+    $stage = Join-Path $OutDir "stage\$name"
+    if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+    $bin = Join-Path $stage 'bin'
+    New-Item -ItemType Directory -Force -Path $bin | Out-Null
+    $win = Join-Path $repo 'packaging\windows'
+    Copy-Item (Join-Path $win '*.cmd'), (Join-Path $win 'SETUP.txt') $stage
+    Copy-Item (Join-Path $win 'bin\*') $bin
+    Copy-Item 'LICENSE', 'NOTICE.md' $stage
+    Copy-Item $exe $bin
+    Copy-Item -Recurse $shaders (Join-Path $bin 'shader-replace')
+    if ($Sdl3) { Copy-Item $Sdl3 (Join-Path $bin 'SDL3.dll') }
+    if ($AgilityDir) {
+        $d3d = Join-Path $bin 'D3D12'
+        New-Item -ItemType Directory -Force -Path $d3d | Out-Null
+        Copy-Item (Join-Path $AgilityDir 'D3D12Core.dll') $d3d
+        $layers = Join-Path $AgilityDir 'd3d12SDKLayers.dll'
+        if (Test-Path $layers) { Copy-Item $layers $d3d }
+    }
+    $bundled = @('kestrel.exe', 'shader-replace')
+    if ($Sdl3) { $bundled += 'SDL3.dll' }
+    if ($AgilityDir) { $bundled += 'D3D12 Agility SDK' }
+    $rustc = (rustc --version).Trim()
+    $built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm UTC')
+    $build = @(
+        "KESTREL v$Version (FULL - Windows x64)",
+        "version  $Version",
+        "commit   $commit$(if ($dirty) { ' (with uncommitted changes)' })",
+        "target   $triple, cargo build --release -p kestrel --locked",
+        "rustc    $rustc",
+        "built    $built",
+        "bundled  $($bundled -join ', ')"
+    )
+    [System.IO.File]::WriteAllLines((Join-Path $stage 'BUILD.txt'), $build, [System.Text.UTF8Encoding]::new($false))
+
+    Step 'Checking the staged package'
+    foreach ($f in 'configure.cmd', 'series-s.cmd', 'series-x.cmd', 'SETUP.txt', 'BUILD.txt', 'LICENSE', 'NOTICE.md',
+                   'bin\kestrel.exe', 'bin\configure.ps1', 'bin\launch.ps1', 'bin\options.ps1', 'bin\options.default.ini') {
+        if (-not (Test-Path (Join-Path $stage $f))) { Fail "missing $f" }
+    }
+    $dxil = @(Get-ChildItem (Join-Path $bin 'shader-replace') -Filter *.dxil).Count
+    if ($dxil -eq 0) { Fail 'bin\shader-replace holds no .dxil' }
+    $said = (& (Join-Path $bin 'kestrel.exe') --version 2>$null | Select-Object -Last 1)
+    if ($said -ne "kestrel $Version") { Fail "kestrel.exe --version says '$said', not 'kestrel $Version'" }
+    # Only the layout's files: no game files, saves, logs, caches, symbols or settings.
+    $allowed = '^(configure\.cmd|series-[sx]\.cmd|SETUP\.txt|BUILD\.txt|LICENSE|NOTICE\.md|bin\\(kestrel\.exe|configure\.ps1|launch\.ps1|options\.ps1|options\.default\.ini|SDL3\.dll|D3D12\\(D3D12Core|d3d12SDKLayers)\.dll|shader-replace\\[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views)))$'
+    $files = @(Get-ChildItem -Recurse -File $stage)
+    foreach ($file in $files) {
+        $rel = $file.FullName.Substring($stage.Length + 1)
+        if ($rel -notmatch $allowed) { Fail "unexpected file $rel" }
+    }
+    foreach ($script in Get-ChildItem $bin -Filter *.ps1) {
+        $errors = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$errors) | Out-Null
+        if ($errors) { Fail "$($script.Name) does not parse: $($errors[0].Message)" }
+    }
+    # No local machine paths: this user's folder, the checkout, the target folder.
+    $local = @($env:USERPROFILE, $repo, $TargetDir) | Where-Object { $_ } | ForEach-Object { [regex]::Escape($_) }
+    $pattern = '(?i)(' + ($local -join '|') + ')'
+    foreach ($file in $files) {
+        if ($file.Extension -in '.dxil') { continue }
+        $text = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($file.FullName))
+        $hit = [regex]::Match($text, $pattern)
+        if ($hit.Success) { Fail "$($file.Name) names a local path: $($hit.Value)" }
+    }
+    Write-Host "  $($files.Count) files, $dxil replacement shaders, kestrel $Version, no local paths"
+
+    Step "Writing $name.zip"
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zip = Join-Path $OutDir "$name.zip"
+    if (Test-Path $zip) { Remove-Item -Force $zip }
+    $archive = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
+    try {
+        foreach ($file in $files | Sort-Object FullName) {
+            # Forward slashes and no wrapper folder: extracts in place.
+            $entry = $file.FullName.Substring($stage.Length + 1).Replace('\', '/')
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, 'Optimal') | Out-Null
+        }
+    } finally { $archive.Dispose() }
+
+    $check = [System.IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        if ($check.Entries.Count -ne $files.Count) { Fail "the zip holds $($check.Entries.Count) entries, not $($files.Count)" }
+        if (-not ($check.Entries | Where-Object FullName -eq 'bin/kestrel.exe')) { Fail 'the zip has no bin/kestrel.exe' }
+    } finally { $check.Dispose() }
+
+    $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+    [System.IO.File]::WriteAllText("$zip.sha256", "$hash  $name.zip`n", [System.Text.UTF8Encoding]::new($false))
+    $mb = (Get-Item $zip).Length / 1MB
+    Write-Host ("  {0} ({1:N1} MB)" -f $zip, $mb)
+    Write-Host "  SHA-256 $hash"
+} finally {
+    Pop-Location
+}

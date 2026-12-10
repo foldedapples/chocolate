@@ -1,3 +1,15 @@
 /target
 **/*.rs.bk
 
+
+# Release output of tools/package/package.ps1: published as release assets, never committed.
+/dist/
+# A local install or test run inside the checkout: settings, saves, mods, caches, logs.
+/options.ini
+/data/
+/mods/
+/cache/
+*.log
+# Game files are never part of this repository.
+*.xvd
+*.xex

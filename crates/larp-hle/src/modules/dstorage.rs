@@ -550,6 +550,14 @@ fn scheduler() -> Option<&'static Scheduler> {
         tracing::debug!(workers = started, "dstorage: workers");
         #[cfg(feature = "diagnostics")]
         larp_gpu::on_report(stats::report);
+        // A release build with only the DirectStorage timers: the same
+        // report every 5 s on a thread of its own, without the rest of the
+        // diagnostics build's cost.
+        #[cfg(all(feature = "dstorage-stats", not(feature = "diagnostics")))]
+        let _ = std::thread::Builder::new().name("dstorage stats".into()).spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            stats::report();
+        });
     });
     Some(scheduler)
 }
@@ -567,7 +575,7 @@ pub fn use_cache(dir: std::path::PathBuf) {
 }
 
 /// Requests waiting for a worker and running, over every queue.
-#[cfg(feature = "diagnostics")]
+#[cfg(any(feature = "diagnostics", feature = "dstorage-stats"))]
 fn depth_now() -> (usize, usize) {
     let Some(scheduler) = scheduler() else {
         return (0, 0);

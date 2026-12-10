@@ -40,6 +40,10 @@ windows-sys = { workspace = true, features = [
 [features]
 # Debugging switches (scripted keys and the like).
 diagnostics = ["larp-gpu/diagnostics", "larp-loader/diagnostics"]
+# Only the DirectStorage timers of `diagnostics` (read, inflate, unpack,
+# write and store time per request, queue and status waits), for release
+# benchmarks of streaming.
+dstorage-stats = []
 # NVIDIA's Aftermath (`larp-gpu` `aftermath.rs`).
 aftermath = ["larp-gpu/aftermath"]
 

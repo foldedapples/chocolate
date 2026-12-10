@@ -37,13 +37,13 @@ pub(super) enum Served {
     Failed,
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(any(feature = "diagnostics", feature = "dstorage-stats"))]
 pub(super) use on::*;
 
-#[cfg(not(feature = "diagnostics"))]
+#[cfg(not(any(feature = "diagnostics", feature = "dstorage-stats")))]
 pub(super) use off::*;
 
-#[cfg(not(feature = "diagnostics"))]
+#[cfg(not(any(feature = "diagnostics", feature = "dstorage-stats")))]
 mod off {
     use super::{Phase, Served};
 
@@ -67,7 +67,7 @@ mod off {
     pub(crate) fn refused() {}
 }
 
-#[cfg(feature = "diagnostics")]
+#[cfg(any(feature = "diagnostics", feature = "dstorage-stats"))]
 mod on {
     use std::cell::Cell;
     use std::sync::Mutex;
@@ -308,6 +308,7 @@ mod on {
             take(&REFUSED),
             super::super::READERS_OPENED.load(Relaxed)
         );
+        #[cfg(feature = "diagnostics")]
         store::report();
     }
 }

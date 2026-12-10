@@ -99,8 +99,9 @@ Run each warm-cache route on each runner:
 ```
 
 Build VODKA from the pinned tag (`git clone https://github.com/skuza-oss/vodka; git checkout v0.5.1`)
-with its own `cargo build --release -p larp`, or use its release zip after checking the SHA-256
-VODKA publishes. Record which one in the notes.
+with its own `cargo build --release -p larp --bin vodka`, or use its release zip after checking the
+SHA-256 VODKA publishes. Record which one in the notes: a source build logs `VODKA-BUILD-ID:dev`,
+a release build its own id.
 
 Repeat with `-Route camera-turns|aim|pause-map|gpu-heavy`.
 

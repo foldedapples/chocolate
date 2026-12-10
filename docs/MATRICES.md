@@ -14,6 +14,7 @@ no second GPU.
 | CNF stock | `85b5b41a99d7` | `cargo build --release -p larp` | ✅ 143 s, `larp.exe`, `--version` and `run --help` checked |
 | LarpCity v1.3.0 | `f2d29fea48a9` | `cargo build --release -p larp` | ✅ 123 s, `larp.exe`, `run --help` checked |
 | Darner | `f8a651eb6781` | `cargo build --release -p darner` | ✅ 131 s, `darner.exe` |
+| VODKA v0.5.1 | `f57e5a4` | `cargo build --release -p larp --bin vodka` | ✅ 175 s, `vodka.exe`; `run --help` takes `--execute`, `--console`, `--stream-budget`, `--card-budget` as `bench.ps1` passes them. A source build reports `vodka 0.1.0`, build id `dev` (its release zips carry a real id) |
 | Chocolate | `main` (see `git log`) | `cargo build --release -p chocolate` | ✅ no warnings; 7 ported unit tests pass; CLI validation checked |
 
 ## AmericasLauncher compatibility

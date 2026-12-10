@@ -10,6 +10,10 @@ fn main() {
         .cpp(true)
         .std("c++17")
         .include("d3d12ma")
+        // A Visual C++ runtime older than 14.40 (VS 2022 17.10) in System32
+        // crashes at the first lock of a mutex made by the newer constexpr
+        // constructor (MSVCP140+0x12f70). Darner 3ff9641 (trustno1-coder).
+        .define("_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR", None)
         .file("d3d12ma/D3D12MemAlloc.cpp")
         .file("d3d12ma/shim.cpp")
         .warnings(false)

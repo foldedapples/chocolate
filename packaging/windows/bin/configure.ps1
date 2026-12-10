@@ -115,10 +115,51 @@ if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'shader-replace'))) {
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'SDL3.dll'))) {
     Write-Host 'Note: no bin\SDL3.dll: keyboard, mouse and Xbox (XInput) controllers work; SDL3.dll adds other pads. See SETUP.txt.'
 }
-if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'D3D12\D3D12Core.dll'))) {
+$core = Join-Path $PSScriptRoot 'D3D12\D3D12Core.dll'
+if (-not (Test-Path -LiteralPath $core)) {
     Write-Host "WARNING: no bin\D3D12\D3D12Core.dll (Microsoft's D3D12 Agility SDK 1.620). The game then runs on"
     Write-Host "         Windows' own Direct3D 12 runtime, which can stop the game with a device removal. Extract the"
     Write-Host '         whole zip again, or see SETUP.txt.'
+} else {
+    # Another version copied over this one: Windows can refuse Direct3D 12
+    # altogether for it (0x887E0003; Darner 231e403 saw it with a 1.614).
+    $cv = (Get-Item -LiteralPath $core).VersionInfo
+    if ($cv.FileMajorPart -ne 1 -or $cv.FileMinorPart -ne 620) {
+        Write-Host "WARNING: bin\D3D12\D3D12Core.dll is version $($cv.FileVersion), not the 1.620 this build was made for;"
+        Write-Host '         Windows may refuse Direct3D 12 with it. Extract the whole zip again.'
+    }
+}
+
+# NVIDIA's shader heap (driver setting 0x001ABC0F, 512 MiB by default):
+# the pipelines the game loads after its loading screen can fill it, and the
+# card is then lost (0x887A0005). LarpCity's crash guide names it the usual
+# cause of that crash on NVIDIA. Set per program, so chocolate.exe needs its
+# own; offered here, set only if you say yes (an administrator prompt).
+if (-not $vc) {
+    $runner = Join-Path $PSScriptRoot 'chocolate.exe'
+    $heap = Get-ChocolateShaderHeap $runner
+    if ($null -eq $heap) {
+        # No NVIDIA driver to ask: nothing to do.
+    } elseif ($heap -ge 1024) {
+        Write-Host "NVIDIA shader heap for chocolate.exe: $heap MiB."
+    } else {
+        Write-Host "NVIDIA shader heap for chocolate.exe: $heap MiB (the driver's default). The game can lose the card"
+        Write-Host '         (0x887A0005) once it loads its pipelines; 2048 MiB prevents that.'
+        $answer = Read-Host 'Set it to 2048 MiB now? Windows asks for administrator rights. (Y/n)'
+        if ($answer.Trim() -notmatch '^(?i)(n|no)$') {
+            # Declining the administrator prompt throws; the check below says so.
+            try { Start-Process -FilePath $runner -ArgumentList 'nv-profile', '--mb', '2048' -Verb RunAs -Wait -WindowStyle Hidden } catch { }
+            $heap = Get-ChocolateShaderHeap $runner
+            if ($heap -ge 1024) {
+                Write-Host "NVIDIA shader heap for chocolate.exe: $heap MiB. (bin\chocolate.exe nv-profile --remove undoes it.)"
+            } else {
+                Write-Host 'Not set (administrator rights refused, or the driver said no). To do it later, in an administrator'
+                Write-Host '         prompt: bin\chocolate.exe nv-profile --mb 2048'
+            }
+        } else {
+            Write-Host 'Left as it is. To set it later, in an administrator prompt: bin\chocolate.exe nv-profile --mb 2048'
+        }
+    }
 }
 Write-Host ''
 Write-Host 'Done. Start the game with series-x.cmd or series-s.cmd.'

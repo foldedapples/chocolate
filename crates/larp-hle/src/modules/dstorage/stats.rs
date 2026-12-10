@@ -7,7 +7,11 @@
 //! (in the queue before a worker takes the request; from the title's
 //! Submit to the status entry it polls), the queue's depth, the staging
 //! refusals and the decoded-result store's counts. A release build keeps
-//! the same calls, which do nothing.
+//! the same calls, which do nothing but time the wait in the queue when
+//! `LARP_TIMINGS` asks (`larp_gpu::timings`).
+//!
+//! The lines are at info: they are only built in on purpose (a release
+//! build logs nothing below info).
 
 /// Where a worker's time goes while it runs a request.
 #[derive(Clone, Copy)]
@@ -47,20 +51,25 @@ pub(super) use off::*;
 mod off {
     use super::{Phase, Served};
 
-    /// When a request or status entry was submitted (nothing kept).
+    /// When a request or status entry was submitted: kept only for
+    /// `LARP_TIMINGS` (`larp_gpu::timings`).
     #[derive(Clone, Copy)]
-    pub(crate) struct Stamp;
+    pub(crate) struct Stamp(Option<std::time::Instant>);
 
     impl Stamp {
         pub(crate) fn now() -> Stamp {
-            Stamp
+            Stamp(larp_gpu::timings::on().then(std::time::Instant::now))
         }
     }
 
     pub(crate) fn timed<T>(_: Phase, f: impl FnOnce() -> T) -> T {
         f()
     }
-    pub(crate) fn started(_: Stamp) {}
+    pub(crate) fn started(queued: Stamp) {
+        if let Some(at) = queued.0 {
+            larp_gpu::timings::ARCHIVE_QUEUE.since(at);
+        }
+    }
     pub(crate) fn finished(_: &super::super::Request, _: Served) {}
     pub(crate) fn status_written(_: Stamp) {}
     pub(crate) fn depth(_: usize) {}
@@ -148,6 +157,9 @@ mod on {
     /// A worker takes a request submitted at `queued`.
     pub(crate) fn started(queued: Stamp) {
         push(&QUEUE_US, queued.0.elapsed().as_micros());
+        if larp_gpu::timings::on() {
+            larp_gpu::timings::ARCHIVE_QUEUE.since(queued.0);
+        }
         SINCE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Instant::now);
     }
 
@@ -256,7 +268,7 @@ mod on {
             .map(|k| format!("{} {} ({:.1} MB)", name(k), requests[k], mb(bytes[k])))
             .collect();
         let sources = SOURCES.each_ref().map(take);
-        tracing::debug!(
+        tracing::info!(
             "dstorage requests, last {seconds:.1} s: {} ({:.1} MB of destination; file sources {}, memory {}), \
              failed {}; by kind: {}",
             requests.iter().sum::<u64>(),
@@ -267,7 +279,7 @@ mod on {
             kinds.join(", ")
         );
         let sizes = BY_SIZE.each_ref().map(take);
-        tracing::debug!(
+        tracing::info!(
             "dstorage destination sizes: to 4 KiB {}, 4-16 KiB {}, 16-64 KiB {}, 64-256 KiB {}, 256 KiB-1 MiB {}, \
              1-4 MiB {}, 4-16 MiB {}, over 16 MiB {}",
             sizes[0], sizes[1], sizes[2], sizes[3], sizes[4], sizes[5], sizes[6], sizes[7]
@@ -295,13 +307,13 @@ mod on {
                 )
             })
             .collect();
-        tracing::debug!(
+        tracing::info!(
             "dstorage time per request, ms by phase (workers busy on average {:.2}): {}",
             busy as f64 / 1e9 / seconds,
             served.join("; ")
         );
         let (waiting, running) = super::super::depth_now();
-        tracing::debug!(
+        tracing::info!(
             "dstorage waits: in the queue {}; Submit to status entry {}; queue now {waiting} waiting, {running} \
              running, most waiting after a Submit {}; staging refusals {}; file readers opened {}",
             spread(&QUEUE_US),

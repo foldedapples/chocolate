@@ -322,6 +322,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         super::created::note_quad(&base.key);
     }
     if p.made.get().is_none() {
+        let timed = crate::timings::on().then(Instant::now);
         start(p, REQUESTED);
         if waits_for_all() {
             wait_for(p, frame);
@@ -330,6 +331,9 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
             if p.made.get().is_none() && p.lasting() && p.asked.load(Ordering::Relaxed) == frame {
                 wait_lasting(p, frame);
             }
+        }
+        if let Some(since) = timed {
+            crate::timings::PIPELINE_WAIT.since(since);
         }
     }
     p.made.get()?.as_ref()

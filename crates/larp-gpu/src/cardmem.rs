@@ -377,6 +377,9 @@ static COUNT: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 /// Counts `n` of `what` (one of the constants above).
 pub(crate) fn add(what: usize, n: u64) {
     COUNT[what].fetch_add(n, Relaxed);
+    if crate::timings::on() {
+        crate::timings::cardmem(what, n);
+    }
 }
 
 /// The budget's part of the account's line (`crate::hostmem` `line`), with

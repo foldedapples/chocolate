@@ -115,6 +115,7 @@ mod planes;
 mod stall;
 pub mod streamed;
 pub mod tablefill;
+pub mod timings;
 mod vmcalls;
 mod watch;
 pub mod wcheap;

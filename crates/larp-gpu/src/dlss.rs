@@ -53,10 +53,16 @@ use crate::object::This;
 
 /// The title's upscaler is answered by DLSS or FSR where the host has one
 /// (checked when the title loads; with neither, the title keeps its own).
-/// `LARP_UPSCALER=off` leaves the title's own, unhooked.
+/// `LARP_UPSCALER=off` (or `0`, which the settings also read as off)
+/// leaves the title's own, unhooked.
 pub fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_UPSCALER").map_or(true, |v| !v.trim().eq_ignore_ascii_case("off")))
+    *ON.get_or_init(|| {
+        std::env::var("LARP_UPSCALER").map_or(true, |v| {
+            let v = v.trim();
+            !(v.eq_ignore_ascii_case("off") || v == "0")
+        })
+    })
 }
 
 /// The upscalers: the title's own (TAA2), DLSS, FSR.

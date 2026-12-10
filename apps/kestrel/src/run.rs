@@ -21,6 +21,7 @@ pub fn run(
     // A title that relaunched itself: the old process must be gone first.
     larp_hle::modules::lifecycle::wait_for_previous();
     let cfg = larp_core::Config::load()?;
+    effective_settings(&cfg, console, stream_budget, card_budget, title_args);
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = larp_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();
@@ -83,7 +84,8 @@ pub fn run(
         Console::SeriesS => larp_hle::console::Console::SeriesS,
     });
     println!("console        {}", larp_hle::console::current().name());
-    larp_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
+    // 0 is the system's budget: nothing is asked.
+    larp_hle::cardmem::ask(card_budget.filter(|&mb| mb != 0).map(|mb| mb << 20));
     let dlls = larp_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
         println!("title dll      {name} at {:#x}", dll.base());
@@ -414,5 +416,53 @@ impl LoaderLock {
             self.free.notify_one();
         }
         result
+    }
+}
+
+/// Every input that changes how this run behaves, in one block at the start
+/// of the log, so a slow or failed run can be reproduced exactly: the
+/// resolved folders, the command-line budgets, and each `LARP_*` /
+/// `RUST_LOG` / `DXC` variable the process was given (a launcher's
+/// overrides included). Values the layer rejects are still warned about
+/// where they are parsed; this shows what was asked for.
+fn effective_settings(
+    cfg: &larp_core::Config,
+    console: Console,
+    stream_budget: Option<u64>,
+    card_budget: Option<u64>,
+    title_args: &[String],
+) {
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    println!("kestrel        {} ({exe})", env!("CARGO_PKG_VERSION"));
+    println!("cache dir      {}", cfg.cache_dir.display());
+    println!("data dir       {}", cfg.data_dir.display());
+    println!(
+        "asked          console {}, stream budget {}, card budget {}",
+        match console {
+            Console::SeriesX => "series-x",
+            Console::SeriesS => "series-s",
+        },
+        stream_budget.map_or("title's own".to_owned(), |mb| format!("{mb} MB")),
+        match card_budget {
+            None | Some(0) => "system's".to_owned(),
+            Some(mb) => format!("{mb} MB"),
+        },
+    );
+    if !title_args.is_empty() {
+        println!("title args     {}", title_args.join(" "));
+    }
+    let mut vars: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.to_string_lossy().into_owned())))
+        .filter(|(k, _)| {
+            let k = k.to_ascii_uppercase();
+            k.starts_with("LARP_") || k == "RUST_LOG" || k == "DXC"
+        })
+        .collect();
+    vars.sort();
+    if vars.is_empty() {
+        println!("environment    (no LARP_* variables)");
+    }
+    for (k, v) in vars {
+        println!("environment    {k}={v}");
     }
 }

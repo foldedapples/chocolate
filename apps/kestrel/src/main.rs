@@ -21,6 +21,22 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 
+/// `--stream-budget`: below 256 MB the title cannot keep a frame's
+/// textures resident and thrashes; the upper bound keeps `mb << 20` exact.
+const STREAM_BUDGET_MB: std::ops::RangeInclusive<i64> = 256..=65536;
+/// `--card-budget`: 0 means the system's budget; under 1 GB the layer's own
+/// target saturates to 0 and it would evict on every frame.
+const CARD_BUDGET_MB: std::ops::RangeInclusive<u64> = 1024..=65536;
+
+fn card_budget_mb(text: &str) -> Result<u64, String> {
+    let mb: u64 = text.trim().parse().map_err(|e| format!("{text:?} is not a whole number of MB ({e})"))?;
+    if mb == 0 || CARD_BUDGET_MB.contains(&mb) {
+        Ok(mb)
+    } else {
+        Err(format!("{mb} MB is outside 1024..=65536 (or 0 for the system's budget)"))
+    }
+}
+
 #[derive(Parser)]
 #[command(
     name = "kestrel",
@@ -110,13 +126,14 @@ enum Command {
         /// The title's budget for streamed memory (texture levels and
         /// geometry) in MB, in place of the one it sets for the console it
         /// sees: for a card with less memory than that console. Lower
-        /// only; the title drops levels to fit.
-        #[arg(long, value_name = "MB")]
+        /// only; the title drops levels to fit. 256 to 65536.
+        #[arg(long, value_name = "MB", value_parser = clap::value_parser!(u64).range(STREAM_BUDGET_MB))]
         stream_budget: Option<u64>,
         /// The budget of the card's memory the layer goes by, in MB, in
         /// place of the system's where it is lower: for a card other
-        /// programs share, or to run as a smaller card.
-        #[arg(long, value_name = "MB")]
+        /// programs share, or to run as a smaller card. 0 (the system's),
+        /// or 1024 to 65536.
+        #[arg(long, value_name = "MB", value_parser = card_budget_mb)]
         card_budget: Option<u64>,
         /// Arguments for the title, after `--` (it reads the whole command
         /// line; a title that relaunches itself passes some).

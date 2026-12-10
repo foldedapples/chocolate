@@ -126,11 +126,17 @@ static STORE: OnceLock<Store> = OnceLock::new();
 /// Keeps decoded results in `dir` (a folder of the cache) across runs. The
 /// store is read on a thread of its own; until it is, nothing is served.
 pub(crate) fn open(dir: PathBuf) {
-    let cap = std::env::var("LARP_DSTORAGE_CACHE_GB")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(DEFAULT_CAP_GB)
-        << 30;
+    let cap = match std::env::var("LARP_DSTORAGE_CACHE_GB") {
+        Err(_) => DEFAULT_CAP_GB,
+        Ok(v) => match v.trim().parse::<u64>() {
+            Ok(gb) if (1..=4096).contains(&gb) => gb,
+            _ => {
+                tracing::warn!("dstorage store: LARP_DSTORAGE_CACHE_GB={v} is not 1 to 4096; using {DEFAULT_CAP_GB}");
+                DEFAULT_CAP_GB
+            }
+        },
+    } << 30;
+    tracing::info!("dstorage store: cap {} GB at {}", cap >> 30, dir.display());
     let store = Store {
         data: dir.join("data.bin"),
         cap,

@@ -57,6 +57,9 @@ try {
     $dirty = [bool](git status --porcelain --untracked-files=no)
     if ($dirty -and -not $AllowDirty) { Fail 'uncommitted changes; commit them or pass -AllowDirty' }
     $name = "chocolate-v$Version-windows-x64-FULL"
+    # The id compiled into the exe (build.rs) and written to BUILD.txt; the
+    # checks below refuse a package whose exe says anything else.
+    $buildId = if ($dirty) { "$commit-dirty" } else { $commit }
 
     if (-not $SkipBuild) {
         Step "cargo build --release -p chocolate --locked ($commit)"
@@ -74,6 +77,7 @@ try {
         $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
         # larp-core then compiles in no build folder (policy.rs).
         $env:CHOCOLATE_PACKAGE = '1'
+        $env:CHOCOLATE_BUILD_ID = $buildId
         $env:CARGO_TARGET_DIR = $TargetDir
         cargo build --release -p chocolate --locked
         if ($LASTEXITCODE -ne 0) { Fail "cargo build exited with $LASTEXITCODE" }
@@ -106,12 +110,15 @@ try {
     $bundled = @('chocolate.exe', 'shader-replace')
     if ($Sdl3) { $bundled += 'SDL3.dll' }
     if ($AgilityDir) { $bundled += 'D3D12 Agility SDK' }
+    $exeHash = (Get-FileHash -Algorithm SHA256 (Join-Path $bin 'chocolate.exe')).Hash.ToLowerInvariant()
     $rustc = (rustc --version).Trim()
     $built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm UTC')
     $build = @(
         "CHOCOLATE v$Version (FULL - Windows x64)",
         "version  $Version",
         "commit   $commit$(if ($dirty) { ' (with uncommitted changes)' })",
+        "build-id $buildId",
+        "exe-sha256 $exeHash  bin\chocolate.exe",
         "target   $triple, cargo build --release -p chocolate --locked",
         "rustc    $rustc",
         "built    $built",
@@ -126,8 +133,11 @@ try {
     }
     $dxil = @(Get-ChildItem (Join-Path $bin 'shader-replace') -Filter *.dxil).Count
     if ($dxil -eq 0) { Fail 'bin\shader-replace holds no .dxil' }
+    # The exe must be this build: same version and build id as BUILD.txt.
+    # -SkipBuild with an exe from another commit fails here.
+    $expected = "chocolate $Version (build $buildId)"
     $said = (& (Join-Path $bin 'chocolate.exe') --version 2>$null | Select-Object -Last 1)
-    if ($said -ne "chocolate $Version") { Fail "chocolate.exe --version says '$said', not 'chocolate $Version'" }
+    if ($said -ne $expected) { Fail "chocolate.exe --version says '$said', not '$expected' (a stale or foreign exe)" }
     # Only the layout's files: no game files, saves, logs, caches, symbols or settings.
     $allowed = '^(configure\.cmd|series-[sx]\.cmd|SETUP\.txt|BUILD\.txt|LICENSE|NOTICE\.md|bin\\(chocolate\.exe|configure\.ps1|launch\.ps1|options\.ps1|options\.default\.ini|SDL3\.dll|D3D12\\(D3D12Core|d3d12SDKLayers)\.dll|shader-replace\\[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views)))$'
     $files = @(Get-ChildItem -Recurse -File $stage)
@@ -167,7 +177,23 @@ try {
     $check = [System.IO.Compression.ZipFile]::OpenRead($zip)
     try {
         if ($check.Entries.Count -ne $files.Count) { Fail "the zip holds $($check.Entries.Count) entries, not $($files.Count)" }
-        if (-not ($check.Entries | Where-Object FullName -eq 'bin/chocolate.exe')) { Fail 'the zip has no bin/chocolate.exe' }
+        $entry = $check.Entries | Where-Object FullName -eq 'bin/chocolate.exe'
+        if (-not $entry) { Fail 'the zip has no bin/chocolate.exe' }
+        # The exe as it comes out of the final zip: same bytes and build id.
+        $probe = Join-Path $OutDir "probe-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $probe | Out-Null
+        try {
+            $out = Join-Path $probe 'chocolate.exe'
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $out)
+            if ((Get-FileHash -Algorithm SHA256 $out).Hash.ToLowerInvariant() -ne $exeHash) { Fail 'bin/chocolate.exe in the zip differs from the staged exe' }
+            $said = (& $out --version 2>$null | Select-Object -Last 1)
+            if ($said -ne $expected) { Fail "the zipped chocolate.exe says '$said', not '$expected'" }
+            $listed = ($check.Entries | Where-Object FullName -eq 'BUILD.txt')
+            $reader = [System.IO.StreamReader]::new($listed.Open())
+            try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            if ($text -notmatch "(?m)^build-id $([regex]::Escape($buildId))\r?$") { Fail 'BUILD.txt in the zip names another build id' }
+            if ($text -notmatch "(?m)^exe-sha256 $exeHash ") { Fail 'BUILD.txt in the zip names another exe hash' }
+        } finally { Remove-Item -Recurse -Force $probe }
     } finally { $check.Dispose() }
 
     $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
@@ -175,6 +201,7 @@ try {
     $mb = (Get-Item $zip).Length / 1MB
     Write-Host ("  {0} ({1:N1} MB)" -f $zip, $mb)
     Write-Host "  SHA-256 $hash"
+    Write-Host "  build $buildId, bin\chocolate.exe SHA-256 $exeHash (checked inside the zip)"
 } finally {
     Pop-Location
 }

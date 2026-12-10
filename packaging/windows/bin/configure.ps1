@@ -18,6 +18,19 @@ if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'chocolate.exe'))) {
     exit 2
 }
 
+# The exe must be the build BUILD.txt names: a partly extracted update can
+# leave an old exe beside new scripts.
+$buildTxt = Join-Path $root 'BUILD.txt'
+if (Test-Path -LiteralPath $buildTxt) {
+    $want = (Select-String -LiteralPath $buildTxt -Pattern '^build-id (\S+)' | Select-Object -First 1)
+    $said = (& (Join-Path $PSScriptRoot 'chocolate.exe') --version 2>$null | Select-Object -Last 1)
+    if ($want -and $said -notmatch "\(build $([regex]::Escape($want.Matches[0].Groups[1].Value))\)$") {
+        Write-Host "ERROR: bin\chocolate.exe ($said) is not the build BUILD.txt names ($($want.Matches[0].Groups[1].Value)). Extract the whole zip again."
+        exit 6
+    }
+    Write-Host "Build: $said"
+}
+
 # Settings: created from the defaults only when there are none yet.
 $options = Join-Path $root 'options.ini'
 if (-not (Test-Path -LiteralPath $options)) {

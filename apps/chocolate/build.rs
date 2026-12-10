@@ -33,6 +33,44 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
     }
     replacements();
+    build_id();
+}
+
+/// The build's identity, compiled into the exe (`chocolate --version`) so a
+/// package can prove its exe is the build it says it is (a stale exe beside
+/// newer scripts was a real failure in another larp fork's release).
+/// `CHOCOLATE_BUILD_ID` when set (`tools/package/package.ps1` sets the full
+/// commit, with `-dirty` for uncommitted changes); else the checkout's commit
+/// with `-dev`, else `unknown-dev`.
+fn build_id() {
+    println!("cargo:rerun-if-env-changed=CHOCOLATE_BUILD_ID");
+    let id = match std::env::var("CHOCOLATE_BUILD_ID") {
+        Ok(id) if !id.trim().is_empty() => id.trim().to_owned(),
+        _ => {
+            let git = |args: &[&str]| {
+                Command::new("git")
+                    .args(args)
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            };
+            // Rebuild when HEAD moves: HEAD itself, the branch it names, and
+            // packed refs.
+            for path in ["HEAD", "packed-refs"] {
+                if let Some(p) = git(&["rev-parse", "--git-path", path]) {
+                    println!("cargo:rerun-if-changed={p}");
+                }
+            }
+            if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"])
+                && let Some(p) = git(&["rev-parse", "--git-path", &branch])
+            {
+                println!("cargo:rerun-if-changed={p}");
+            }
+            git(&["rev-parse", "HEAD"]).map_or_else(|| "unknown-dev".to_owned(), |c| format!("{c}-dev"))
+        }
+    };
+    println!("cargo:rustc-env=CHOCOLATE_BUILD_ID={id}");
 }
 
 /// A replacement's stage names and dxc's target profiles.

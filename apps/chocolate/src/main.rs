@@ -40,7 +40,8 @@ fn card_budget_mb(text: &str) -> Result<u64, String> {
 #[derive(Parser)]
 #[command(
     name = "chocolate",
-    version,
+    // "chocolate <version> (build <id>)": the package checks the id (build.rs).
+    version = concat!(env!("CARGO_PKG_VERSION"), " (build ", env!("CHOCOLATE_BUILD_ID"), ")"),
     about = "Run an Xbox Series title natively on Windows"
 )]
 struct Cli {

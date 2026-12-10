@@ -434,8 +434,15 @@ fn effective_settings(
 ) {
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
     println!("kestrel        {} ({exe})", env!("CARGO_PKG_VERSION"));
-    println!("cache dir      {}", cfg.cache_dir.display());
-    println!("data dir       {}", cfg.data_dir.display());
+    // Where each setting came from, so a launcher run and a direct run can
+    // be compared line by line: the command line as given (flags not on it
+    // are the defaults shown under "asked"), each folder's variable or
+    // default, and every LARP_* variable below.
+    let line: Vec<String> = std::env::args().skip(1).collect();
+    println!("command line   {}", line.join(" "));
+    let from = |var: &str| if std::env::var_os(var).is_some() { var.to_owned() } else { "default".to_owned() };
+    println!("cache dir      {} ({})", cfg.cache_dir.display(), from("LARP_CACHE_DIR"));
+    println!("data dir       {} ({})", cfg.data_dir.display(), from("LARP_DATA_DIR"));
     println!(
         "asked          console {}, stream budget {}, card budget {}",
         match console {

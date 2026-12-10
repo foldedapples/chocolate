@@ -1,0 +1,90 @@
+# Running all four runners side by side in AmericasLauncher
+
+Source inspected: isaac-btw/AmericasLauncher `main` @ `62134d805a881de332f89cbf462cb6c9627e72e7`.
+
+## What the launcher actually installs (from its source)
+
+| Launcher entry | Where it downloads from | Exact pinned build? |
+|---|---|---|
+| Launch → CNF → **Original** | prebuilt `larp.zip`, git.gtahub.st/recklessfish/CNF-Larp releases (`MainWindow.CNF.cs:43-46`) | **No.** A binary from another host, not built from `larpcity/larp@85b5b41`. |
+| Launch → CNF → **Community** (LarpCity) | git.gtahub.st/gamingwithhomie69/larpcity releases (`MainWindow.CNF.Community.cs:19-20`) | Only if that release is v1.3.0. Compare its startup `build`/version lines with a local build of `larpcity/larp@f2d29fe`. |
+| Launch → **Darner** | `darner.exe` from git.gtahub.st/TrustNo1/Darner and fluxerusercontent links (`link-for-darner/link.txt`) | **No.** Not github.com/tyr0nsur/Darner. |
+| Settings → **Custom Runners** 1–3 | `git clone --depth 1` of the URL you enter, then `cargo +stable build --release --workspace`; exe = newest/largest `.exe` in `target\release` (`Services/RunnerService.cs`) | Yes, with the patch below. |
+
+The CNF Original/Community models start via `series-s.cmd` / `series-x.cmd` from their zips, not
+through `LaunchService`. Custom Runners go through `LaunchService` with
+`run "{gameExe}" --execute` plus the Series S/X option as `--console series-s|series-x`, which
+matches the larp/Darner/Kestrel CLI.
+
+## The launcher patch (needed to pin exact builds)
+
+Without it, a Custom Runner always follows the repository's default branch, and its update check
+compares with `HEAD`, so a tag or a commit cannot be pinned. The patch
+(`launcher-patch/0001-Custom-Runners-pin-a-branch-tag-or-commit-with-url-r.patch`, 3 files)
+lets a Custom Runner URL end in `#<branch>`, `#<tag>` or `#<40-char commit>`. URLs without
+`#` behave exactly as before.
+
+Apply and build it (needs the .NET 8 SDK, which this machine does not have):
+
+```powershell
+git clone https://github.com/isaac-btw/AmericasLauncher.git C:\src\AmericasLauncher
+Set-Location C:\src\AmericasLauncher
+git checkout 62134d805a881de332f89cbf462cb6c9627e72e7
+git am C:\src\kestrel\launcher-patch\0001-Custom-Runners-pin-a-branch-tag-or-commit-with-url-r.patch
+dotnet build src\AmericasLauncher\AmericasLauncher.csproj -c Release
+```
+
+## Runner setup
+
+Point Settings → Custom Runners → Custom Runners root at a **short folder** such as
+`C:\AL`. The default root is deep enough to hit the MAX_PATH failure in the shader build
+step (see BUILD-AND-LAUNCH.md).
+
+| Slot | Rename to | URL to enter |
+|---|---|---|
+| Custom Runner 1 | CNF stock | `https://github.com/larpcity/larp#v1c2a608-stock-original` |
+| Custom Runner 2 | Darner f8a651e | `https://github.com/tyr0nsur/Darner#f8a651eb678138da0d89122c5c36a8ec99b8c9fa` |
+| Custom Runner 3 | Kestrel | `<your Kestrel git URL>#kestrel/dev` |
+| CNF → Community | LarpCity v1.3.0 | built-in; confirm the installed release is v1.3.0 |
+
+Notes:
+
+- Custom Runners build with `cargo +stable`, not the repos' pinned 1.98.1. On this machine stable
+  is 1.100.1. The build commands are not editable in the UI; to build with the pinned toolchain,
+  edit `Data\runners.json` beside `AmericasLauncher.exe` and remove `+stable-x86_64-pc-windows-msvc`
+  from the slot's `cargo` line (rustup then uses each repo's `rust-toolchain.toml`).
+- The exe is detected from the build output: `larp.exe`, `darner.exe` and `kestrel.exe` are
+  all found without a launcher change.
+- The launcher installs the Agility SDK `D3D12\` folder beside any runner whose exe has the
+  `D3D12SDKVersion` export. All four runners have it.
+- Each Custom Runner gets its own source folder (`<root>\sources\custom`, `custom2`,
+  `custom3`).
+- Runtime folders:
+  - Kestrel uses `%LOCALAPPDATA%\kestrel`.
+  - Stock and LarpCity use `%LOCALAPPDATA%\larp`, unless their scripts or the launcher set
+    `LARP_CACHE_DIR` / `LARP_DATA_DIR`. Stock and a Custom-Runner LarpCity would share that cache.
+  - Use the launcher's environment-variable rows to give each one its own `LARP_CACHE_DIR`
+    when benchmarking.
+
+## Launcher ↔ runner mismatches found in source
+
+1. **Ultrawide resolutions.** The launcher offers `5120x1440` and `3440x1440`
+   (`Models/CnfSettings.cs:18`). Stock larp accepts only 3840x2160, 2560x1440, 1920x1080,
+   1664x936 and 1280x720. It warns and falls back to the title's own resolution while the UI
+   shows the ultrawide value.
+2. **Settings file location.** The launcher edits `<CnfFolder>\data\<TITLE>\settings.ini`. A
+   runner only reads that file if `LARP_DATA_DIR` points there.
+3. **Edits while the game runs are lost.** The runner rewrites the whole `settings.ini` from
+   memory on every F10 change.
+4. **Ini sections.** The launcher edits keys inside a section. The runner ignores sections and
+   takes the last occurrence of a key, so a duplicate key elsewhere in the file overrides the
+   launcher's edit.
+5. **Ignored variables.** `VICTORY_CACHE_DIR`, `VICTORY_NO_WATCHDOG` and `XCL_DEVICE_TYPE`,
+   which the launcher sets for Custom Runners, are ignored by larp, Darner and Kestrel.
+6. **Missing subcommand.** `larp nv-profile --mb N` (the shader-heap tool) exists in
+   LarpCity but not in stock larp or Kestrel; it fails there with exit code 2.
+7. **Cache clearing.** The launcher's "pipeline cache" cleanup targets `%LOCALAPPDATA%\victory\cache`,
+   which none of these four runners use.
+
+Kestrel logs every `LARP_*` variable it receives at startup, so the effective
+settings of a launcher-started run can be compared with a direct launch line for line.

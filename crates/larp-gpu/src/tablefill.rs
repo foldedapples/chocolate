@@ -345,6 +345,9 @@ pub(crate) enum N {
     RootViewsSame,
     RootConstants,
     RootConstantsSame,
+    /// Of `RootConstants`, the blocks sent in part: only the words from the
+    /// first to the last that changed (`draw.rs` `changed_span`).
+    RootConstantsPart,
     /// Draws and dispatches dropped for a table nothing described.
     Dropped,
     /// Fills whose layout has +10 or +12 set.
@@ -425,7 +428,7 @@ fn text(v: &[f64; COUNTS]) -> String {
          chunk; {:.1} draws or dispatches dropped for a table nothing described; {:.1} fills whose layout has +10 or +12 \
          set; {:.0} transient lists built from the list of the fill before at their root slot, {:.0} entries carried \
          from it, {:.0} of those lists in its place (no word changed); root arguments at a bind, sent and not sent as \
-         the host list had them: tables {:.0} and {:.0}, views {:.0} and {:.0}, blocks of constants {:.0} and {:.0}{}",
+         the host list had them: tables {:.0} and {:.0}, views {:.0} and {:.0}, blocks of constants {:.0} ({:.0} of them sent in part) and {:.0}{}",
         at(N::Fills),
         at(N::BuiltTransient),
         at(N::BuiltPersistent),
@@ -451,6 +454,7 @@ fn text(v: &[f64; COUNTS]) -> String {
         at(N::RootViews),
         at(N::RootViewsSame),
         at(N::RootConstants),
+        at(N::RootConstantsPart),
         at(N::RootConstantsSame),
         carry_check_text(v),
     )

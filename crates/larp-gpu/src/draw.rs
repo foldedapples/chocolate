@@ -1917,7 +1917,13 @@ impl Sent {
     }
 
     /// Sets the constants `values`, the whole of root parameter `param`,
-    /// unless the list has them there.
+    /// unless the list has them there. When the list holds constants of the
+    /// same length there, only the words from the first to the last that
+    /// changed are sent (`DestOffsetIn32BitValues`): the list keeps the rest,
+    /// the same trust the skip of an unchanged block already puts in
+    /// `had`. `LARP_ROOT_CONSTANTS_WHOLE=1` sends every block whole.
+    ///
+    /// The partial send is from VODKA (skuza-oss/vodka@9ac7af7, skuza-oss).
     ///
     /// # Safety
     /// An open list with the root signature of `param` set; `values` covers
@@ -1925,9 +1931,29 @@ impl Sent {
     unsafe fn constants(&mut self, list: &HostList, compute: bool, param: u32, values: &[u32]) {
         use crate::tablefill::{N, add};
         let had = self.at(compute, param);
-        if had.kind == Arg::Constants as u8 && had.words == values {
-            add(N::RootConstantsSame, 1);
-            return;
+        if had.kind == Arg::Constants as u8 && had.words.len() == values.len() {
+            let Some((lo, hi)) = changed_span(&had.words, values) else {
+                add(N::RootConstantsSame, 1);
+                return;
+            };
+            if !constants_whole() {
+                had.words[lo..=hi].copy_from_slice(&values[lo..=hi]);
+                add(N::RootConstants, 1);
+                if hi - lo + 1 < values.len() {
+                    add(N::RootConstantsPart, 1);
+                }
+                let (l, count, from) = (&list.list, (hi - lo + 1) as u32, values[lo..].as_ptr().cast());
+                // SAFETY: the caller's; `lo..=hi` lies within `values` and
+                // the parameter, and the list holds the words outside it.
+                unsafe {
+                    if compute {
+                        l.SetComputeRoot32BitConstants(param, count, from, lo as u32);
+                    } else {
+                        l.SetGraphicsRoot32BitConstants(param, count, from, lo as u32);
+                    }
+                }
+                return;
+            }
         }
         had.kind = Arg::Constants as u8;
         had.words.clear();
@@ -1941,6 +1967,70 @@ impl Sent {
             } else {
                 l.SetGraphicsRoot32BitConstants(param, count, values.as_ptr().cast(), 0);
             }
+        }
+    }
+}
+
+/// The first and last words that differ between `had` and `values` (the
+/// same length), or none when they are equal.
+fn changed_span(had: &[u32], values: &[u32]) -> Option<(usize, usize)> {
+    debug_assert_eq!(had.len(), values.len());
+    let lo = had.iter().zip(values).position(|(a, b)| a != b)?;
+    let hi = had.iter().zip(values).rposition(|(a, b)| a != b)?;
+    Some((lo, hi))
+}
+
+/// `LARP_ROOT_CONSTANTS_WHOLE=1`: send every block of root constants whole
+/// (the stock behaviour), for A/B runs.
+fn constants_whole() -> bool {
+    static WHOLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WHOLE.get_or_init(|| std::env::var("LARP_ROOT_CONSTANTS_WHOLE").is_ok_and(|v| v.trim() == "1"))
+}
+
+#[cfg(test)]
+mod changed_span_tests {
+    use super::changed_span;
+
+    #[test]
+    fn equal_blocks_have_no_span() {
+        assert_eq!(changed_span(&[], &[]), None);
+        assert_eq!(changed_span(&[1, 2, 3], &[1, 2, 3]), None);
+    }
+
+    #[test]
+    fn the_span_runs_from_the_first_to_the_last_change() {
+        assert_eq!(changed_span(&[1, 2, 3, 4], &[1, 9, 3, 4]), Some((1, 1)));
+        assert_eq!(changed_span(&[1, 2, 3, 4], &[9, 2, 3, 9]), Some((0, 3)));
+        assert_eq!(changed_span(&[1, 2, 3, 4, 5], &[1, 9, 3, 9, 5]), Some((1, 3)));
+        assert_eq!(changed_span(&[7], &[8]), Some((0, 0)));
+    }
+
+    /// What the host list holds after a partial send is exactly `values`:
+    /// the old words outside the span, the new ones inside it.
+    #[test]
+    fn a_partial_send_leaves_the_list_holding_the_new_block() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..10_000 {
+            let len = (next() % 16 + 1) as usize;
+            let had: Vec<u32> = (0..len).map(|_| (next() % 4) as u32).collect();
+            let values: Vec<u32> = had.iter().map(|&w| if next() % 3 == 0 { (next() % 4) as u32 } else { w }).collect();
+            let mut list = had.clone();
+            match changed_span(&had, &values) {
+                None => assert_eq!(had, values),
+                Some((lo, hi)) => {
+                    assert!(lo <= hi && hi < len);
+                    assert_ne!(had[lo], values[lo]);
+                    assert_ne!(had[hi], values[hi]);
+                    list[lo..=hi].copy_from_slice(&values[lo..=hi]);
+                }
+            }
+            assert_eq!(list, values);
         }
     }
 }

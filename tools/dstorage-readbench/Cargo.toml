@@ -1,0 +1,13 @@
+[package]
+name = "dstorage-readbench"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Synthetic check for the #3951 port: parallel reads through one synchronous handle vs a reopened handle per worker"
+
+# Not part of the Kestrel workspace.
+[workspace]
+
+[dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

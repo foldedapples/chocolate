@@ -108,6 +108,23 @@ if (-not $item.PSIsContainer) {
 Set-ChocolateOption $options 'game_exe' $exe
 Write-Host "Game: $exe"
 
+# Chocolate's fixes in the game's code (and stock CNF Larp's) are made for
+# one build of the game executable, known by its hash; another build runs
+# without them. (Reads the whole file once; not possible without the VC++
+# runtime.)
+if (-not $vc) {
+    Write-Host 'Checking the game executable...'
+    $build = @((Invoke-ChocolateExe (Join-Path $PSScriptRoot 'chocolate.exe') "inspect `"$exe`"").Out | Where-Object { $_ -match '^build\s' }) | Select-Object -First 1
+    if (-not $build) {
+        Write-Host "WARNING: $exe could not be read as a game executable (chocolate.exe inspect failed). Check the path."
+    } elseif ($build -match 'unknown') {
+        Write-Host 'WARNING: this game executable is not the build Chocolate is made for (Xbox Series master). The fixes'
+        Write-Host '         it places in the game are skipped, and the game may stop or not start.'
+    } else {
+        Write-Host ("Game build: " + ($build -replace '^build\s+', ''))
+    }
+}
+
 # What is optional and where it goes.
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'shader-replace'))) {
     Write-Host 'WARNING: bin\shader-replace is missing; the runner stops at start without it. Extract the whole zip again.'

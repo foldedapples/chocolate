@@ -27,7 +27,14 @@ pub fn run(
     let hash = prepared.original_hash.to_hex();
     match larp_game::identify(&hash) {
         Some(build) => println!("build          {} ({hash})", build.label),
-        None => println!("build          unknown ({hash})"),
+        None => {
+            println!("build          unknown ({hash})");
+            eprintln!(
+                "WARNING        this game executable is not a build Chocolate knows ({}): the fixes it places in the \
+                 game's code are skipped (\"hook: none for this build\" below), and the game may stop or not start.",
+                larp_game::KNOWN_BUILDS.iter().map(|b| b.label).collect::<Vec<_>>().join(", ")
+            );
+        }
     }
 
     let images = cfg.cache_subdir("images")?;

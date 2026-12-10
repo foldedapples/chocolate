@@ -1,4 +1,4 @@
-# Benchmark protocol: Harrier vs stock CNF, Darner f8a651e, LarpCity v1.3.0
+# Benchmark protocol: Chocolate vs stock CNF, Darner f8a651e, LarpCity v1.3.0
 
 ## Acceptance target (same-quality runs only)
 
@@ -64,7 +64,7 @@ Run PowerShell as administrator, because PresentMon needs ETW access.
 ```powershell
 $PM   = 'C:\Tools\PresentMon-2.3.0-x64.exe'
 $Game = 'D:\My Games\Title\title.exe'
-$B    = 'C:\src\harrier\tools\bench\bench.ps1'
+$B    = 'C:\src\chocolate\tools\bench\bench.ps1'
 $Q    = 'matched: 1920x1080, DLSS Quality, textures High, FG off'
 ```
 
@@ -74,7 +74,7 @@ Run each warm-cache route on each runner:
 & $B -Runner cnf-stock       -RunnerExe C:\src\cnf-stock\target\release\larp.exe         -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q -Env @{ LARP_FRAME_RATE = '1000' }
 & $B -Runner larpcity-v1.3.0 -RunnerExe C:\src\larpcity-v1.3.0\target\release\larp.exe   -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q -Env @{ LARP_FRAME_RATE = '1000'; LARP_CACHE_DIR = "$env:LOCALAPPDATA\larpcity-130\cache" }
 & $B -Runner darner          -RunnerExe C:\src\darner\target\release\darner.exe          -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q
-& $B -Runner harrier         -RunnerExe C:\src\harrier\target\release\harrier.exe        -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q -Env @{ LARP_FRAME_RATE = '1000' }
+& $B -Runner chocolate         -RunnerExe C:\src\chocolate\target\release\chocolate.exe        -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q -Env @{ LARP_FRAME_RATE = '1000' }
 ```
 
 Repeat with `-Route camera-turns|aim|pause-map|gpu-heavy`.
@@ -82,31 +82,31 @@ Repeat with `-Route camera-turns|aim|pause-map|gpu-heavy`.
 Cold-cache startup:
 
 ```powershell
-& $B -Runner harrier -RunnerExe C:\src\harrier\target\release\harrier.exe -GameExe $Game -Route startup -ColdCache -Seconds 120 -PresentMon $PM -Preset $Q
+& $B -Runner chocolate -RunnerExe C:\src\chocolate\target\release\chocolate.exe -GameExe $Game -Route startup -ColdCache -Seconds 120 -PresentMon $PM -Preset $Q
 ```
 
 Launcher vs direct: start the same runner from AmericasLauncher, then attach.
 
 ```powershell
-& $B -Runner harrier -Attach harrier.exe -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q
+& $B -Runner chocolate -Attach chocolate.exe -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q
 ```
 
-Compare `run*-attached-cmdline.txt` and Harrier's startup `environment` lines with the direct run.
+Compare `run*-attached-cmdline.txt` and Chocolate's startup `environment` lines with the direct run.
 Any difference is a launcher override; resolve it before you compare FPS.
 
 ## Finding the cause of slow frames
 
-Use Harrier's own diagnostics build, which has frame reports and stall logs:
+Use Chocolate's own diagnostics build, which has frame reports and stall logs:
 
 ```powershell
-Set-Location C:\src\harrier
-cargo build --profile diag -p harrier --features diagnostics
+Set-Location C:\src\chocolate
+cargo build --profile diag -p chocolate --features diagnostics
 ```
 
 Or build with Tracy zones:
 
 ```powershell
-cargo build --profile tracy -p harrier --features tracy
+cargo build --profile tracy -p chocolate --features tracy
 ```
 
 Set `LARP_DATA_DIR` explicitly so `stalls.log` is written. For GPU-side timing, capture the same
@@ -128,7 +128,7 @@ rates of 1000, 4000 and 8000 Hz, and with a pad being unplugged and plugged back
 The dstorage report exists only in diagnostics builds. Build that, plus stock as the "before":
 
 ```powershell
-Set-Location C:\src\harrier;   cargo build --profile diag -p harrier --features diagnostics
+Set-Location C:\src\chocolate;   cargo build --profile diag -p chocolate --features diagnostics
 Set-Location C:\src\cnf-stock; cargo build --profile diag -p larp --features diagnostics
 ```
 
@@ -140,14 +140,14 @@ $env:LARP_LOG = 'info,larp_hle::modules::dstorage=debug'
 
 Every 5 s, compare these log lines:
 - `dstorage time per request, ms by phase`: read ms;
-- `dstorage waits`: Submit to status entry p99, and Harrier's `file readers opened` (0 means the
+- `dstorage waits`: Submit to status entry p99, and Chocolate's `file readers opened` (0 means the
   drive guard kept one handle);
 - frames over 50 ms in `bench.ps1` on the same route.
 
 The synthetic check that runs without the game (any drive):
 
 ```powershell
-Set-Location C:\src\harrier\tools\dstorage-readbench; cargo build --release
+Set-Location C:\src\chocolate\tools\dstorage-readbench; cargo build --release
 .\target\release\dstorage-readbench.exe D:\readbench.bin --size-mb 4096 --threads 12 --reads 400 --uncached
 ```
 
@@ -166,7 +166,7 @@ Keep the console option and every quality setting identical.
 Measure the sweep's cost under the submit lock first. Build with Tracy:
 
 ```powershell
-cargo build --profile tracy -p harrier --features tracy
+cargo build --profile tracy -p chocolate --features tracy
 ```
 
 Then look at the `submit: sweep` zone's share of frame time on the city-drive and camera-turns

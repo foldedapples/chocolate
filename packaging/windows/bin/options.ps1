@@ -1,8 +1,8 @@
-# Reads and writes Harrier's options.ini: key=value lines outside any
+# Reads and writes Chocolate's options.ini: key=value lines outside any
 # section; ';' and '#' start comments. Writing changes only the key's line
 # (or adds one), so comments and the other keys are kept.
 
-function Read-HarrierOptions([string]$Path) {
+function Read-ChocolateOptions([string]$Path) {
     $map = @{}
     if (-not (Test-Path -LiteralPath $Path)) { return $map }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
@@ -16,7 +16,7 @@ function Read-HarrierOptions([string]$Path) {
     return $map
 }
 
-function Set-HarrierOption([string]$Path, [string]$Key, [string]$Value) {
+function Set-ChocolateOption([string]$Path, [string]$Key, [string]$Value) {
     $lines = [System.Collections.Generic.List[string]]::new()
     if (Test-Path -LiteralPath $Path) { $lines.AddRange([System.IO.File]::ReadAllLines($Path)) }
     $done = $false

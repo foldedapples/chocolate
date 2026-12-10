@@ -1,6 +1,6 @@
 [package]
-name = "harrier"
-description = "Harrier: command-line front end (inspect, census, convert, run). A fork of CNF Larp."
+name = "chocolate"
+description = "Chocolate: command-line front end (inspect, census, convert, run). A fork of CNF Larp."
 version = "0.1.0-alpha.1"
 edition.workspace = true
 rust-version.workspace = true

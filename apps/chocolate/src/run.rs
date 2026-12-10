@@ -433,7 +433,7 @@ fn effective_settings(
     title_args: &[String],
 ) {
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-    println!("harrier        {} ({exe})", env!("CARGO_PKG_VERSION"));
+    println!("chocolate        {} ({exe})", env!("CARGO_PKG_VERSION"));
     // Where each setting came from, so a launcher run and a direct run can
     // be compared line by line: the command line as given (flags not on it
     // are the defaults shown under "asked"), each folder's variable or

@@ -26,7 +26,7 @@ Pinned sources (2026-12-10):
 
 | Stage | File, function |
 |---|---|
-| Start, settings | `apps/harrier/src/run.rs` `run`, `effective_settings`; `crates/larp-core/src/config.rs` `Config::load` (`LARP_CACHE_DIR`, `LARP_DATA_DIR`, `LARP_GAME_DIR`) |
+| Start, settings | `apps/chocolate/src/run.rs` `run`, `effective_settings`; `crates/larp-core/src/config.rs` `Config::load` (`LARP_CACHE_DIR`, `LARP_DATA_DIR`, `LARP_GAME_DIR`) |
 | Open the title's exe | `crates/larp-loader/src/prepare.rs` `prepare`; `crates/larp-loader/src/windows.rs` `load`, `load_title_dlls` |
 | Compatibility layer | `crates/larp-hle` `HleResolver`, `HostPolicy` (bound in `run`); title settings `crates/larp-game/src/settings.rs` and `crates/larp-hle/src/settings.rs` |
 | Shader translation | `crates/larp-shader/src/emit/mod.rs` `translate`; replacements `crates/larp-gpu/src/shader_replace.rs` `open` (needs `shader-replace\` beside the exe) |

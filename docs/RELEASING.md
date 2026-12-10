@@ -1,6 +1,6 @@
 # Releasing
 
-All commands run in PowerShell from a short-path checkout (for example `C:\src\harrier`).
+All commands run in PowerShell from a short-path checkout (for example `C:\src\chocolate`).
 
 1. Build, check and zip. The tree must be clean.
 
@@ -8,7 +8,7 @@ All commands run in PowerShell from a short-path checkout (for example `C:\src\h
    powershell -ExecutionPolicy Bypass -File tools\package\package.ps1
    ```
 
-   This writes `dist\harrier-v<version>-windows-x64-FULL.zip` and its `.sha256`. `BUILD.txt`
+   This writes `dist\chocolate-v<version>-windows-x64-FULL.zip` and its `.sha256`. `BUILD.txt`
    in the zip names the commit.
 
 2. Test the zip from a clean extraction to a path with spaces: run `configure.cmd`, then
@@ -18,7 +18,7 @@ All commands run in PowerShell from a short-path checkout (for example `C:\src\h
 3. Tag the commit that `BUILD.txt` names, and push it:
 
    ```powershell
-   git tag -a v0.1.0-alpha.1 -m "Harrier v0.1.0-alpha.1" <commit>
+   git tag -a v0.1.0-alpha.1 -m "Chocolate v0.1.0-alpha.1" <commit>
    git push origin main v0.1.0-alpha.1
    ```
 
@@ -26,10 +26,10 @@ All commands run in PowerShell from a short-path checkout (for example `C:\src\h
    `gh auth login`). Use `--prerelease` while builds are experimental.
 
    ```powershell
-   gh release create v0.1.0-alpha.1 --prerelease --title "Harrier v0.1.0-alpha.1 (experimental)" `
+   gh release create v0.1.0-alpha.1 --prerelease --title "Chocolate v0.1.0-alpha.1 (experimental)" `
      --notes-file docs\releases\v0.1.0-alpha.1.md `
-     dist\harrier-v0.1.0-alpha.1-windows-x64-FULL.zip dist\harrier-v0.1.0-alpha.1-windows-x64-FULL.zip.sha256
+     dist\chocolate-v0.1.0-alpha.1-windows-x64-FULL.zip dist\chocolate-v0.1.0-alpha.1-windows-x64-FULL.zip.sha256
    ```
 
 The direct download URL is then
-`https://github.com/foldedapples/harrier/releases/download/v0.1.0-alpha.1/harrier-v0.1.0-alpha.1-windows-x64-FULL.zip`.
+`https://github.com/foldedapples/chocolate/releases/download/v0.1.0-alpha.1/chocolate-v0.1.0-alpha.1-windows-x64-FULL.zip`.

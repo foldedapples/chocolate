@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-  Builds Harrier, stages and checks the Windows FULL package, writes
-  harrier-v<version>-windows-x64-FULL.zip and its .sha256.
+  Builds Chocolate, stages and checks the Windows FULL package, writes
+  chocolate-v<version>-windows-x64-FULL.zip and its .sha256.
 
 .DESCRIPTION
   Layout (the CNF-Larp FULL layout AmericasLauncher expects, with our exe):
     configure.cmd  series-s.cmd  series-x.cmd  SETUP.txt  BUILD.txt
     LICENSE  NOTICE.md
-    bin\harrier.exe  bin\shader-replace\  bin\configure.ps1  bin\launch.ps1
+    bin\chocolate.exe  bin\shader-replace\  bin\configure.ps1  bin\launch.ps1
     bin\options.ps1  bin\options.default.ini
     [bin\SDL3.dll]  [bin\D3D12\]           (only when -Sdl3 / -AgilityDir)
   data\, mods\, cache\ and options.ini are made by configure.cmd on the
@@ -23,7 +23,7 @@
   powershell -ExecutionPolicy Bypass -File tools\package\package.ps1 -Sdl3 C:\sdl\SDL3.dll -AgilityDir C:\agility\build\native\bin\x64
 #>
 param(
-    # Defaults to apps\harrier\Cargo.toml's version.
+    # Defaults to apps\chocolate\Cargo.toml's version.
     [string]$Version,
     [string]$OutDir,
     # Cargo's target folder; defaults to CARGO_TARGET_DIR or <repo>\target.
@@ -49,17 +49,17 @@ function Step([string]$What) { Write-Host "== $What" -ForegroundColor Cyan }
 Push-Location $repo
 try {
     if (-not $Version) {
-        $line = Select-String -Path 'apps\harrier\Cargo.toml' -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
-        if (-not $line) { Fail 'no version in apps\harrier\Cargo.toml' }
+        $line = Select-String -Path 'apps\chocolate\Cargo.toml' -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+        if (-not $line) { Fail 'no version in apps\chocolate\Cargo.toml' }
         $Version = $line.Matches[0].Groups[1].Value
     }
     $commit = (git rev-parse HEAD).Trim()
     $dirty = [bool](git status --porcelain --untracked-files=no)
     if ($dirty -and -not $AllowDirty) { Fail 'uncommitted changes; commit them or pass -AllowDirty' }
-    $name = "harrier-v$Version-windows-x64-FULL"
+    $name = "chocolate-v$Version-windows-x64-FULL"
 
     if (-not $SkipBuild) {
-        Step "cargo build --release -p harrier --locked ($commit)"
+        Step "cargo build --release -p chocolate --locked ($commit)"
         # Keep this machine's folders out of the binary: Cargo's registry, the
         # checkout and the toolchain become fixed names, and the exe names
         # only its .pdb's file name.
@@ -68,17 +68,17 @@ try {
         $flags = @(
             "--remap-path-prefix=$cargoHome=/cargo",
             "--remap-path-prefix=$rustupHome=/rustup",
-            "--remap-path-prefix=$repo=/harrier",
+            "--remap-path-prefix=$repo=/chocolate",
             '-Clink-arg=/PDBALTPATH:%_PDB%'
         )
         $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
         # larp-core then compiles in no build folder (policy.rs).
-        $env:HARRIER_PACKAGE = '1'
+        $env:CHOCOLATE_PACKAGE = '1'
         $env:CARGO_TARGET_DIR = $TargetDir
-        cargo build --release -p harrier --locked
+        cargo build --release -p chocolate --locked
         if ($LASTEXITCODE -ne 0) { Fail "cargo build exited with $LASTEXITCODE" }
     }
-    $exe = Join-Path $TargetDir 'release\harrier.exe'
+    $exe = Join-Path $TargetDir 'release\chocolate.exe'
     # The build compiles the replacement shaders into <repo>\target\shader-replace.
     $shaders = Join-Path $repo 'target\shader-replace'
     if (-not (Test-Path $exe)) { Fail "$exe is not built" }
@@ -103,16 +103,16 @@ try {
         $layers = Join-Path $AgilityDir 'd3d12SDKLayers.dll'
         if (Test-Path $layers) { Copy-Item $layers $d3d }
     }
-    $bundled = @('harrier.exe', 'shader-replace')
+    $bundled = @('chocolate.exe', 'shader-replace')
     if ($Sdl3) { $bundled += 'SDL3.dll' }
     if ($AgilityDir) { $bundled += 'D3D12 Agility SDK' }
     $rustc = (rustc --version).Trim()
     $built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm UTC')
     $build = @(
-        "HARRIER v$Version (FULL - Windows x64)",
+        "CHOCOLATE v$Version (FULL - Windows x64)",
         "version  $Version",
         "commit   $commit$(if ($dirty) { ' (with uncommitted changes)' })",
-        "target   $triple, cargo build --release -p harrier --locked",
+        "target   $triple, cargo build --release -p chocolate --locked",
         "rustc    $rustc",
         "built    $built",
         "bundled  $($bundled -join ', ')"
@@ -121,15 +121,15 @@ try {
 
     Step 'Checking the staged package'
     foreach ($f in 'configure.cmd', 'series-s.cmd', 'series-x.cmd', 'SETUP.txt', 'BUILD.txt', 'LICENSE', 'NOTICE.md',
-                   'bin\harrier.exe', 'bin\configure.ps1', 'bin\launch.ps1', 'bin\options.ps1', 'bin\options.default.ini') {
+                   'bin\chocolate.exe', 'bin\configure.ps1', 'bin\launch.ps1', 'bin\options.ps1', 'bin\options.default.ini') {
         if (-not (Test-Path (Join-Path $stage $f))) { Fail "missing $f" }
     }
     $dxil = @(Get-ChildItem (Join-Path $bin 'shader-replace') -Filter *.dxil).Count
     if ($dxil -eq 0) { Fail 'bin\shader-replace holds no .dxil' }
-    $said = (& (Join-Path $bin 'harrier.exe') --version 2>$null | Select-Object -Last 1)
-    if ($said -ne "harrier $Version") { Fail "harrier.exe --version says '$said', not 'harrier $Version'" }
+    $said = (& (Join-Path $bin 'chocolate.exe') --version 2>$null | Select-Object -Last 1)
+    if ($said -ne "chocolate $Version") { Fail "chocolate.exe --version says '$said', not 'chocolate $Version'" }
     # Only the layout's files: no game files, saves, logs, caches, symbols or settings.
-    $allowed = '^(configure\.cmd|series-[sx]\.cmd|SETUP\.txt|BUILD\.txt|LICENSE|NOTICE\.md|bin\\(harrier\.exe|configure\.ps1|launch\.ps1|options\.ps1|options\.default\.ini|SDL3\.dll|D3D12\\(D3D12Core|d3d12SDKLayers)\.dll|shader-replace\\[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views)))$'
+    $allowed = '^(configure\.cmd|series-[sx]\.cmd|SETUP\.txt|BUILD\.txt|LICENSE|NOTICE\.md|bin\\(chocolate\.exe|configure\.ps1|launch\.ps1|options\.ps1|options\.default\.ini|SDL3\.dll|D3D12\\(D3D12Core|d3d12SDKLayers)\.dll|shader-replace\\[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views)))$'
     $files = @(Get-ChildItem -Recurse -File $stage)
     foreach ($file in $files) {
         $rel = $file.FullName.Substring($stage.Length + 1)
@@ -149,7 +149,7 @@ try {
         $hit = [regex]::Match($text, $pattern)
         if ($hit.Success) { Fail "$($file.Name) names a local path: $($hit.Value)" }
     }
-    Write-Host "  $($files.Count) files, $dxil replacement shaders, harrier $Version, no local paths"
+    Write-Host "  $($files.Count) files, $dxil replacement shaders, chocolate $Version, no local paths"
 
     Step "Writing $name.zip"
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
@@ -167,7 +167,7 @@ try {
     $check = [System.IO.Compression.ZipFile]::OpenRead($zip)
     try {
         if ($check.Entries.Count -ne $files.Count) { Fail "the zip holds $($check.Entries.Count) entries, not $($files.Count)" }
-        if (-not ($check.Entries | Where-Object FullName -eq 'bin/harrier.exe')) { Fail 'the zip has no bin/harrier.exe' }
+        if (-not ($check.Entries | Where-Object FullName -eq 'bin/chocolate.exe')) { Fail 'the zip has no bin/chocolate.exe' }
     } finally { $check.Dispose() }
 
     $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()

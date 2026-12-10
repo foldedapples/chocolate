@@ -1,4 +1,4 @@
-# Starts the game with Harrier. series-s.cmd and series-x.cmd run this.
+# Starts the game with Chocolate. series-s.cmd and series-x.cmd run this.
 # Every setting comes from options.ini (written by configure.cmd) and is
 # printed with where it came from before the runner starts; the runner then
 # prints its own effective settings, including every LARP_* variable.
@@ -14,13 +14,13 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'options.ps1')
 
 $root = Split-Path -Parent $PSScriptRoot
-$runner = Join-Path $PSScriptRoot 'harrier.exe'
+$runner = Join-Path $PSScriptRoot 'chocolate.exe'
 $options = Join-Path $root 'options.ini'
 if (-not (Test-Path -LiteralPath $options)) {
-    Write-Host 'Harrier is not set up yet: run configure.cmd first.'
+    Write-Host 'Chocolate is not set up yet: run configure.cmd first.'
     exit 10
 }
-$o = Read-HarrierOptions $options
+$o = Read-ChocolateOptions $options
 
 $exe = $o['game_exe']
 if (-not $exe -or -not (Test-Path -LiteralPath $exe)) {

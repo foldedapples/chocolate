@@ -14,27 +14,27 @@ no second GPU.
 | CNF stock | `85b5b41a99d7` | `cargo build --release -p larp` | ✅ 143 s, `larp.exe`, `--version` and `run --help` checked |
 | LarpCity v1.3.0 | `f2d29fea48a9` | `cargo build --release -p larp` | ✅ 123 s, `larp.exe`, `run --help` checked |
 | Darner | `f8a651eb6781` | `cargo build --release -p darner` | ✅ 131 s, `darner.exe` |
-| Harrier | `main` (see `git log`) | `cargo build --release -p harrier` | ✅ no warnings; 7 ported unit tests pass; CLI validation checked |
+| Chocolate | `main` (see `git log`) | `cargo build --release -p chocolate` | ✅ no warnings; 7 ported unit tests pass; CLI validation checked |
 
 ## AmericasLauncher compatibility
 
-| Check | CNF stock (Custom 1) | Darner f8a651e (Custom 2) | LarpCity v1.3.0 (Community CNF-Larp: own FULL-zip path) | Harrier (Custom 3) |
+| Check | CNF stock (Custom 1) | Darner f8a651e (Custom 2) | LarpCity v1.3.0 (Community CNF-Larp: own FULL-zip path) | Chocolate (Custom 3) |
 |---|---|---|---|---|
 | Source pins to the exact commit | ✅ git sequence verified (tag) | ✅ git sequence verified (commit) | ⏳ prebuilt zip from git.gtahub.st; compare its startup version line | ✅ (branch) |
 | Update check compares with the pinned ref | ✅ ls-remote output verified | ✅ (a pinned commit is its own remote) | n/a (release API) | ✅ |
 | Builds from source (outside the launcher) | ✅ | ✅ | n/a | ✅ |
-| Exe detected (`larp.exe` / `darner.exe` / `harrier.exe`) | ✅ by source (`DetectBuiltExe`) | ✅ by source | n/a | ✅ by source |
+| Exe detected (`larp.exe` / `darner.exe` / `chocolate.exe`) | ✅ by source (`DetectBuiltExe`) | ✅ by source | n/a | ✅ by source |
 | Launch args `run "<exe>" --execute --console …` accepted | ✅ `--help` checked | ✅ by source (`apps/darner/src/main.rs:150-170`) | n/a | ✅ |
 | Patched launcher compiles | ⏳ needs .NET 8 SDK | ⏳ | ⏳ | ⏳ |
 | Setup from a user-selected game folder | ⏳ no game files | ⏳ | ⏳ | ⏳ |
 | Paths with spaces | ⏳ | ⏳ | ⏳ | ✅ direct launch: quoted path reaches the runner intact (launcher ⏳) |
 | Series S / Series X | ⏳ | ⏳ | ⏳ | ⏳ |
 | Play / Stop, log and exit code | ⏳ | ⏳ | ⏳ | ⏳ |
-| Own install / config / cache paths | `%LOCALAPPDATA%\larp` (shared with LarpCity unless `LARP_CACHE_DIR` is set) | `%LOCALAPPDATA%\darner\cache-next` and `\data` (`DARNER_CACHE_DIR` / `DARNER_DATA_DIR`), logs in `%LOCALAPPDATA%\darner\logs` | `%LOCALAPPDATA%\larp` or the package scripts' dirs | ✅ `%LOCALAPPDATA%\harrier` |
+| Own install / config / cache paths | `%LOCALAPPDATA%\larp` (shared with LarpCity unless `LARP_CACHE_DIR` is set) | `%LOCALAPPDATA%\darner\cache-next` and `\data` (`DARNER_CACHE_DIR` / `DARNER_DATA_DIR`), logs in `%LOCALAPPDATA%\darner\logs` | `%LOCALAPPDATA%\larp` or the package scripts' dirs | ✅ `%LOCALAPPDATA%\chocolate` |
 | Saves and mods kept across switch/update | ⏳ | ⏳ | ⏳ | ⏳ |
-| Launcher vs direct, same resolved settings | ⏳ | ⏳ | ⏳ | ⏳ (Harrier logs every `LARP_*` var to compare) |
+| Launcher vs direct, same resolved settings | ⏳ | ⏳ | ⏳ | ⏳ (Chocolate logs every `LARP_*` var to compare) |
 
-## Harrier FULL zip (harrier-v0.1.0-alpha.1-windows-x64-FULL.zip)
+## Chocolate FULL zip (chocolate-v0.1.0-alpha.1-windows-x64-FULL.zip)
 
 | Check | Result |
 |---|---|
@@ -50,11 +50,11 @@ no second GPU.
 | Game boots and plays from the zip | ⏳ needs your game files |
 | AmericasLauncher installs this zip as a fresh install | ❌ not possible without a launcher change (LAUNCHER.md) |
 
-## Harrier changes so far and how each was checked
+## Chocolate changes so far and how each was checked
 
 | Change | Source | Checked here | Still needs (in game) |
 |---|---|---|---|
-| Own identity: `harrier.exe`, `%LOCALAPPDATA%\harrier` | — | ✅ startup lines show the folders | — |
+| Own identity: `chocolate.exe`, `%LOCALAPPDATA%\chocolate` | — | ✅ startup lines show the folders | — |
 | Budget validation, `LARP_UPSCALER=0` consistency, dstorage cap warning, effective-settings block | — (found by audit) | ✅ bad `--stream-budget` / `--card-budget` rejected; settings block printed | launcher-started run: compare its block with a direct run |
 | DirectStorage: a file handle per worker | larpcity/larp#3951 (b624246, e06f3d4, 9f3c31b, 9967897) | ✅ 3 upstream tests pass; synthetic read benchmark (below) | diag-build dstorage report: read ms per request, Submit→status p99, traversal hitches on city-drive |
 | Small-card headroom (512 MB under a budget below 7,680 MB) and shared-memory use in the memory line | Darner `smallcard.rs` @ f8a651e (guard only; Series S switch not ported) | ✅ 4 unit tests | 6–8 GB card: shared use, kept-texture drops, frame times, screenshots/motion A/B with `LARP_SMALL_CARD_HEADROOM_MB=0` |

@@ -1341,7 +1341,7 @@ mod reader_tests {
     /// their own, which is kept for the next read.
     #[test]
     fn concurrent_reads_of_a_file_take_handles_of_their_own() {
-        let path = std::env::temp_dir().join(format!("harrier-dstorage-readers-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("chocolate-dstorage-readers-{}", std::process::id()));
         let bytes: Vec<u8> = (0..64u8).collect();
         std::fs::write(&path, &bytes).unwrap();
         let state = File {
@@ -1382,7 +1382,7 @@ mod reader_tests {
     /// or one the host can't tell, keeps reading through its one handle.
     #[test]
     fn only_a_drive_known_not_to_seek_reads_side_by_side() {
-        let path = std::env::temp_dir().join(format!("harrier-dstorage-seeks-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("chocolate-dstorage-seeks-{}", std::process::id()));
         let bytes: Vec<u8> = (0..64u8).collect();
         std::fs::write(&path, &bytes).unwrap();
         for (seeks, side_by_side) in [(Some(false), true), (Some(true), false), (None, false)] {
@@ -1422,7 +1422,7 @@ mod reader_tests {
     #[test]
     fn a_file_that_cannot_be_reopened_reads_through_its_own_handle() {
         use std::os::windows::fs::OpenOptionsExt;
-        let path = std::env::temp_dir().join(format!("harrier-dstorage-unshared-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("chocolate-dstorage-unshared-{}", std::process::id()));
         let bytes: Vec<u8> = (0..64u8).collect();
         std::fs::write(&path, &bytes).unwrap();
         let state = File {

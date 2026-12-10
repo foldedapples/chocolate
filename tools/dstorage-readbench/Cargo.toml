@@ -6,7 +6,7 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Synthetic check for the #3951 port: parallel reads through one synchronous handle vs a reopened handle per worker"
 
-# Not part of the Harrier workspace.
+# Not part of the Chocolate workspace.
 [workspace]
 
 [dependencies]

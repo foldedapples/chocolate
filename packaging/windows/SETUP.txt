@@ -1,14 +1,14 @@
-Kestrel - Windows setup
+Harrier - Windows setup
 =======================
 
-Kestrel is an experimental, open-source compatibility layer (GPL-3.0-or-later)
+Harrier is an experimental, open-source compatibility layer (GPL-3.0-or-later)
 forked from CNF Larp. It does not include any game files: you need your own
 copy of the game.
 
 First setup
 -----------
 1. Extract this zip to a folder of its own, for example
-   C:\Games\Kestrel  (spaces in the path are fine).
+   C:\Games\Harrier  (spaces in the path are fine).
 2. Run configure.cmd and give it the folder of your copy of the game.
    If that folder holds more than one .exe, it asks which one is the game.
 3. Start the game with series-x.cmd (Series X) or series-s.cmd (Series S:

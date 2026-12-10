@@ -26,7 +26,7 @@ Pinned sources (2026-12-10):
 
 | Stage | File, function |
 |---|---|
-| Start, settings | `apps/kestrel/src/run.rs` `run`, `effective_settings`; `crates/larp-core/src/config.rs` `Config::load` (`LARP_CACHE_DIR`, `LARP_DATA_DIR`, `LARP_GAME_DIR`) |
+| Start, settings | `apps/harrier/src/run.rs` `run`, `effective_settings`; `crates/larp-core/src/config.rs` `Config::load` (`LARP_CACHE_DIR`, `LARP_DATA_DIR`, `LARP_GAME_DIR`) |
 | Open the title's exe | `crates/larp-loader/src/prepare.rs` `prepare`; `crates/larp-loader/src/windows.rs` `load`, `load_title_dlls` |
 | Compatibility layer | `crates/larp-hle` `HleResolver`, `HostPolicy` (bound in `run`); title settings `crates/larp-game/src/settings.rs` and `crates/larp-hle/src/settings.rs` |
 | Shader translation | `crates/larp-shader/src/emit/mod.rs` `translate`; replacements `crates/larp-gpu/src/shader_replace.rs` `open` (needs `shader-replace\` beside the exe) |
@@ -42,8 +42,8 @@ Pinned sources (2026-12-10):
 
 | # | Finding | Upstream commit | In v1.3.0 | In Darner | Darner's own? | Depends on |
 |---|---|---|---|---|---|---|
-| 1 | All archive reads queue on one synchronous file handle per archive. **Ported** (`be3e8079`) | #3951, squash `447b9cb` (branch commits `b624246`…`9967897`, aptenstudio; merged by Dr.Jumbled). Later fix `45a1509` (#5461) is not in v1.3.0 | yes | yes | inherited | none |
-| 2 | Small cards have no headroom under Windows' budget. **Ported, guard only** (`3c8063ae`) | Darner `smallcard.rs`, CARRY.md row 2 | — | yes | own | cardmem (stock) |
+| 1 | All archive reads queue on one synchronous file handle per archive. **Ported** (`df25d701`) | #3951, squash `447b9cb` (branch commits `b624246`…`9967897`, aptenstudio; merged by Dr.Jumbled). Later fix `45a1509` (#5461) is not in v1.3.0 | yes | yes | inherited | none |
+| 2 | Small cards have no headroom under Windows' budget. **Ported, guard only** (`6143118d`) | Darner `smallcard.rs`, CARRY.md row 2 | — | yes | own | cardmem (stock) |
 | 3 | The descriptor stage sweep runs whole, under the submit lock | #3986, squash `e33e369` (Zeref) | yes | yes | inherited | its patch does not apply to stock: it needs the `stage.rs` history between them, including `97bf394` |
 | 4 | Graphics PSOs are dropped and rebuilt; a commit-headroom guard | `0ef11a7` (v1.1.11), with `edb3dfe` (#1438) and `832d188` (#1313) | yes | yes | inherited | introduces the 4 GiB guard that 7, 11 and Darner's memory guard rely on |
 | 5 | Compile workers do not boost the maker a draw waits on | `ecbd66e` (#2007) | yes | yes | inherited | the same commit carries the warm-manifest cache key (9) |

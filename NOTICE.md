@@ -1,6 +1,6 @@
 # Notices
 
-Kestrel is a fork of **CNF Larp** (github.com/larpcity/larp), imported at tag
+Harrier is a fork of **CNF Larp** (github.com/larpcity/larp), imported at tag
 `v1c2a608-stock-original`, commit `85b5b41a99d7685823ce43854b5f524f3109f536`
 ("Initial import of larp source (commit 1c2a608, GPL-3.0-or-later)").
 
@@ -26,10 +26,10 @@ reviewable as small diffs, and AmericasLauncher's CNF settings keep working.
 
 ## Ported changes in this fork
 
-| Kestrel commit | Source | Authors |
+| Harrier commit | Source | Authors |
 |---|---|---|
-| `be3e8079`, `ecc1fbcd` | larpcity/larp #3951, squash-merged as `447b9cb` (in v1.3.0): a DirectStorage file handle per worker, seek-penalty check | aptenstudio (PR), merged by Dr.Jumbled |
-| `3c8063ae` | tyr0nsur/Darner@f8a651e `crates/darner-gpu/src/smallcard.rs` (budget headroom only) | Darner contributors |
+| `df25d701`, `8dc72329` | larpcity/larp #3951, squash-merged as `447b9cb` (in v1.3.0): a DirectStorage file handle per worker, seek-penalty check | aptenstudio (PR), merged by Dr.Jumbled |
+| `6143118d` | tyr0nsur/Darner@f8a651e `crates/darner-gpu/src/smallcard.rs` (budget headroom only) | Darner contributors |
 
 LarpCity contributors whose commits the port plan names (docs/SOURCE-MAP.md) include
 gamingwithhomie, Dr.Jumbled, Zeref, Thiago Diogo, eyyun, mikakod, hederbrian, Kirk Sweeney,

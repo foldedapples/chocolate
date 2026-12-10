@@ -1,4 +1,4 @@
-# Kestrel setup. configure.cmd runs this; AmericasLauncher runs it directly
+# Harrier setup. configure.cmd runs this; AmericasLauncher runs it directly
 # with -GameDir. It only adds: options.ini is created once and afterwards only
 # its game_exe line is changed; data\ (saves, settings), mods\ and cache\ are
 # never touched beyond being created.
@@ -11,10 +11,10 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'options.ps1')
 
 $root = Split-Path -Parent $PSScriptRoot
-Write-Host "Kestrel setup in $root"
+Write-Host "Harrier setup in $root"
 
-if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'kestrel.exe'))) {
-    Write-Host 'ERROR: bin\kestrel.exe is missing. Extract the whole zip again.'
+if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'harrier.exe'))) {
+    Write-Host 'ERROR: bin\harrier.exe is missing. Extract the whole zip again.'
     exit 2
 }
 
@@ -32,7 +32,7 @@ foreach ($dir in 'data', 'mods', 'cache') {
     if (-not (Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path | Out-Null }
 }
 
-$current = (Read-KestrelOptions $options)['game_exe']
+$current = (Read-HarrierOptions $options)['game_exe']
 if (-not $GameDir) {
     if ($current) { Write-Host "Game now: $current" }
     $GameDir = Read-Host 'Game folder (the folder of your own copy of the game; Enter keeps the current one)'
@@ -54,7 +54,7 @@ if (-not $item.PSIsContainer) {
 } else {
     # The title's executable: the .exe files in the folder (then one level
     # down), leaving out installers, uninstallers and crash reporters.
-    $skip = '(?i)(setup|unins|crash|report|redist|vc_?redist|dxsetup|launcher|helper|kestrel|larp|darner)'
+    $skip = '(?i)(setup|unins|crash|report|redist|vc_?redist|dxsetup|launcher|helper|harrier|larp|darner)'
     $all = @(Get-ChildItem -LiteralPath $item.FullName -Filter *.exe -File)
     if ($all.Count -eq 0) { $all = @(Get-ChildItem -LiteralPath $item.FullName -Filter *.exe -File -Recurse -Depth 1) }
     $found = @($all | Where-Object { $_.Name -notmatch $skip })
@@ -82,7 +82,7 @@ if (-not $item.PSIsContainer) {
     }
 }
 
-Set-KestrelOption $options 'game_exe' $exe
+Set-HarrierOption $options 'game_exe' $exe
 Write-Host "Game: $exe"
 
 # What is optional and where it goes.

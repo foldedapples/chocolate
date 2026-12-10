@@ -14,7 +14,7 @@ Source inspected: isaac-btw/AmericasLauncher `main` @ `62134d805a881de332f89cbf4
 The CNF Original/Community models start via `series-s.cmd` / `series-x.cmd` from their zips, not
 through `LaunchService`. Custom Runners go through `LaunchService` with
 `run "{gameExe}" --execute` plus the Series S/X option as `--console series-s|series-x`, which
-matches the larp/Darner/Kestrel CLI.
+matches the larp/Darner/Harrier CLI.
 
 ## The launcher patch (needed to pin exact builds)
 
@@ -30,7 +30,7 @@ Apply and build it (needs the .NET 8 SDK, which this machine does not have):
 git clone https://github.com/isaac-btw/AmericasLauncher.git C:\src\AmericasLauncher
 Set-Location C:\src\AmericasLauncher
 git checkout 62134d805a881de332f89cbf462cb6c9627e72e7
-git am C:\src\kestrel\launcher-patch\0001-Custom-Runners-pin-a-branch-tag-or-commit-with-url-r.patch
+git am C:\src\harrier\launcher-patch\0001-Custom-Runners-pin-a-branch-tag-or-commit-with-url-r.patch
 dotnet build src\AmericasLauncher\AmericasLauncher.csproj -c Release
 ```
 
@@ -44,7 +44,7 @@ step (see BUILD-AND-LAUNCH.md).
 |---|---|---|
 | Custom Runner 1 | CNF stock | `https://github.com/larpcity/larp#v1c2a608-stock-original` |
 | Custom Runner 2 | Darner f8a651e | `https://github.com/tyr0nsur/Darner#f8a651eb678138da0d89122c5c36a8ec99b8c9fa` |
-| Custom Runner 3 | Kestrel | `<your Kestrel git URL>#kestrel/dev` |
+| Custom Runner 3 | Harrier | `<your Harrier git URL>#main` |
 | CNF → Community | LarpCity v1.3.0 | built-in; confirm the installed release is v1.3.0 |
 
 Notes:
@@ -53,14 +53,14 @@ Notes:
   is 1.100.1. The build commands are not editable in the UI; to build with the pinned toolchain,
   edit `Data\runners.json` beside `AmericasLauncher.exe` and remove `+stable-x86_64-pc-windows-msvc`
   from the slot's `cargo` line (rustup then uses each repo's `rust-toolchain.toml`).
-- The exe is detected from the build output: `larp.exe`, `darner.exe` and `kestrel.exe` are
+- The exe is detected from the build output: `larp.exe`, `darner.exe` and `harrier.exe` are
   all found without a launcher change.
 - The launcher installs the Agility SDK `D3D12\` folder beside any runner whose exe has the
   `D3D12SDKVersion` export. All four runners have it.
 - Each Custom Runner gets its own source folder (`<root>\sources\custom`, `custom2`,
   `custom3`).
 - Runtime folders:
-  - Kestrel uses `%LOCALAPPDATA%\kestrel`.
+  - Harrier uses `%LOCALAPPDATA%\harrier`.
   - Stock and LarpCity use `%LOCALAPPDATA%\larp`, unless their scripts or the launcher set
     `LARP_CACHE_DIR` / `LARP_DATA_DIR`. Stock and a Custom-Runner LarpCity would share that cache.
   - Use the launcher's environment-variable rows to give each one its own `LARP_CACHE_DIR`
@@ -80,13 +80,13 @@ Notes:
    takes the last occurrence of a key, so a duplicate key elsewhere in the file overrides the
    launcher's edit.
 5. **Ignored variables.** `VICTORY_CACHE_DIR`, `VICTORY_NO_WATCHDOG` and `XCL_DEVICE_TYPE`,
-   which the launcher sets for Custom Runners, are ignored by larp, Darner and Kestrel.
+   which the launcher sets for Custom Runners, are ignored by larp, Darner and Harrier.
 6. **Missing subcommand.** `larp nv-profile --mb N` (the shader-heap tool) exists in
-   LarpCity but not in stock larp or Kestrel; it fails there with exit code 2.
+   LarpCity but not in stock larp or Harrier; it fails there with exit code 2.
 7. **Cache clearing.** The launcher's "pipeline cache" cleanup targets `%LOCALAPPDATA%\victory\cache`,
    which none of these four runners use.
 
-Kestrel logs every `LARP_*` variable it receives at startup, so the effective
+Harrier logs every `LARP_*` variable it receives at startup, so the effective
 settings of a launcher-started run can be compared with a direct launch line for line.
 
 ## Community CNF-Larp and FULL ZIPs (how the CNF tabs install)
@@ -112,7 +112,7 @@ packaging path, separate from Custom Runners:
 - **Options**: the frame-rate cap and streaming budget come from `options.ini` in the folder.
   `data\<title>\settings.ini` holds the title settings.
 
-**What this means for Kestrel's FULL zip.** The zip follows the same contract: `configure.cmd`,
+**What this means for Harrier's FULL zip.** The zip follows the same contract: `configure.cmd`,
 `bin\configure.ps1 -GameDir`, `series-s.cmd` and `series-x.cmd` print `exit N`, and `data\`,
 `mods\` and `options.ini` are kept. That contract is tested from a clean extraction, including
 the launcher's own `Read-Host` wrapper. But none of the three CNF tabs can install it:
@@ -121,8 +121,8 @@ the launcher's own `Read-Host` wrapper. But none of the three CNF tabs can insta
 - each requires `bin\larp.exe`.
 
 **Confirming that the launcher picks our FULL asset for a fresh install needs a launcher
-change.** That change is a fourth CNF runner, "Kestrel":
-- its own folder, `%LOCALAPPDATA%\CNF-Larp-Kestrel`;
+change.** That change is a fourth CNF runner, "Harrier":
+- its own folder, `%LOCALAPPDATA%\CNF-Larp-Harrier`;
 - releases from this repository's GitHub API, choosing the asset that ends in
   `-windows-x64-FULL.zip`;
 - the exe name as a property, instead of the literal `larp.exe` used in 12 places.

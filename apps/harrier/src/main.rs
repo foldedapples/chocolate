@@ -39,7 +39,7 @@ fn card_budget_mb(text: &str) -> Result<u64, String> {
 
 #[derive(Parser)]
 #[command(
-    name = "kestrel",
+    name = "harrier",
     version,
     about = "Run an Xbox Series title natively on Windows"
 )]

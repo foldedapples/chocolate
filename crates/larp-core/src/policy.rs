@@ -12,15 +12,15 @@ pub const ROOT_MARKER: &str = ".larp-root";
 
 /// Folder under `%LOCALAPPDATA%` for this fork's cache and data, kept apart
 /// from stock larp, Darner and LarpCity so the runners never share a cache.
-pub const USER_DIR_NAME: &str = "kestrel";
+pub const USER_DIR_NAME: &str = "harrier";
 
 /// The folder of the source tree this binary was compiled from (this crate's
 /// folder), or none in a packaged build: `tools/package` sets
-/// `KESTREL_PACKAGE` so a released binary carries no folder of the machine
+/// `HARRIER_PACKAGE` so a released binary carries no folder of the machine
 /// that built it. The marker check in [`ensure_outside_repo`] still refuses
 /// any checkout.
 const COMPILED_IN: Option<&str> =
-    if option_env!("KESTREL_PACKAGE").is_some() { None } else { Some(env!("CARGO_MANIFEST_DIR")) };
+    if option_env!("HARRIER_PACKAGE").is_some() { None } else { Some(env!("CARGO_MANIFEST_DIR")) };
 
 /// The source tree this binary was compiled from (empty when not known).
 fn compiled_workspace_root() -> PathBuf {

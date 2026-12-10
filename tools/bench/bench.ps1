@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Frame-time benchmark for Kestrel and the three upstream runners (stock CNF larp,
+  Frame-time benchmark for Harrier and the three upstream runners (stock CNF larp,
   Darner, LarpCity v1.3.0), direct or through AmericasLauncher.
 
 .DESCRIPTION
@@ -24,13 +24,13 @@
 
 .EXAMPLE
   # Warm-cache run, direct launch, three runs of the city-driving route
-  .\bench.ps1 -Runner kestrel -RunnerExe 'C:\Kestrel\target\release\kestrel.exe' `
+  .\bench.ps1 -Runner harrier -RunnerExe 'C:\Harrier\target\release\harrier.exe' `
      -GameExe 'D:\My Games\Title\title.exe' -Route city-drive -Runs 3 -Seconds 90 `
      -PresentMon 'C:\Tools\PresentMon-2.3.0-x64.exe' -Preset low-1080p
 
 .EXAMPLE
   # Cold-cache startup: the runner's shader/pipeline cache is moved aside first
-  .\bench.ps1 -Runner kestrel -RunnerExe ... -GameExe ... -Route startup -ColdCache -Seconds 120
+  .\bench.ps1 -Runner harrier -RunnerExe ... -GameExe ... -Route startup -ColdCache -Seconds 120
 
 .EXAMPLE
   # Launched by AmericasLauncher: start the game there, then attach by process name
@@ -38,7 +38,7 @@
 #>
 [CmdletBinding(DefaultParameterSetName = 'Launch')]
 param(
-    [Parameter(Mandatory)][ValidateSet('kestrel', 'cnf-stock', 'darner', 'larpcity-v1.3.0')]
+    [Parameter(Mandatory)][ValidateSet('harrier', 'cnf-stock', 'darner', 'larpcity-v1.3.0')]
     [string]$Runner,
 
     [Parameter(Mandatory, ParameterSetName = 'Launch')][string]$RunnerExe,
@@ -76,10 +76,10 @@ if ($PSCmdlet.ParameterSetName -eq 'Launch') {
     foreach ($p in @($RunnerExe, $GameExe)) { if (-not (Test-Path -LiteralPath $p)) { throw "Not found: $p" } }
 }
 
-# Each runner's own cache root. Kestrel uses %LOCALAPPDATA%\kestrel; stock larp and
+# Each runner's own cache root. Harrier uses %LOCALAPPDATA%\harrier; stock larp and
 # LarpCity use %LOCALAPPDATA%\larp; Darner's is resolved from its own config code.
 $CacheRoots = @{
-    'kestrel'         = Join-Path $env:LOCALAPPDATA 'kestrel\cache'
+    'harrier'         = Join-Path $env:LOCALAPPDATA 'harrier\cache'
     'cnf-stock'       = Join-Path $env:LOCALAPPDATA 'larp\cache'
     'larpcity-v1.3.0' = Join-Path $env:LOCALAPPDATA 'larp\cache'
     'darner'          = Join-Path $env:LOCALAPPDATA 'darner\cache'

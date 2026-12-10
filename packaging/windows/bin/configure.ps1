@@ -98,15 +98,26 @@ if (-not $item.PSIsContainer) {
 Set-ChocolateOption $options 'game_exe' $exe
 Write-Host "Game: $exe"
 
+# chocolate.exe imports the Visual C++ 2015-2022 runtime (x64); without it
+# Windows refuses to start it ("VCRUNTIME140.dll was not found").
+$sys = [System.Environment]::GetFolderPath('System')
+$vc = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') | Where-Object { -not (Test-Path -LiteralPath (Join-Path $sys $_)) }
+if ($vc) {
+    Write-Host "WARNING: the Visual C++ 2015-2022 x64 runtime is missing ($($vc -join ', ')); chocolate.exe will not start."
+    Write-Host '         Install it from https://aka.ms/vs/17/release/vc_redist.x64.exe and run configure.cmd again.'
+}
+
 # What is optional and where it goes.
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'shader-replace'))) {
     Write-Host 'WARNING: bin\shader-replace is missing; the runner stops at start without it. Extract the whole zip again.'
 }
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'SDL3.dll'))) {
-    Write-Host 'Note: no bin\SDL3.dll, so gamepads are not read (keyboard works). See SETUP.txt.'
+    Write-Host 'Note: no bin\SDL3.dll: keyboard, mouse and Xbox (XInput) controllers work; SDL3.dll adds other pads. See SETUP.txt.'
 }
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'D3D12\D3D12Core.dll'))) {
-    Write-Host "Note: no bin\D3D12\, so Windows' own Direct3D 12 runtime is used. See SETUP.txt."
+    Write-Host "WARNING: no bin\D3D12\D3D12Core.dll (Microsoft's D3D12 Agility SDK 1.620). The game then runs on"
+    Write-Host "         Windows' own Direct3D 12 runtime, which can stop the game with a device removal. Extract the"
+    Write-Host '         whole zip again, or see SETUP.txt.'
 }
 Write-Host ''
 Write-Host 'Done. Start the game with series-x.cmd or series-s.cmd.'

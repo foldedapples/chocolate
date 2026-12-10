@@ -50,6 +50,22 @@ foreach ($pair in @(@('LARP_CACHE_DIR', 'cache_dir', 'cache'), @('LARP_DATA_DIR'
     }
 }
 
+# Upscaler runtimes you add yourself (SETUP.txt): bin\dlss\ (NVIDIA's
+# nvngx_dlss.dll) and bin\fsr\ (AMD's amd_fidelityfx_loader_dx12.dll and
+# the libraries beside it). Used only when the folder is there and the
+# variable is not already set outside.
+foreach ($pair in @(@('LARP_DLSS_PATH', 'dlss'), @('LARP_FSR_PATH', 'fsr'))) {
+    $var, $sub = $pair
+    $outside = [System.Environment]::GetEnvironmentVariable($var)
+    $dir = Join-Path $PSScriptRoot $sub
+    if ($outside) {
+        Write-Host ("{0,-15}{1} (environment)" -f $var, $outside)
+    } elseif (Test-Path -LiteralPath $dir -PathType Container) {
+        [System.Environment]::SetEnvironmentVariable($var, $dir, 'Process')
+        Write-Host ("{0,-15}{1} (bin\{2})" -f $var, $dir, $sub)
+    }
+}
+
 $runArgs = @('run', $exe, '--execute', '--console', $Console)
 Write-Host ("{0,-15}{1} (script)" -f 'console', $Console)
 

@@ -30,6 +30,7 @@ reviewable as small diffs, and AmericasLauncher's CNF settings keep working.
 |---|---|---|
 | `df25d701`, `8dc72329` | larpcity/larp #3951, squash-merged as `447b9cb` (in v1.3.0): a DirectStorage file handle per worker, seek-penalty check | aptenstudio (PR), merged by Dr.Jumbled |
 | `6143118d` | tyr0nsur/Darner@f8a651e `crates/darner-gpu/src/smallcard.rs` (budget headroom only) | Darner contributors |
+| `7c178e28` | larpcity/larp `c3f96fc6` (D3D12 runtime fallback, `LARP_AGILITY`, delay-loaded `d3d12.dll`; itself ported from VIctory-NVIDIA `0f0ada19`, `e69e39c5`) and `f30f2214` (#2133, checked arithmetic), as in v1.3.0 `apps/larp/src/agility.rs` | ABDULKADİR ATEŞ; turnip |
 | `d6599bd0` | skuza-oss/vodka@9ac7af7 `crates/larp-gpu/src/draw.rs` `Sent::constants`: root constants sent by changed span (re-ported by hand; VODKA has a separate history) | skuza-oss (VODKA, GPL-3.0-or-later) |
 
 LarpCity contributors whose commits the port plan names (docs/SOURCE-MAP.md) include

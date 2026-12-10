@@ -9,13 +9,22 @@
     LICENSE  NOTICE.md
     bin\chocolate.exe  bin\shader-replace\  bin\configure.ps1  bin\launch.ps1
     bin\options.ps1  bin\options.default.ini
-    [bin\SDL3.dll]  [bin\D3D12\]           (only when -Sdl3 / -AgilityDir)
+    bin\D3D12\D3D12Core.dll [d3d12SDKLayers.dll]  (-AgilityDir; required)
+    [bin\SDL3.dll]                                 (only when -Sdl3)
   data\, mods\, cache\ and options.ini are made by configure.cmd on the
   user's machine and are never in the zip, so re-extracting keeps them.
 
   The build maps local folders out of the binary (--remap-path-prefix,
   /PDBALTPATH), and the checks refuse a package that still names this
   machine's user folder, a .pdb, or any file outside the layout.
+
+  The exe asks Windows for the Agility SDK runtime 1.620 in bin\D3D12\
+  (apps/chocolate/src/agility.rs). Without it the exe falls back to
+  Windows' own runtime, on which a buffer view past 4 GiB removes the
+  device, so a release package must carry it: -AgilityDir is required and
+  its D3D12Core.dll must be version 1.620. -NoAgility builds a test
+  package without it, named ...-FULL-noagility.zip so it cannot pass for a
+  release.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\package\package.ps1
@@ -34,7 +43,11 @@ param(
     [switch]$AllowDirty,
     # Optional redistributables, bundled only when given.
     [string]$Sdl3,
-    [string]$AgilityDir
+    # build\native\bin\x64 of the NuGet package Microsoft.Direct3D.D3D12
+    # 1.620.x (the version apps/chocolate/src/agility.rs asks for).
+    [string]$AgilityDir,
+    # Test package without the Agility runtime (not for release).
+    [switch]$NoAgility
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +70,19 @@ try {
     $dirty = [bool](git status --porcelain --untracked-files=no)
     if ($dirty -and -not $AllowDirty) { Fail 'uncommitted changes; commit them or pass -AllowDirty' }
     $name = "chocolate-v$Version-windows-x64-FULL"
+    # The Agility runtime the exe asks for, checked before anything is built.
+    if ($NoAgility) {
+        if ($AgilityDir) { Fail '-NoAgility and -AgilityDir together' }
+        $name += '-noagility'
+        Write-Host 'WARNING: -NoAgility: a test package without bin\D3D12\ (not for release).' -ForegroundColor Yellow
+    } else {
+        if (-not $AgilityDir) { Fail '-AgilityDir is required: build\native\bin\x64 of the NuGet package Microsoft.Direct3D.D3D12 1.620.x (or -NoAgility for a test package)' }
+        $core = Join-Path $AgilityDir 'D3D12Core.dll'
+        if (-not (Test-Path -LiteralPath $core -PathType Leaf)) { Fail "-AgilityDir: no D3D12Core.dll in $AgilityDir" }
+        $fv = (Get-Item -LiteralPath $core).VersionInfo
+        if ($fv.FileMajorPart -ne 1 -or $fv.FileMinorPart -ne 620) { Fail "-AgilityDir: D3D12Core.dll is version $($fv.FileVersion), not 1.620.x (agility.rs asks for 620)" }
+        $agility = "$($fv.FileMajorPart).$($fv.FileMinorPart).$($fv.FileBuildPart)"
+    }
     # The id compiled into the exe (build.rs) and written to BUILD.txt; the
     # checks below refuse a package whose exe says anything else.
     $buildId = if ($dirty) { "$commit-dirty" } else { $commit }
@@ -99,17 +125,20 @@ try {
     Copy-Item 'LICENSE', 'NOTICE.md' $stage
     Copy-Item $exe $bin
     Copy-Item -Recurse $shaders (Join-Path $bin 'shader-replace')
-    if ($Sdl3) { Copy-Item $Sdl3 (Join-Path $bin 'SDL3.dll') }
+    if ($Sdl3) {
+        if (-not (Test-Path -LiteralPath $Sdl3 -PathType Leaf)) { Fail "-Sdl3: no file $Sdl3" }
+        Copy-Item -LiteralPath $Sdl3 (Join-Path $bin 'SDL3.dll')
+    }
     if ($AgilityDir) {
         $d3d = Join-Path $bin 'D3D12'
         New-Item -ItemType Directory -Force -Path $d3d | Out-Null
-        Copy-Item (Join-Path $AgilityDir 'D3D12Core.dll') $d3d
+        Copy-Item -LiteralPath (Join-Path $AgilityDir 'D3D12Core.dll') $d3d
         $layers = Join-Path $AgilityDir 'd3d12SDKLayers.dll'
-        if (Test-Path $layers) { Copy-Item $layers $d3d }
+        if (Test-Path -LiteralPath $layers) { Copy-Item -LiteralPath $layers $d3d }
     }
     $bundled = @('chocolate.exe', 'shader-replace')
     if ($Sdl3) { $bundled += 'SDL3.dll' }
-    if ($AgilityDir) { $bundled += 'D3D12 Agility SDK' }
+    if ($AgilityDir) { $bundled += "D3D12 Agility SDK $agility" }
     $exeHash = (Get-FileHash -Algorithm SHA256 (Join-Path $bin 'chocolate.exe')).Hash.ToLowerInvariant()
     $rustc = (rustc --version).Trim()
     $built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm UTC')
@@ -127,6 +156,7 @@ try {
     [System.IO.File]::WriteAllLines((Join-Path $stage 'BUILD.txt'), $build, [System.Text.UTF8Encoding]::new($false))
 
     Step 'Checking the staged package'
+    if (-not $NoAgility -and -not (Test-Path (Join-Path $bin 'D3D12\D3D12Core.dll'))) { Fail 'missing bin\D3D12\D3D12Core.dll' }
     foreach ($f in 'configure.cmd', 'series-s.cmd', 'series-x.cmd', 'SETUP.txt', 'BUILD.txt', 'LICENSE', 'NOTICE.md',
                    'bin\chocolate.exe', 'bin\configure.ps1', 'bin\launch.ps1', 'bin\options.ps1', 'bin\options.default.ini') {
         if (-not (Test-Path (Join-Path $stage $f))) { Fail "missing $f" }

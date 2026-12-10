@@ -1,5 +1,5 @@
 Chocolate - Windows setup
-=======================
+=========================
 
 Chocolate is an experimental, open-source compatibility layer (GPL-3.0-or-later)
 forked from CNF Larp. It does not include any game files: you need your own
@@ -33,15 +33,35 @@ These are inside this folder, so they are kept apart from CNF Larp, LarpCity
 and Darner. Extracting a newer zip over this folder, or running
 configure.cmd again, never overwrites options.ini, data\, mods\ or cache\.
 
+Visual C++ runtime
+------------------
+  chocolate.exe needs Microsoft's Visual C++ 2015-2022 x64 runtime, which
+  most PCs with games already have. configure.cmd checks for it. If it is
+  missing, install https://aka.ms/vs/17/release/vc_redist.x64.exe
+
+Direct3D 12 runtime
+-------------------
+  bin\D3D12\           Microsoft's D3D12 Agility SDK runtime 1.620
+                       (D3D12Core.dll, redistributable, from the NuGet
+                       package Microsoft.Direct3D.D3D12 1.620.x,
+                       build\native\bin\x64). Release zips include it.
+                       Without it chocolate.exe says "D3D12 runtime: asking
+                       Windows for SDK version ..." and runs on Windows' own
+                       runtime, which can stop the game with a device
+                       removal. LARP_AGILITY=0 picks Windows' own on purpose
+                       (to compare a crash between the two).
+
 Optional files (not included)
 -----------------------------
-  bin\SDL3.dll         gamepad input. Get SDL3.dll (x64) from
-                       https://github.com/libsdl-org/SDL/releases
-  bin\D3D12\           Microsoft's D3D12 Agility SDK runtime (D3D12Core.dll
-                       from the Microsoft.Direct3D.D3D12 NuGet package,
-                       build\native\bin\x64). Without it Windows' own
-                       Direct3D 12 runtime is used.
-  DLSS / FSR           see README.md (LARP_DLSS_PATH, LARP_FSR_PATH).
+  bin\SDL3.dll         more gamepads (Switch Pro, 8BitDo, generic pads).
+                       Without it, keyboard, mouse and Xbox (XInput)
+                       controllers still work. Get SDL3.dll (x64, 3.4.x or
+                       newer) from https://github.com/libsdl-org/SDL/releases
+  bin\dlss\            DLSS: put NVIDIA's nvngx_dlss.dll here (RTX cards).
+                       series-*.cmd then sets LARP_DLSS_PATH to it.
+  bin\fsr\             FSR: put AMD's amd_fidelityfx_loader_dx12.dll and the
+                       amd_fidelityfx_*_dx12.dll files beside it here.
+                       series-*.cmd then sets LARP_FSR_PATH to it.
 
 Status
 ------

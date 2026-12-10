@@ -19,7 +19,7 @@ Get `chocolate-v<version>-windows-x64-FULL.zip` from [Releases](../../releases).
 `.sha256` file beside it. To check the download:
 
 ```powershell
-(Get-FileHash .\chocolate-v0.1.0-alpha.1-windows-x64-FULL.zip -Algorithm SHA256).Hash
+(Get-FileHash .\chocolate-v0.1.0-alpha.2-windows-x64-FULL.zip -Algorithm SHA256).Hash
 ```
 
 ## Windows setup
@@ -47,7 +47,7 @@ AmericasLauncher has two ways in. Only the first works today; see
   1. Under Custom Runners, add this repository's URL. AmericasLauncher builds it with Cargo
      and finds `chocolate.exe` itself.
   2. Play passes `run "<game exe>" --execute --console series-s|series-x`.
-  3. To pin a release, add `#v0.1.0-alpha.1` to the URL. This needs the patch in
+  3. To pin a release, add `#v0.1.0-alpha.2` to the URL. This needs the patch in
      `launcher-patch/`, which has not been compiled yet. Without it, the launcher builds the
      default branch.
 - **FULL ZIP:** the launcher's CNF tabs (Original, Community, Larp-AMD) only install from their

@@ -35,7 +35,7 @@ no second GPU.
 | Saves and mods kept across switch/update | ⏳ | ⏳ | ⏳ | ⏳ |
 | Launcher vs direct, same resolved settings | ⏳ | ⏳ | ⏳ | ⏳ (Chocolate logs every `LARP_*` var to compare) |
 
-## Chocolate FULL zip (chocolate-v0.1.0-alpha.1-windows-x64-FULL.zip)
+## Chocolate FULL zip (chocolate-v0.1.0-alpha.2-windows-x64-FULL.zip)
 
 | Check | Result |
 |---|---|

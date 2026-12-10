@@ -108,6 +108,57 @@ route with PIX for Windows or Nsight Systems. Compare per-frame:
 Spikes that line up with input bursts are tested by repeating **camera-turns** at mouse polling
 rates of 1000, 4000 and 8000 Hz, and with a pad being unplugged and plugged back in.
 
+## Per-port verification
+
+### DirectStorage handles (#3951 port)
+
+The dstorage report exists only in diagnostics builds. Build that, plus stock as the "before":
+
+```powershell
+Set-Location C:\src\kestrel;   cargo build --profile diag -p kestrel --features diagnostics
+Set-Location C:\src\cnf-stock; cargo build --profile diag -p larp --features diagnostics
+```
+
+Run the **city-drive** route with each, cold cache then warm:
+
+```powershell
+$env:LARP_LOG = 'info,larp_hle::modules::dstorage=debug'
+```
+
+Every 5 s, compare these log lines:
+- `dstorage time per request, ms by phase`: read ms;
+- `dstorage waits`: Submit to status entry p99, and Kestrel's `file readers opened` (0 means the
+  drive guard kept one handle);
+- frames over 50 ms in `bench.ps1` on the same route.
+
+The synthetic check that runs without the game (any drive):
+
+```powershell
+Set-Location C:\src\kestrel\tools\dstorage-readbench; cargo build --release
+.\target\release\dstorage-readbench.exe D:\readbench.bin --size-mb 4096 --threads 12 --reads 400 --uncached
+```
+
+### Small-card headroom (Darner smallcard port)
+
+On a card with 8 GB or less, run the same route twice: once as shipped, once with
+`LARP_SMALL_CARD_HEADROOM_MB=0`. Compare:
+- frame times;
+- the memory line: `the PC's shared memory in use`, and `kept textures dropped`;
+- screenshots and motion, looking for pop-in.
+
+Keep the console option and every quality setting identical.
+
+### Descriptor sweep (#3986, not ported yet)
+
+Measure the sweep's cost under the submit lock first. Build with Tracy:
+
+```powershell
+cargo build --profile tracy -p kestrel --features tracy
+```
+
+Then look at the `submit: sweep` zone's share of frame time on the city-drive and camera-turns
+routes. Port #3986 only if that zone shows up in slow frames.
+
 ## Results tables to fill in
 
 | Runner | Commit | Route | Run | Avg FPS | p99 ms | 1% low | >50 ms | Drops | Pass |

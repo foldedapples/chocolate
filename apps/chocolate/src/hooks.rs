@@ -394,7 +394,8 @@ pub fn range_allocator(blake3_hex: &str, base: usize) {
 
 #[cfg(test)]
 mod range_allocator_tests {
-    use super::RETAIL_BUILD;
+    /// The build the hook table has an entry for.
+    const RETAIL_BUILD: &str = "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
 
     fn range_allocator() -> larp_game::hooks::RangeAllocator {
         larp_game::hooks::hooks(RETAIL_BUILD).and_then(|h| h.range_allocator).expect("the build's entry")

@@ -74,7 +74,9 @@ mod on {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::time::Instant;
 
-    use super::super::{BCPACK, MEMORY_SOURCE, Request, ZLIB, store};
+    #[cfg(feature = "diagnostics")]
+    use super::super::store;
+    use super::super::{BCPACK, MEMORY_SOURCE, Request, ZLIB};
     use super::{Phase, Served};
 
     /// When a request or status entry was submitted.

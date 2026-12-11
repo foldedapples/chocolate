@@ -1991,7 +1991,7 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             Done::Said(cx.a.restore_outfit(cx.g))
         }
         Run::RandomOutfit if confirm => {
-            cx.a.keep_outfit(&f);
+            cx.a.keep_outfit(f);
             sent(cx.g, Cmd::RandomizePlayerWardrobe, label)
         }
         Run::SaveLook if confirm => {
@@ -2006,7 +2006,7 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
         }
         Run::Look(name) if confirm => match cx.g.wear_look(&name) {
             Ok(label) => {
-                cx.a.keep_outfit(&f);
+                cx.a.keep_outfit(f);
                 said(
                     Mark::Working,
                     format!("{label}: queued for the game; the body is left as it is."),
@@ -2158,7 +2158,7 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                     }
                     match cx.g.wear_pack(&pack.folder, outfit) {
                         Ok(label) => {
-                            cx.a.keep_outfit(&f);
+                            cx.a.keep_outfit(f);
                             cx.l.packs.look = true;
                             Outcome { mark: Mark::Working, text: format!("{label}: queued for the game.") }
                         }
@@ -2339,7 +2339,7 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                 sent(cx.g, Cmd::SetPedDensity(DENSITY[cx.l.crowd].1), "Pedestrians")
             }
             Stepper::Slot(slot) => {
-                cx.a.keep_outfit(&f);
+                cx.a.keep_outfit(f);
                 sent(
                     cx.g,
                     Cmd::SetPedWardrobeSlot { slot, delta: by },

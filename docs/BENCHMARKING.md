@@ -153,7 +153,10 @@ No switch: compare against LarpCity v1.3.1-rc.4 built the same way. CPU busy (Pr
 `CPUBusy`) should be lower or equal; on a laptop, check the clock does not drop while the game
 is in the background.
 
-### Frame cap (30, 40, 60 FPS)
+### Frame cap (30, 40, 60, 120 FPS, unlimited)
+
+What sets the cap, the Unlimited choice and the commands to compare capped and uncapped builds
+are in [FRAME-CAP.md](FRAME-CAP.md).
 
 In game, cap with `LARP_FRAME_RATE=30|40|60` and capture city-drive with
 PresentMon. Repeat with background CPU load (for example a `cargo build`) and while streaming

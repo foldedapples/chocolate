@@ -292,12 +292,16 @@ fn env(s: &Setting) -> Option<(String, f64)> {
                 .map(|c| c.value)
                 .or_else(|| t.parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)))
         }
-        Target::Field { .. } => text
-            .trim()
-            .parse::<u32>()
-            .ok()
-            .filter(|r| (1..=1000).contains(r))
-            .map(f64::from),
+        // One of the option's own values by its text (`unlimited`), or a
+        // number.
+        Target::Field { .. } => {
+            let t = text.trim();
+            s.choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value)
+                .or_else(|| t.parse::<u32>().ok().filter(|r| (1..=1000).contains(r)).map(f64::from))
+        }
         // One of the option's own values, by its text, or its number; off
         // (`off` or `0`) also leaves the title's upscaler unhooked
         // (`larp_gpu::dlss::wanted`).
@@ -408,7 +412,7 @@ fn env_values(s: &Setting) -> String {
     };
     match s.target {
         Target::UpscalerScale => format!("{}, or a number from 0.33 to 1", names()),
-        Target::Field { .. } => "a whole number from 1 to 1000".to_owned(),
+        Target::Field { .. } => "a whole number from 1 to 1000, or unlimited (the same as 1000)".to_owned(),
         Target::Upscaler => format!("{}, or 0 to 3", names()),
         Target::FrameGenerator => format!("{}, or 1 to 4", names()),
         Target::Sharpening => "off, or a number from 0 to 1".to_owned(),
@@ -1224,6 +1228,7 @@ pub unsafe fn applying(block: *mut u8) {
         // SAFETY: the caller's block.
         if let Some(cap) = unsafe { get(block, o.def.target) } {
             larp_gpu::frame::set_cap(cap as u32);
+            say_cap(cap as u32, cap_source(o));
         }
     }
     if first {
@@ -1244,6 +1249,36 @@ pub unsafe fn applying(block: *mut u8) {
 /// game's value". The separator is `", "`; a choice word may hold spaces
 /// ("ultra performance") but none holds the separator, so a reader splits
 /// on it.
+/// Where the frame-rate cap in the title's block came from.
+fn cap_source(o: &Opt) -> String {
+    match (&o.env, o.running) {
+        (Some((text, _)), _) => format!("LARP_FRAME_RATE={text} (the environment: a launcher, options.ini's frame_rate or a script set it; it overrides settings.ini and F10)"),
+        (None, Some(i)) => format!("settings.ini frame_rate={} (F10 writes it)", o.def.choices[i].text),
+        (None, None) => "the title's own setting (nothing of ours set)".to_owned(),
+    }
+}
+
+/// The frame-cap line of the log: what paces frames and who said so. Said
+/// when either changes, not at every apply.
+fn cap_line(cap: u32, source: &str, present: &str) -> String {
+    let what = match cap {
+        0 => "none in the title's settings: the title's own frame interval paces (its sync interval x the refresh it assumes)".to_owned(),
+        c if c >= larp_gpu::frame::UNLIMITED => "unlimited: no frame-rate wait (frames are held back only by the title's own work, the present and the card's queue)".to_owned(),
+        c => format!("{c} frames a second ({:.2} ms a frame)", 1000.0 / f64::from(c)),
+    };
+    format!("frame cap      {what}; from {source}; {present}")
+}
+
+fn say_cap(cap: u32, source: String) {
+    static SAID: Mutex<Option<(u32, String)>> = Mutex::new(None);
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if said.as_ref().is_some_and(|(c, s)| *c == cap && *s == source) {
+        return;
+    }
+    println!("{}", cap_line(cap, &source, larp_gpu::frame::present_mode()));
+    *said = Some((cap, source));
+}
+
 fn title_values_line(pairs: &[(&str, String)]) -> String {
     let list: Vec<String> = pairs.iter().map(|(k, v)| format!("{k}={v}")).collect();
     format!("settings       the title's own values: {}", list.join(", "))
@@ -1777,6 +1812,21 @@ mod tests {
         // `LARP_FRAME_RATE` is a field too, and no switch.
         const VAR: &str = "LARP_TEST_CAMERA_FRAME_RATE";
         assert_eq!(from_env("frame_rate", VAR, "144"), Some(144.0));
+        // Unlimited by its name, any case: the title's field gets 1000.
+        assert_eq!(from_env("frame_rate", VAR, " Unlimited "), Some(1000.0));
+        assert_eq!(from_env("frame_rate", VAR, "1000"), Some(1000.0));
+        assert_eq!(from_env("frame_rate", VAR, "1001"), None);
+        let def = SETTINGS.iter().find(|s| s.key == "frame_rate").unwrap();
+        assert_eq!(parse(def, "unlimited"), Some(Some(4)));
+        assert_eq!(parse(def, "60"), Some(Some(2)), "the numbers keep their places");
+        assert_eq!(def.choices[4].value as u32, larp_gpu::frame::UNLIMITED);
+        // The log's line names the value and where it came from.
+        let cap_line = super::cap_line;
+        let line = cap_line(1000, "LARP_FRAME_RATE=unlimited", "p");
+        assert!(line.starts_with("frame cap      unlimited: no frame-rate wait"), "{line}");
+        assert!(line.ends_with("; from LARP_FRAME_RATE=unlimited; p"), "{line}");
+        assert!(cap_line(60, "s", "p").contains("60 frames a second (16.67 ms a frame)"));
+        assert!(cap_line(0, "s", "p").contains("none in the title's settings"));
         assert_eq!(from_env("frame_rate", VAR, "off"), None);
         assert_eq!(from_env("frame_rate", VAR, "0"), None);
     }

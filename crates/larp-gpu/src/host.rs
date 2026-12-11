@@ -14998,6 +14998,29 @@ static OVERSIZED_SWAPCHAIN: std::sync::atomic::AtomicBool = std::sync::atomic::A
 /// The swap chain's window (its `HWND`), 0 before the swap chain is made.
 static PRESENT_WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
+/// Whether the swap chain's window is minimized (false before there is
+/// one): the frame clock holds an uncapped title back then
+/// (`crate::frame`).
+pub(crate) fn minimized() -> bool {
+    match PRESENT_WINDOW.load(Ordering::Relaxed) {
+        0 => false,
+        // SAFETY: a window handle is only looked up; a stale one answers false.
+        hwnd => unsafe { IsIconic(HWND(hwnd as *mut core::ffi::c_void)) }.as_bool(),
+    }
+}
+
+/// How frames reach the screen, for the log's frame-cap line: presents
+/// never wait for the display's refresh (sync interval 0); with tearing
+/// allowed they are shown as they come, without it the compositor shows at
+/// most one a refresh and drops the rest.
+pub(crate) fn present_mode() -> &'static str {
+    if TEARING.load(Ordering::Relaxed) {
+        "presents do not wait for the display (sync interval 0, tearing allowed: VRR follows the frame rate)"
+    } else {
+        "presents do not wait for the display (sync interval 0), but without tearing the screen shows at most its refresh rate"
+    }
+}
+
 /// The swap chain's size now, `w << 32 | h`: set where it is made and at
 /// every resize.
 static OUTPUT_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

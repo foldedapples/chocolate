@@ -24,6 +24,15 @@ const ORIGIN: u32 = 0;
 /// frame early).
 const TOKEN_ON_TIMEOUT: u32 = 2;
 const SIXTIETH: Duration = Duration::from_micros(16_667);
+/// The cap that means none: the title's field takes it as its smallest
+/// frame interval and game-clock step (1 ms), and the waits that pace
+/// frames do not sleep ([`free`]). The settings' `unlimited`.
+pub const UNLIMITED: u32 = 1000;
+/// With no cap and the window minimized, frames are begun this far apart:
+/// nothing is shown, so the card is not run flat out for it.
+const MINIMIZED: Duration = Duration::from_micros(33_333);
+/// The display's refresh event (between the origin and the flip).
+const VBLANK: u32 = 1;
 
 struct Clock {
     start: Instant,
@@ -52,8 +61,41 @@ static ASKED_NS: AtomicU64 = AtomicU64::new(SIXTIETH.as_nanos() as u64);
 fn paced(asked: Duration, cap: u32) -> Duration {
     match cap {
         0 => asked,
+        // No cap: the clock is left to the refresh event alone, at a
+        // display's sixtieth (frames are not paced by it, [`free`]).
+        fps if fps >= UNLIMITED => SIXTIETH,
         fps => Duration::from_nanos(1_000_000_000 / u64::from(fps)),
     }
+}
+
+/// Whether frames are paced by nothing of ours (the cap is [`UNLIMITED`]):
+/// the title then runs as fast as its own work, the present and the queue
+/// of lists the card has not finished (`host`'s flights) let it.
+pub fn unlimited() -> bool {
+    CAP.load(Ordering::Relaxed) >= UNLIMITED
+}
+
+/// The cap the clock paces by, in frames a second: `None` without one
+/// ([`UNLIMITED`]), `Some(0)` where the title's own interval paces.
+pub fn cap() -> Option<u32> {
+    match CAP.load(Ordering::Relaxed) {
+        fps if fps >= UNLIMITED => None,
+        fps => Some(fps),
+    }
+}
+
+/// How presents reach the screen, for the log's frame-cap line.
+pub fn present_mode() -> &'static str {
+    crate::host::present_mode()
+}
+
+/// How long a wait for `kind` sleeps with no cap, if it is not the
+/// clock's to say: nothing for the events that begin and end a frame, a
+/// thirtieth while the window is minimized. The refresh event keeps to the
+/// clock (a display refreshes at its own rate whatever is rendered), so a
+/// title counting refreshes still counts time.
+fn free(kind: u32, minimized: bool) -> Option<Duration> {
+    (unlimited() && kind != VBLANK).then_some(if minimized { MINIMIZED } else { Duration::ZERO })
 }
 
 /// [`paced`] with what is kept; the caller holds the clock's lock.
@@ -170,8 +212,15 @@ pub(crate) extern "system" fn wait(
     larp_tracy::title_thread_name("title: waits for frame events");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::FrameWait);
     let origin = kind == ORIGIN;
-    let (mut tick, mut wait, interval) = next_tick(kind);
+    let (mut tick, mut wait, mut interval) = next_tick(kind);
     let limit = Duration::from_millis(u64::from(timeout_ms));
+    // No cap: the event is there as soon as it is asked for, one tick after
+    // the last wait for it (the clock's ticks are the refresh event's).
+    if let Some(sleep) = free(kind, crate::host::minimized()) {
+        tick = last(kind).load(Ordering::Relaxed) + 1;
+        wait = sleep;
+        interval = sleep;
+    }
     // A poll: its time is up before the clock's next tick can come.
     let _timed = crate::framewaits::call(if limit < interval {
         crate::framewaits::Call::EventPoll
@@ -183,7 +232,7 @@ pub(crate) extern "system" fn wait(
     // tick that passed: sleeping on to the next one cost 17 ms of every
     // 730 ms frame (one run: "2.0 frame waits sleeping 16.8 ms"). Polls (a
     // time-out shorter than a tick) answer as before.
-    if limit >= wait && tick > last(kind).load(Ordering::Relaxed) + 1 {
+    if limit >= wait && tick > last(kind).load(Ordering::Relaxed) + 1 && !unlimited() {
         tick -= 1;
         wait = Duration::ZERO;
     }
@@ -272,6 +321,32 @@ mod tests {
         // The cap taken away: the title's last interval again.
         set_cap(0);
         assert_eq!(interval(), Some(Duration::from_micros(33_333)));
+        // No cap: frame events are not slept for, a refresh still is, and a
+        // minimized window is held to a thirtieth.
+        assert_eq!(free(ORIGIN, false), None, "a cap of 0 is the title's interval, not none");
+        set_cap(UNLIMITED);
+        assert!(unlimited());
+        assert_eq!(cap(), None);
+        assert_eq!(interval(), Some(SIXTIETH), "the clock is the refresh event's");
+        assert_eq!(free(ORIGIN, false), Some(Duration::ZERO));
+        assert_eq!(free(2, false), Some(Duration::ZERO));
+        assert_eq!(free(VBLANK, false), None);
+        assert_eq!(free(2, true), Some(MINIMIZED));
+        // A flip wait returns at once, each on a tick of its own, however
+        // many are made within one tick of the clock.
+        let before = last(2).load(Ordering::Relaxed);
+        for _ in 0..50 {
+            assert_eq!(wait(std::ptr::null_mut(), 2, 1000, std::ptr::null(), 0, std::ptr::null_mut()), S_OK);
+        }
+        assert_eq!(last(2).load(Ordering::Relaxed), before + 50);
+        // A cap again: the clock starts after the ticks handed out, so the
+        // next wait is one interval away, not fifty.
+        set_cap(40);
+        assert_eq!(cap(), Some(40));
+        let (tick, sleep, _) = next_tick(2);
+        assert_eq!(tick, last(2).load(Ordering::Relaxed) + 1);
+        assert!(sleep <= Duration::from_millis(25), "{sleep:?}");
+        set_cap(0);
         *clock() = None;
     }
 }

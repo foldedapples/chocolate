@@ -593,8 +593,10 @@ fn natives(t: &Table) -> Result<Natives, String> {
         }
     };
     let (stride, hash_at, function_at, count) = (need("stride")?, need("hash_at")?, need("function_at")?, need("count")?);
-    if stride < 8 || hash_at + 8 > stride || function_at + 8 > stride {
-        return e.fail("stride", "an entry holds its 8-byte hash and 8-byte address");
+    // At most 4 KiB an entry: each lookup reads one into a buffer of that
+    // size, so a huge stride would ask for more memory than there is.
+    if !(8..=4096).contains(&stride) || hash_at > stride - 8 || function_at > stride - 8 {
+        return e.fail("stride", "an entry (8 to 4096 bytes) holds its 8-byte hash and 8-byte address");
     }
     if count == 0 || count > 1 << 20 {
         return e.fail("count", "1 to 1048576");
@@ -755,6 +757,11 @@ mod tests {
         assert!(parse("x = 1\n").is_err());
         let f = parse(&format!("{HEAD}[natives]\nrva = 1\nstride = 8\nhash_at = 0\nfunction_at = 8\ncount = 1\n")).unwrap();
         assert!(f.natives.is_none() && f.problems[0].contains("stride"));
+        // A huge stride or an offset past the entry is refused.
+        for bad in ["stride = 16\nhash_at = 9223372036854775807\nfunction_at = 8", "stride = 9223372036854775807\nhash_at = 0\nfunction_at = 8"] {
+            let f = parse(&format!("{HEAD}[natives]\nrva = 1\n{bad}\ncount = 1\n")).unwrap();
+            assert!(f.natives.is_none() && f.problems[0].contains("stride"), "{bad}");
+        }
     }
 
     #[test]

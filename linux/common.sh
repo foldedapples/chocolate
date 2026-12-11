@@ -88,17 +88,17 @@ larp_load_config() {
   larp_load_dirs
 
   if larp_is_inside_repo "$LARP_LINUX_DATA" "$repo_root"; then
-    printf 'error: LARP_LINUX_DATA (%s) must be outside the larp repo (%s) because of .larp-root.\n' "$LARP_LINUX_DATA" "$repo_root" >&2
+    printf 'error: LARP_LINUX_DATA (%s) must be outside the Chocolate repo (%s) because of .larp-root.\n' "$LARP_LINUX_DATA" "$repo_root" >&2
     return 1
   fi
   if larp_is_inside_repo "$LARP_LINUX_CACHE" "$repo_root"; then
-    printf 'error: LARP_LINUX_CACHE (%s) must be outside the larp repo (%s) because of .larp-root.\n' "$LARP_LINUX_CACHE" "$repo_root" >&2
+    printf 'error: LARP_LINUX_CACHE (%s) must be outside the Chocolate repo (%s) because of .larp-root.\n' "$LARP_LINUX_CACHE" "$repo_root" >&2
     return 1
   fi
 
   export WINEPREFIX="${WINEPREFIX:-$LARP_LINUX_DATA/pfx}"
   if larp_is_inside_repo "$WINEPREFIX" "$repo_root"; then
-    printf 'error: WINEPREFIX (%s) must be outside the larp repo (%s) because of .larp-root.\n' "$WINEPREFIX" "$repo_root" >&2
+    printf 'error: WINEPREFIX (%s) must be outside the Chocolate repo (%s) because of .larp-root.\n' "$WINEPREFIX" "$repo_root" >&2
     return 1
   fi
 
@@ -525,7 +525,7 @@ larp_no_first_frame_hint() {
     ver="$(head -n 1 "$proton/version" 2>/dev/null || true)"
   fi
   {
-    printf 'note: larp ended before its first frame under %s%s\n' "$name" "${ver:+ ($ver)}"
+    printf 'note: Chocolate ended before its first frame under %s%s\n' "$name" "${ver:+ ($ver)}"
     printf '      (play.log: "stall: no frame begun ... (frame 1)", and no swap chain was made).\n'
     if larp_ge_proton_fixed "$name"; then
       printf '      Please report it with the logs (chocolate.exe zip-logs) and a PROTON_LOG=1 run.\n'
@@ -595,7 +595,7 @@ larp_has_native_d3dcompiler() {
 larp_has_win11_appdefault() {
   [[ -f "$1" ]] || return 1
   awk '
-    /^\[/ { inside = (tolower($0) ~ /^\[software\\+wine\\+appdefaults\\+larp\.exe\]/) ; next }
+    /^\[/ { inside = (tolower($0) ~ /^\[software\\+wine\\+appdefaults\\+chocolate\.exe\]/) ; next }
     inside && tolower($0) ~ /^"version"="win11"/ { found = 1 }
     END { exit found ? 0 : 1 }
   ' "$1"

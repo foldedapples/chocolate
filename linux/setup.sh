@@ -20,7 +20,7 @@ usage() {
 Usage: linux/setup.sh [options]
 
 Prepare runtime directories, Proton prefix, native d3dcompiler_47.dll (for ray tracing),
-and optional NVIDIA DLSS symlinks outside the larp repository.
+and optional NVIDIA DLSS symlinks outside the Chocolate repository.
 
 Options:
   --check              Check current Linux setup status without modifying anything
@@ -75,7 +75,7 @@ GPU_VENDOR="$(larp_detect_gpu)"
 PROTON_DIR="$(larp_find_proton || true)"
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
-  printf 'larp Linux setup check\n'
+  printf 'Chocolate Linux setup check\n'
   printf '  repo:        %s\n' "$REPO_ROOT"
   printf '  data dir:    %s\n' "$LARP_LINUX_DATA"
   printf '  cache dir:   %s\n' "$LARP_LINUX_CACHE"
@@ -210,7 +210,7 @@ if [[ "$GPU_VENDOR" == "nvidia" ]]; then
   if [[ ! -e "$LARP_LINUX_DLSS_DIR/nvngx_dlss.dll" ]]; then
     cat <<EOF
 note: nvngx_dlss.dll was not found in $LARP_LINUX_DLSS_DIR.
-NVIDIA DLSS upscaling requires you to supply your own nvngx_dlss.dll (not included with drivers or larp).
+NVIDIA DLSS upscaling requires you to supply your own nvngx_dlss.dll (not included with drivers or Chocolate).
 Copy or symlink nvngx_dlss.dll into $LARP_LINUX_DLSS_DIR, or re-run with --dlss-dir /path/to/dir.
 EOF
   fi

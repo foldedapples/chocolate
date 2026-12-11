@@ -168,7 +168,7 @@ fn card(f: &Facts) -> Check {
     let name = format!("{}, {} MiB of its own memory", f.gpu, f.vram_mb);
     match vendor {
         Vendor::Nvidia => check("gpu", title, Status::Ok, name),
-        Vendor::Amd => check("gpu", title, Status::Info, format!("{name}. Runs with LarpCity's AMD paths; tested far less than NVIDIA.")),
+        Vendor::Amd => check("gpu", title, Status::Info, format!("{name}. Runs with Chocolate's AMD paths (from LarpCity); tested far less than NVIDIA.")),
         Vendor::Intel | Vendor::Other => check("gpu", title, Status::Fix, format!("{name}. Not a card Chocolate is tested on.")),
     }
 }

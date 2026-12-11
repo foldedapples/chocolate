@@ -219,7 +219,7 @@ pub fn load_mfg() {
     if let Some(dll) = &installed {
         tracing::info!(
             path = %dll.display(),
-            "MFG Unlocker found in larp's folder: used as with LARP_MFG_UNLOCKER=1 (LARP_MFG_UNLOCKER=0 keeps it out)"
+            "MFG Unlocker found in Chocolate's folder: used as with LARP_MFG_UNLOCKER=1 (LARP_MFG_UNLOCKER=0 keeps it out)"
         );
     }
     // Found without being asked for: that file alone, not another install's.
@@ -312,7 +312,7 @@ fn note_fg_tools() {
         return;
     }
     if let Some((dll, ini)) = &found.optiscaler {
-        tracing::info!(path = %dll.display(), ini = ini.is_some(), "OptiScaler found beside chocolate.exe (not part of larp; docs/frame-generation.md)");
+        tracing::info!(path = %dll.display(), ini = ini.is_some(), "OptiScaler found beside chocolate.exe (not part of Chocolate; docs/frame-generation.md)");
     }
     let backend = std::env::var("LARP_FG_BACKEND").ok().filter(|v| !v.trim().is_empty());
     let streamline = larp_hle::slfg::find_runtime();
@@ -347,7 +347,7 @@ fn warn_ampere_external_unlocker_dlss() {
         return;
     }
     tracing::warn!(
-        "MFG Unlocker (external): on RTX 20/30 the unlocker's NGX detours often make larp's DLSS \
+        "MFG Unlocker (external): on RTX 20/30 the unlocker's NGX detours often make Chocolate's DLSS \
          upscaler fail with 0xBAD00004; Streamline frame generation still works. For DLSS \
          SuperSampling without that error, unset LARP_MFG_UNLOCKER or remove the unlocker DLL \
          (see #818 / #1080)."
@@ -591,7 +591,7 @@ fn load_winmm(host_name: Option<&str>) {
     if !is_system {
         let _ = WINMM_PROXY.set(PathBuf::from(&path));
     }
-    let kind = if is_system { "Windows' own" } else { "proxy beside larp" };
+    let kind = if is_system { "Windows' own" } else { "proxy beside Chocolate" };
     let when = if already { "already loaded at startup" } else { "loaded now" };
     let host = host_name.map_or("real name".to_owned(), |n| format!("shown as {n}"));
     tracing::info!(path = %path, kind, when, host = %host, "winmm.dll");

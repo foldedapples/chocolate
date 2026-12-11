@@ -1,0 +1,9 @@
+larp           build v0.1.0-alpha.12 (release), commit 0000000000000000000000000000000000000000
+cpu            Example CPU 16-Core Processor, 32 logical processors
+2026-12-10T20:00:02.000000Z  INFO larp_gpu::host: host device: D3D12 device made
+2026-12-10T20:00:03.000000Z  INFO larp_gpu::pipeline::make: pipelines: those of the title's creations in earlier runs are queued listed=84000 queued=84000 quad_mask_variants=0 without_a_stored_shader=0 ms=300
+2026-12-10T20:00:30.000000Z  INFO larp_gpu::pipeline::make: pipelines: every queued one is made, the title gets its input made=84000 resident_graphics=60000 loaded_with_blob=84000 skipped_with_blob=0 created_without_blob=0 manifest_skipped=83000 translating_s=0.0 waiting_for_translations_s=0.0 workers_making_s=39.0 pipeline_queue_peak=84000 blob_writer_queue_peak=0 shader_cache_hits=0 shader_cache_misses=0 worker_priority_boosts=0
+2026-12-10T20:01:00.000000Z  INFO larp_gpu::pipeline::make: pipelines: the title's render phases are built, it was held until every queued pipeline was made queued_at_its_start=0 ms=0
+2026-12-10T20:01:02.000000Z  INFO larp_gpu::dlssfg: DLSS frame generation: on, 1 generated to each frame of the title (2x) generated_each=1
+2026-12-10T20:01:05.000000Z  INFO larp_gpu::host: times between presents over 300 frames: shortest 15.0 ms, median 16.6, 95th percentile 18.0, 99th 21.0, longest 40.0; change from one to the next: median 0.4 ms, 95th percentile 3.0, largest 24.0
+2026-12-10T20:01:05.000100Z  INFO larp_gpu::host: 60.0 fps, 16.7 ms/frame (6.0 ms preparing: copies 0.8 ms 12.0 MB; 9.0 ms on the GPU; 0.0 ms copying back 0.0 MB), 6900 draws/frame; dropped per frame: 0 without a host pipeline (0 being made), 3 indirect executions; the card about 90% busy

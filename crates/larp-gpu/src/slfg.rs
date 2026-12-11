@@ -259,7 +259,7 @@ pub(crate) fn init() {
         match load_and_init() {
             Ok(()) => {}
             Err(why) => {
-                tracing::warn!("Streamline frame generation (LARP_FG_BACKEND=streamline): {why}; larp's own present stays");
+                tracing::warn!("Streamline frame generation (LARP_FG_BACKEND=streamline): {why}; Chocolate's own present stays");
                 let _ = WHY_NOT.set(why);
             }
         }
@@ -666,7 +666,7 @@ pub(crate) fn device_made(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
     let made = unsafe { device.GetAdapterLuid() };
     if let Some(why) = another_card(CHECKED_ON.get().copied(), made) {
         SUPPORTED.store(false, Release);
-        tracing::warn!("Streamline frame generation: {why}; larp's own present stays");
+        tracing::warn!("Streamline frame generation: {why}; Chocolate's own present stays");
         let _ = WHY_NOT.set(why);
         return None;
     }

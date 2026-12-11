@@ -80,7 +80,8 @@ for nightlies, a provenance attestation (`gh attestation verify <zip> -R foldeda
 - Significant changes (runtime behaviour: GPU, shaders, audio, pacing, memory, the menu's game
   hooks) go on a topic branch (`gpu/…`, `audio/…`, `pacing/…`, `menu/…`) with a pull request, one
   focused change each; merge after green CI and, where AGENTS.md §3 asks, runtime evidence. Docs,
-  locales and CI fixes may go straight to `main`. Delete a branch once it is merged (compare trees
+  locales and CI fixes also go through a (small) pull request: the `Protect main` ruleset
+  (`.github/rulesets/protect-main.json`) requires one and the required checks. Delete a branch once it is merged (compare trees
   or `git cherry`, since a squash merge changes the commits) and has no open pull request.
 - `experimental/*` branches (such as `experimental/vodka-next`) are never merged into `main`
   without the runtime validation their own notes list.

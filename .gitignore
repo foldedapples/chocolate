@@ -26,3 +26,17 @@ devenv.local.yaml
 
 # Object files a compiler probe can leave in a crate's folder (never sources).
 *.obj
+
+# Build and release output, debug symbols and archives: release zips are
+# GitHub Release assets built by the Release workflow, never commits.
+/dist/
+*.pdb
+*.zip
+*.7z
+
+# Credentials and keys
+.env
+*.pem
+*.pfx
+*.p12
+*.key

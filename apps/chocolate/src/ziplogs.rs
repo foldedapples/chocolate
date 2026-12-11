@@ -347,12 +347,12 @@ fn add_text_file(entries: &mut Vec<(String, Vec<u8>)>, zip_name: String, path: &
 
 /// Chooses a fresh archive name without replacing an earlier diagnostic bundle.
 fn next_zip_path(out_dir: &Path, stamp: u64) -> PathBuf {
-    let first = out_dir.join(format!("larp-logs-{stamp}.zip"));
+    let first = out_dir.join(format!("chocolate-logs-{stamp}.zip"));
     if !first.exists() {
         return first;
     }
     for suffix in 1u64.. {
-        let candidate = out_dir.join(format!("larp-logs-{stamp}-{suffix}.zip"));
+        let candidate = out_dir.join(format!("chocolate-logs-{stamp}-{suffix}.zip"));
         if !candidate.exists() {
             return candidate;
         }
@@ -856,15 +856,15 @@ mod zip_path_tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let first = next_zip_path(&dir, 42);
-        assert_eq!(first.file_name().unwrap(), "larp-logs-42.zip");
+        assert_eq!(first.file_name().unwrap(), "chocolate-logs-42.zip");
         std::fs::write(&first, b"keep this archive").unwrap();
 
         let second = next_zip_path(&dir, 42);
-        assert_eq!(second.file_name().unwrap(), "larp-logs-42-1.zip");
+        assert_eq!(second.file_name().unwrap(), "chocolate-logs-42-1.zip");
         std::fs::write(&second, b"keep this archive too").unwrap();
 
         let third = next_zip_path(&dir, 42);
-        assert_eq!(third.file_name().unwrap(), "larp-logs-42-2.zip");
+        assert_eq!(third.file_name().unwrap(), "chocolate-logs-42-2.zip");
         assert_eq!(std::fs::read(&first).unwrap(), b"keep this archive");
         assert_eq!(std::fs::read(&second).unwrap(), b"keep this archive too");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -875,13 +875,13 @@ mod zip_path_tests {
         let dir = std::env::temp_dir().join(format!("larp-zip-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let first = dir.join("larp-logs-42.zip");
-        let second = dir.join("larp-logs-42-1.zip");
+        let first = dir.join("chocolate-logs-42.zip");
+        let second = dir.join("chocolate-logs-42-1.zip");
         std::fs::write(&first, b"first").unwrap();
         std::fs::write(&second, b"second").unwrap();
 
         let path = write_zip_unique(&dir, 42, &[]).unwrap();
-        assert_eq!(path.file_name().unwrap(), "larp-logs-42-2.zip");
+        assert_eq!(path.file_name().unwrap(), "chocolate-logs-42-2.zip");
         assert_eq!(std::fs::read(first).unwrap(), b"first");
         assert_eq!(std::fs::read(second).unwrap(), b"second");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -904,9 +904,9 @@ mod zip_path_tests {
         .unwrap();
 
         assert_eq!(attempts, 2);
-        assert_eq!(path.file_name().unwrap(), "larp-logs-42-1.zip");
+        assert_eq!(path.file_name().unwrap(), "chocolate-logs-42-1.zip");
         assert_eq!(
-            std::fs::read(dir.join("larp-logs-42.zip")).unwrap(),
+            std::fs::read(dir.join("chocolate-logs-42.zip")).unwrap(),
             b"created by racing process"
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1125,7 +1125,7 @@ mod contents_tests {
         let root = scratch("logs");
         let logs = root.join("logs");
         std::fs::create_dir_all(&logs).unwrap();
-        for name in ["play.log", "stacks.TXT", "larp-logs-1.zip", "frame.png"] {
+        for name in ["play.log", "stacks.TXT", "chocolate-logs-1.zip", "frame.png"] {
             std::fs::write(logs.join(name), name).unwrap();
         }
         let mut entries = Vec::new();

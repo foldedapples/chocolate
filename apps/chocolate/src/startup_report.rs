@@ -286,11 +286,11 @@ fn summarize(log: &str) -> Result<String> {
         }
     }
     let Some(last) = events.iter().rposition(Option::is_some) else {
-        bail!("no timestamped LARP startup markers found (use a launcher log with INFO messages)");
+        bail!("no timestamped Chocolate startup markers found (use a launcher log with INFO messages)");
     };
     let first = first.context("no timestamped lines")?;
     let secs = |end: u64, start: u64| (end - start) as f64 / 1000.0;
-    let mut lines = String::from("LARP Startup Report\n");
+    let mut lines = String::from("Chocolate Startup Report\n");
     if system.iter().any(Option::is_some) {
         lines.push_str("\nSystem\n");
         for ((_, label), value) in SYSTEM_FIELDS.into_iter().zip(system) {

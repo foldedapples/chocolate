@@ -3,7 +3,7 @@
 ## Supported builds
 
 Security fixes land on `main` and in the official releases at
-[github.com/larpcity/larp/releases](https://github.com/larpcity/larp/releases).
+[github.com/foldedapples/chocolate/releases](https://github.com/foldedapples/chocolate/releases).
 Source builds from other branches or forks, community launchers, and repacks are
 not covered by this policy.
 
@@ -12,21 +12,17 @@ not covered by this policy.
 **Do not open a public issue containing exploit details, tokens, personal data,
 or a binary attachment.**
 
-Private vulnerability reporting is not enabled on this repository yet. To report
-privately:
+Report privately through GitHub's private vulnerability reporting:
 
-1. Contact a maintainer in the [Larpcity Fluxer](https://fluxer.gg/AIsq2bg7) and
-   ask for a private channel. Do not post the details in a public channel. A
-   community invite is not a verified private endpoint: use it only to request a
-   contact, then verify that contact through the repository before sending
-   details.
-2. If you cannot reach a maintainer privately, open a minimal issue saying only
-   that you need a private security contact. Do not include the vulnerability
-   details in that issue; wait for a maintainer to confirm a private channel.
+**<https://github.com/foldedapples/chocolate/security/advisories/new>**
 
-Maintainers: enable **Settings → Code security and analysis → Private
-vulnerability reporting**, then replace this section with the private advisory
-link.
+(The repository's **Security** tab, then **Report a vulnerability**.) Only the
+reporter and the repository's maintainers can see the report. If you cannot use
+GitHub, open a minimal public issue saying only that you need a private security
+contact, with no details, and wait for a maintainer to reply.
+
+A problem that also affects LarpCity should be reported to LarpCity privately as
+well; say so in your report and we will coordinate.
 
 Please include:
 
@@ -46,7 +42,7 @@ is not a vulnerability.
 
 ## Scope
 
-In scope: the `larp` source tree, build scripts, CI workflows, release packaging,
+In scope: the Chocolate source tree, build scripts, CI workflows, release packaging,
 and the official release assets.
 
 Out of scope: game files and saves, third-party launchers, repacks, mods,
@@ -56,12 +52,12 @@ copy. Report those to the upstream project or vendor.
 ## Verifying a download
 
 Official assets are the files attached to a release at
-[github.com/larpcity/larp/releases](https://github.com/larpcity/larp/releases).
+[github.com/foldedapples/chocolate/releases](https://github.com/foldedapples/chocolate/releases).
 PR test artifacts are not releases and are not supported builds.
 
 Release notes may list a SHA-256 for the archive, and GitHub shows a digest for
 each uploaded asset. Hash the downloaded **archive before extracting** it: the
-hash of the ZIP is not the hash of `bin\larp.exe` inside it. See
+hash of the ZIP is not the hash of `bin\chocolate.exe` inside it. See
 [Verifying a download](docs/releases.md#verifying-a-download) for the PowerShell
 command; on Linux use `sha256sum the-file.zip`. A matching hash proves the file
 is byte-identical to the published asset; it does not prove the build is free of
@@ -70,7 +66,7 @@ bugs or malware.
 GitHub may also publish a **release attestation** for an asset. Verify it with
 `gh release verify-asset <tag> <asset>`; if your CLI does not have that command,
 pass the release predicate explicitly:
-`gh attestation verify <asset> --repo larpcity/larp --predicate-type https://in-toto.io/attestation/release/v0.2`.
+`gh attestation verify <asset> --repo foldedapples/chocolate --predicate-type https://in-toto.io/attestation/release/v0.2`.
 A release attestation binds an asset to a release; it does not establish a
 reproducible build or a particular builder.
 
@@ -94,6 +90,6 @@ If you see a suspicious post:
 
 ## Disclosure
 
-If a maintainer agrees to a private channel, agree on a disclosure timeline
-before publishing details. Please give the project a chance to ship a fix. This
+The advisory stays private until a fix is released; agree on a disclosure
+timeline in it before publishing details. Please give the project a chance to ship a fix. This
 project does not advertise a bug bounty.

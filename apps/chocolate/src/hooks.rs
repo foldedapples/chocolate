@@ -44,9 +44,11 @@ struct FenceDesc {
 }
 
 /// Safety-net `WaitOnAddress` timeout in `fence_wait_detour`. `fence::set()`
-/// wakes waiters immediately via `WakeByAddressAll`, so this ceiling only
+/// and a list's bottom-of-pipe value write (`larp_gpu`'s `Written::write`)
+/// wake waiters immediately via `WakeByAddressAll`, so this ceiling only
 /// bounds recovery from an unexpected missed wake; 25 ms avoids 1 ms OS timer
-/// wakeups on every 16-35 ms GPU-bound frame.
+/// wakeups on every 16-35 ms GPU-bound frame. `timeout_hits` in the counters
+/// line counts waits that ended by it.
 const FENCE_WAIT_TIMEOUT_MS: u32 = 25;
 
 fn fence_reached(observed: u64, expected: u64) -> bool {

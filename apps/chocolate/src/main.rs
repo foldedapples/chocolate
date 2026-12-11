@@ -64,7 +64,9 @@ static HEAP: larp_gpu::Counting<mimalloc::MiMalloc> = larp_gpu::Counting(mimallo
 #[derive(Parser)]
 #[command(
     name = "chocolate",
-    version,
+    // "chocolate <version> (build <commit>)": the package checks the commit
+    // (tools/package/package.ps1, build.rs LARP_COMMIT_BUILT).
+    version = concat!(env!("CARGO_PKG_VERSION"), " (build ", env!("LARP_COMMIT_BUILT"), ")"),
     about = "Run an Xbox Series title natively on Windows"
 )]
 struct Cli {

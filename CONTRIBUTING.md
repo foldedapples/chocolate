@@ -10,7 +10,7 @@ Thank you for helping improve `larp`! Because this project moves fast across Win
    ```pwsh
    cargo test --workspace
    cargo check --workspace --features diagnostics
-   cargo build --release -p larp
+   cargo build --release -p chocolate
    ```
    Clearly state whether a change was tested in-game (and on which GPU/driver/OS) or unit-tested only.
 5. **Respect `blobs.rs` scoping (PR #376).** Native Windows PSO blobs must stay scoped by adapter, driver version, and PIX mode (`legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory` must pass).

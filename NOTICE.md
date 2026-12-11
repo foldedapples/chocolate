@@ -1,0 +1,41 @@
+# Notices
+
+Chocolate is built on **LarpCity** (github.com/larpcity/larp) at tag `v1.3.1-rc.4`, commit
+`68ab8ca4225e43c7211ad1c96bd2a43694b760ef`, with its whole history kept. LarpCity is itself
+CNF Larp with its community's changes. Chocolate's own commits come after that one.
+
+Upstream lineage and licences, all preserved:
+
+- **VIctory** (github.com/Marvisak/VIctory) by Marvisak and contributors,
+  GPL-3.0-or-later: the base of larp.
+- **larp / CNF Larp / LarpCity** (github.com/larpcity/larp) and its contributors,
+  GPL-3.0-or-later. Their authorship is in the git history.
+- **XCL** (github.com/ivall/xcl), GPL-2.0-only, was used by larp as a
+  behavioural reference only; no XCL code is included.
+- **VODKA** (github.com/skuza-oss/vodka), v0.5.4, commit `901ec6c`, GPL-3.0-or-later.
+  VODKA has a history of its own, so its changes are re-ported by hand; each commit
+  message names the VODKA file or commit it follows.
+- **Darner** (github.com/tyr0nsur/Darner), GPL-3.0-or-later. Ports name the Darner
+  commit and author in their message.
+
+Release zips also carry **Microsoft's DirectX 12 Agility SDK runtime** (`bin\D3D12\D3D12Core.dll`
+and `d3d12SDKLayers.dll`, NuGet package `Microsoft.Direct3D.D3D12`). It is Microsoft's software,
+distributed unmodified under Microsoft's licence, which ships beside it as
+`bin\D3D12\LICENSE-Microsoft-D3D12.txt`. It is not covered by the GPL, and nothing in this project
+is from or endorsed by Microsoft.
+
+## Changes in this fork (on top of LarpCity v1.3.1-rc.4)
+
+| Change | Source | Authors |
+|---|---|---|
+| D3D12MA built without the constexpr mutex constructor | tyr0nsur/Darner `3ff9641` | trustno1-coder |
+| Chocolate Menu (F11 trainer for story mode) | Chocolate | foldedapples |
+| Series S by default on cards of 8.5 GB or less | VODKA's launcher default; LarpCity's own figures (2-12 fps on 8 GB as Series X) | foldedapples |
+| Release builds with fat LTO, one codegen unit | skuza-oss/vodka `scripts/build-release.ps1` | skuza-oss |
+| RT replacement shaders: counters only in diagnostics, procedural primitives skipped | skuza-oss/vodka `d582f18`, `c446437` | skuza-oss |
+| Power-throttling opt-outs as separate calls (EcoQoS off on Windows 10) | skuza-oss/vodka `crates/larp-hle/src/runtime.rs` | skuza-oss |
+| Top-level RT structures built for fast trace (`LARP_RT_FAST_TRACE=0` turns it off) | skuza-oss/vodka `crates/larp-gpu/src/rt.rs` `fast_trace_flags` | skuza-oss |
+
+The internal crate names (`larp-core`, `larp-gpu`, ...) and the `LARP_*` environment variables
+are LarpCity's and are kept on purpose: upstream changes stay small diffs to take, and
+AmericasLauncher's settings keep working.

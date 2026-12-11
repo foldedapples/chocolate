@@ -1,3 +1,37 @@
+# Chocolate
+
+**Chocolate** runs an Xbox Series title natively on Windows, from game files you supply. It is
+[LarpCity](https://github.com/larpcity/larp) v1.3.1-rc.4 with its whole history, plus speed
+changes re-ported from [VODKA](https://github.com/skuza-oss/vodka) v0.5.4 and
+[Darner](https://github.com/tyr0nsur/Darner), and the Chocolate Menu. The program is
+`chocolate.exe`; it keeps its cache and saves in `%LOCALAPPDATA%\chocolate`, apart from
+LarpCity's and CNF's. The window title shows `Chocolate` and the build: the release (`v0.1.0-alpha.5`)
+for a release zip, `dev` for a build of your own (AmericasLauncher's too).
+
+What Chocolate adds on top of LarpCity (details and authors in [NOTICE.md](NOTICE.md)):
+
+- **Series S by default on cards with 8.5 GB or less.** As Series X, an 8 GB card runs out of
+  card memory (LarpCity's own figures: 2 to 12 fps). `--console series-x` still forces it.
+  AmericasLauncher always passes its own Series S/X choice: pick Series S there on an 8 GB card.
+- **Ray-traced passes:** top-level structures built for fast trace (`LARP_RT_FAST_TRACE=0`
+  turns it off), procedural primitives skipped, and the counters only in diagnostics builds
+  (VODKA).
+- **Release builds** with fat LTO and one codegen unit (VODKA).
+- **Windows 10 power throttling** opted out of call by call, so it works there too (VODKA).
+- **Chocolate Menu** (F11): a story-mode trainer, see [docs/CHOCOLATE-MENU.md](docs/CHOCOLATE-MENU.md).
+
+Build: `cargo build --release -p chocolate` gives `target\release\chocolate.exe`. Run:
+`chocolate.exe run "<game exe>" --execute`. See [docs/BUILD-AND-LAUNCH.md](docs/BUILD-AND-LAUNCH.md),
+[docs/LAUNCHER.md](docs/LAUNCHER.md) and, for release zips, `packaging/windows/SETUP.txt`.
+Everything below is LarpCity's README; it applies to Chocolate too, with `chocolate.exe` for
+`larp.exe`.
+
+**This repository contains no game files, code or assets.** It is not affiliated with or
+endorsed by the game's developer or publisher, nor by the LarpCity, VODKA or Darner projects.
+Licence: GPL-3.0-or-later ([LICENSE](LICENSE)).
+
+---
+
 # LarpCity (`larp`)
 
 [![CI](https://github.com/larpcity/larp/actions/workflows/ci.yml/badge.svg)](https://github.com/larpcity/larp/actions/workflows/ci.yml)
@@ -144,18 +178,18 @@ Requirements: Windows 10/11 x64, Rust (`stable`), Visual Studio 2022 C++ Build T
 ```powershell
 $env:RUSTUP_TOOLCHAIN = 'stable'
 cargo test --workspace
-cargo build --release -p larp
-# Then copy target\release\larp.exe into your Larp\bin\ folder!
+cargo build --release -p chocolate
+# Then copy target\release\chocolate.exe into your Larp\bin\ folder!
 ```
 
 ### Running a source build in place
 
-`cargo build --release -p larp` makes `target\release\larp.exe` and compiles the replacement shaders into `target\shader-replace\`, which `target\release\larp.exe` finds on its own. The other runtime files are redistributable SDK files that are not in this repository; they come with the **FULL** release package. Copying `larp.exe` into a FULL package's `Larp\bin\` (above) gives it all of them. To run `target\release\larp.exe` where it was built, give it each piece:
+`cargo build --release -p chocolate` makes `target\release\chocolate.exe` and compiles the replacement shaders into `target\shader-replace\`, which `target\release\chocolate.exe` finds on its own. The other runtime files are redistributable SDK files that are not in this repository; they come with the **FULL** release package. Copying `larp.exe` into a FULL package's `Larp\bin\` (above) gives it all of them. To run `target\release\chocolate.exe` where it was built, give it each piece:
 
-| Runtime piece | Where `larp.exe` looks | For `target\release\larp.exe` |
+| Runtime piece | Where `larp.exe` looks | For `target\release\chocolate.exe` |
 |---|---|---|
-| Replacement shaders | `LARP_SHADER_REPLACE`, else `shader-replace\` beside `larp.exe`, else the build tree's `target\shader-replace` | Nothing to do: `target\release\larp.exe` finds `target\shader-replace` on its own (#1897). With a custom `CARGO_TARGET_DIR`, set `LARP_SHADER_REPLACE` to that folder's `shader-replace`. Do not point it at `shaders\replace\`: those are the HLSL sources, and every file there is refused. |
-| Agility SDK (D3D12 runtime) | `D3D12\D3D12Core.dll` beside `larp.exe` | Copy the package's `bin\D3D12\` folder to `target\release\D3D12\`, or take `D3D12Core.dll` and `d3d12SDKLayers.dll` from `build\native\bin\x64\` of the NuGet package [`Microsoft.Direct3D.D3D12` 1.620.2](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) (the version `apps/larp/src/agility.rs` asks for). Without it, larp runs on Windows' own D3D12 runtime, logs `D3D12 runtime: asking Windows for SDK version ... (no D3D12\D3D12Core.dll beside larp.exe)`, and byte-offset buffer views are off. |
+| Replacement shaders | `LARP_SHADER_REPLACE`, else `shader-replace\` beside `larp.exe`, else the build tree's `target\shader-replace` | Nothing to do: `target\release\chocolate.exe` finds `target\shader-replace` on its own (#1897). With a custom `CARGO_TARGET_DIR`, set `LARP_SHADER_REPLACE` to that folder's `shader-replace`. Do not point it at `shaders\replace\`: those are the HLSL sources, and every file there is refused. |
+| Agility SDK (D3D12 runtime) | `D3D12\D3D12Core.dll` beside `larp.exe` | Copy the package's `bin\D3D12\` folder to `target\release\D3D12\`, or take `D3D12Core.dll` and `d3d12SDKLayers.dll` from `build\native\bin\x64\` of the NuGet package [`Microsoft.Direct3D.D3D12` 1.620.2](https://www.nuget.org/packages/Microsoft.Direct3D.D3D12/1.620.2) (the version `apps/chocolate/src/agility.rs` asks for). Without it, larp runs on Windows' own D3D12 runtime, logs `D3D12 runtime: asking Windows for SDK version ... (no D3D12\D3D12Core.dll beside larp.exe)`, and byte-offset buffer views are off. |
 | DLSS | `LARP_DLSS_PATH`, else `dlss\` beside `larp.exe` | Copy the package's `bin\dlss\` to `target\release\dlss\`, or set `LARP_DLSS_PATH` to it. |
 | FSR | `LARP_FSR_PATH`, else `fsr\` beside `larp.exe` | Copy the package's `bin\fsr\` to `target\release\fsr\`, or set `LARP_FSR_PATH` to it. With neither, FSR is unavailable. |
 | SDL3 (pads, optional) | `LARP_SDL_PATH`'s folder, else `SDL3.dll` beside `larp.exe` | Not in the release package. If you want it (Switch Pro, 8BitDo and generic pads), take `SDL3.dll` from an official SDL 3.4.x or newer Windows x64 release, as in [controls-and-input.md §3](docs/controls-and-input.md#3-other-controllers-via-sdl3-switch-pro-8bitdo-generic-bluetoothusb-pads). Put it in `target\release\`, or set `LARP_SDL_PATH` to its folder. A DualSense read through SDL gets no adaptive triggers or light bar effects. Without it, larp's own backend reads XInput pads and DualSense / DualShock 4 pads over HID. By default it reads the PlayStation pads only while no XInput pad is connected. `LARP_DUALSENSE=1` reads both kinds, and `LARP_DUALSENSE=0` reads no PlayStation pad. |
@@ -169,7 +203,7 @@ A launch from the repository root, in PowerShell:
 ```powershell
 $env:LARP_DLSS_PATH = 'C:\path\to\dlss'      # folder with nvngx_dlss.dll
 $env:LARP_UPSCALER  = 'dlss'
-& .\target\release\larp.exe run "C:\path\to\game_scarlett_master.exe" --execute --console series-s
+& .\target\release\chocolate.exe run "C:\path\to\game_scarlett_master.exe" --execute --console series-s
 ```
 
 See **[CONTRIBUTING.md](CONTRIBUTING.md)** for PR rules, CI checks, and how to join our triage/reviewer team.

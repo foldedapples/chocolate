@@ -34,7 +34,7 @@
 - [ ] New regression / unit test added covering the fixed edge case or invariant
 - [ ] `cargo test --workspace` passes (`0` failed)
 - [ ] `cargo check --workspace --features diagnostics` passes
-- [ ] `cargo build --release -p larp` succeeds
+- [ ] `cargo build --release -p chocolate` succeeds
 - [ ] Tested in-game on hardware: *(list GPU, driver, OS, profile — or explicitly state "unit-tested only")*
 
 ## PR Quality & Hygiene Checklist

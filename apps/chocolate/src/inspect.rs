@@ -10,7 +10,13 @@ pub fn run(file: &Path, list_imports: bool, list_exports: bool) -> Result<()> {
     let info = ImageInfo::parse(&data).with_context(|| format!("parsing {}", file.display()))?;
 
     println!("file           {}", file.display());
-    println!("blake3         {}", blake3::hash(&data).to_hex());
+    let hash = blake3::hash(&data).to_hex();
+    println!("blake3         {hash}");
+    // configure.ps1 reads this line: whether the run's fixes apply to it.
+    match larp_game::identify(&hash) {
+        Some(build) => println!("build          {} (known)", build.label),
+        None => println!("build          unknown"),
+    }
     if let Some(cv) = &info.codeview {
         println!("pdb            {}  (key {})", cv.pdb_path, cv.symbol_key());
     }

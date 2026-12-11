@@ -1,0 +1,127 @@
+Chocolate - Windows setup
+=========================
+
+Chocolate is an experimental, open-source compatibility layer (GPL-3.0-or-later)
+built on LarpCity v1.3.1-rc.4 (itself built on CNF Larp), with speed changes
+taken from VODKA v0.5.4 and Darner. It does not include any game files: you
+need your own copy of the game.
+
+First setup
+-----------
+1. Extract this zip to a folder of its own, for example
+   C:\Games\Chocolate  (spaces in the path are fine).
+2. Run configure.cmd and give it the folder of your copy of the game.
+   If that folder holds more than one .exe, it asks which one is the game.
+3. Start the game with series-s.cmd (Series S: less memory, lighter picture
+   settings) on a card with 8 GB or less, or series-x.cmd (Series X) on a
+   bigger card. On an 8 GB card Series X runs out of card memory and drops
+   to single-digit frame rates.
+
+Each script window shows the settings it used and where each came from,
+then the runner's own lines. "exit N" at the end is the game's exit code.
+
+Options
+-------
+options.ini (made by configure.cmd) holds the game's path, the frame-rate
+cap (30, 40 or 60), the streaming and card memory budgets, and the cache and
+data folders. Leave a value empty for the default. A LARP_* environment
+variable set outside the scripts wins over options.ini, and the script says so.
+
+Anything typed after series-x.cmd or series-s.cmd is passed to the game
+unchanged, after the runner's own options.
+
+In game: F9 cycles the performance panel (frame rate, 1% low, card memory,
+pipelines being built), F10 opens the settings menu. The first start builds
+the game's pipelines (the "Compiling pipelines" count); the frame rate is low
+until that finishes, and later starts reuse them from cache\.
+
+Chocolate Menu (in-game trainer, story mode only)
+--------------------------------------------------
+Off until you open it: F11, or RB + d-pad left on a pad (held together).
+Up/Down move, Left/Right change a value, Enter or A selects, Esc or B goes
+back (and closes it from the first page). While it is open the game gets no
+keyboard or pad input. F9 (performance panel) and F10 (settings menu) work
+as before.
+  World & Time   game speed (0.1x to 4x), and world cheats
+  Memory tools   search the game's memory for a value, narrow it down,
+                 write it, freeze it, view the memory
+  Settings       open key, pad buttons, frame-rate cap, upscaler,
+                 performance panel, save and load the menu's settings
+The Player, Vehicle, World and Weapons cheats come from cheats.toml, written
+beside settings.ini in data\ the first time the menu runs. Every entry in it
+is a placeholder (shown grey) until its address in your copy of the game is
+filled in: see docs/CHOCOLATE-MENU.md in the source repository. The menu has
+nothing for online play and never connects to anything.
+
+Where your files are
+--------------------
+  data\     saves, the game's settings, chocolate-menu.toml, cheats.toml
+  mods\     your mods
+  cache\    shader and streaming caches (safe to delete; rebuilt on start)
+These are inside this folder, so they are kept apart from CNF Larp, LarpCity
+and Darner. Extracting a newer zip over this folder, or running
+configure.cmd again, never overwrites options.ini, data\, mods\ or cache\.
+
+Visual C++ runtime
+------------------
+  chocolate.exe needs Microsoft's Visual C++ 2015-2022 x64 runtime, which
+  most PCs with games already have. configure.cmd checks for it. If it is
+  missing, install https://aka.ms/vs/17/release/vc_redist.x64.exe
+
+Direct3D 12 runtime
+-------------------
+  bin\D3D12\           Microsoft's D3D12 Agility SDK runtime 1.620
+                       (D3D12Core.dll and d3d12SDKLayers.dll, from the NuGet
+                       package Microsoft.Direct3D.D3D12 1.620.x,
+                       build\native\bin\x64). Release zips include it.
+                       These files are Microsoft's, not GPL: by using them
+                       you agree to Microsoft's terms in
+                       bin\D3D12\LICENSE-Microsoft-D3D12.txt.
+                       Without it chocolate.exe says "D3D12 runtime: asking
+                       Windows for SDK version ..." and runs on Windows' own
+                       runtime, which can stop the game with a device
+                       removal. LARP_AGILITY=0 picks Windows' own on purpose
+                       (to compare a crash between the two).
+
+NVIDIA cards: shader heap
+-------------------------
+  NVIDIA's driver keeps compiled shaders in a heap of 512 MiB by default.
+  The game can fill it after the loading screen and the card is then lost
+  (error 0x887A0005). configure.cmd reads the setting for chocolate.exe and
+  offers to set 2048 MiB (Windows asks for administrator rights). To do it
+  yourself, in an administrator prompt in this folder:
+    bin\chocolate.exe nv-profile --mb 2048
+  "bin\chocolate.exe nv-profile" shows it, "--remove" takes it away. Each
+  run also warns while it is under 1024 MiB.
+
+If the game stops or will not start
+-----------------------------------
+  - configure.cmd and the script window say when your game executable is
+    not the build Chocolate's fixes are made for ("Xbox Series master").
+    Another build runs without them and may stop.
+  - Keep 10 GB or more free on this folder's drive (the streaming cache
+    stops growing before that) and leave Windows' page file
+    system-managed.
+  - No sound and a stop about 15 s in: Chocolate keeps the game running
+    when Windows' playback device can't be set up; setting the device's
+    spatial sound once (Windows Sonic, then Off) made that setup work on
+    the PC where it was seen.
+
+Optional files (not included)
+-----------------------------
+  bin\SDL3.dll         more gamepads (Switch Pro, 8BitDo, generic pads).
+                       Without it, keyboard, mouse and Xbox (XInput)
+                       controllers still work. Get SDL3.dll (x64, 3.4.x or
+                       newer) from https://github.com/libsdl-org/SDL/releases
+  bin\dlss\            DLSS: put NVIDIA's nvngx_dlss.dll here (RTX cards).
+                       series-*.cmd then sets LARP_DLSS_PATH to it.
+  bin\fsr\             FSR: put AMD's amd_fidelityfx_loader_dx12.dll and the
+                       amd_fidelityfx_*_dx12.dll files beside it here.
+                       series-*.cmd then sets LARP_FSR_PATH to it.
+
+Status
+------
+This is an experimental build. Boot, gameplay and frame rate have not been
+verified yet; see the release notes for what was and was not tested.
+
+Licence: LICENSE (GPL-3.0-or-later). Credits: NOTICE.md. Build: BUILD.txt.

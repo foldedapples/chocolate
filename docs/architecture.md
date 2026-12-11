@@ -41,7 +41,7 @@ The contribution guide specifies these workspace checks:
 ```text
 cargo test --workspace
 cargo check --workspace --features diagnostics
-cargo build --release -p larp
+cargo build --release -p chocolate
 ```
 
 Report which checks actually ran and distinguish unit tests from in-game and hardware verification. Performance changes need measured before/after evidence; shader changes need the cache-impact classification described in [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md). Keep the PR limited to one change.

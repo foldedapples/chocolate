@@ -182,10 +182,24 @@ pub(super) const MOST_DEPOSIT: i64 = 2_000_000_000;
 #[derive(Debug, Clone, PartialEq)]
 enum Pending {
     /// `before`: the bank and pocket read before the deposit was sent.
-    Deposit { amount: i64, before: Option<(i64, i64)>, since: u64 },
-    Wanted { was: Option<i32>, since: u64 },
-    Outfit { handle: u32, name: String, since: u64 },
-    Restore { to: u32, since: u64 },
+    Deposit {
+        amount: i64,
+        before: Option<(i64, i64)>,
+        since: u64,
+    },
+    Wanted {
+        was: Option<i32>,
+        since: u64,
+    },
+    Outfit {
+        handle: u32,
+        name: String,
+        since: u64,
+    },
+    Restore {
+        to: u32,
+        since: u64,
+    },
     Spawn {
         name: String,
         spawns: u64,
@@ -329,7 +343,10 @@ impl Actions {
             Err(o) => return o,
         };
         let Some(to) = self.original_outfit(f.model) else {
-            return outcome(Mark::Unavailable, "Nothing to restore: this menu has not changed this character's outfit (the original is noted at the first change, for each character).");
+            return outcome(
+                Mark::Unavailable,
+                "Nothing to restore: this menu has not changed this character's outfit (the original is noted at the first change, for each character).",
+            );
         };
         if let Err(o) = Self::sent(g, Cmd::RestoreDefaultOutfit).and_then(|()| Self::sent(g, Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })) {
             return o;
@@ -348,7 +365,10 @@ impl Actions {
     }
 
     fn original_outfit(&self, model: u64) -> Option<u32> {
-        self.original_outfits.iter().find(|o| o.0 == model).map(|o| o.1)
+        self.original_outfits
+            .iter()
+            .find(|o| o.0 == model)
+            .map(|o| o.1)
     }
 
     /// Makes the player the model `hash64` (an animal with `animal`). The
@@ -591,9 +611,15 @@ impl Actions {
                     return None;
                 }
                 if f.outfit == *to {
-                    Some(outcome(Mark::Confirmed, "Original outfit restored (the game reads it back)."))
+                    Some(outcome(
+                        Mark::Confirmed,
+                        "Original outfit restored (the game reads it back).",
+                    ))
                 } else if late(*since) {
-                    Some(outcome(Mark::Failed, "Original outfit not confirmed: the game reads another outfit."))
+                    Some(outcome(
+                        Mark::Failed,
+                        "Original outfit not confirmed: the game reads another outfit.",
+                    ))
                 } else {
                     None
                 }

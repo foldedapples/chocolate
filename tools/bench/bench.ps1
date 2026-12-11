@@ -241,12 +241,34 @@ for ($i = 1; $i -le $Runs; $i++) {
     else { Read-Host "   Get to the start of route '$Route', then press Enter to capture $Seconds s" | Out-Null }
 
     $csv = Join-Path $runDir "run$i.csv"
+    # The card's memory in use by the process, sampled each second while PresentMon
+    # captures: the sum over adapters of the "GPU Process Memory" counter's
+    # Dedicated Usage. The counter names are English-only; elsewhere this is empty.
+    $vramJob = Start-Job -ArgumentList $proc.Id, $Seconds -ScriptBlock {
+        param($id, $secs)
+        $peak = 0.0
+        $end = (Get-Date).AddSeconds($secs)
+        while ((Get-Date) -lt $end) {
+            try {
+                $samples = (Get-Counter "\GPU Process Memory(pid_${id}_*)\Dedicated Usage" -ErrorAction Stop).CounterSamples
+                $sum = ($samples | Measure-Object -Property CookedValue -Sum).Sum
+                if ($sum -gt $peak) { $peak = $sum }
+            } catch { }
+            Start-Sleep -Seconds 1
+        }
+        $peak
+    }
     & $PresentMon --process_id $proc.Id --output_file $csv --timed $Seconds --terminate_after_timed --no_console_stats --stop_existing_session | Out-Null
+    $vramPeak = [double](Receive-Job -Job $vramJob -Wait -AutoRemoveJob | Select-Object -Last 1)
     $m = Measure-Capture $csv
     $m['run'] = $i
+    # The process's peak working set since it started (Windows keeps it), and the card memory peak.
+    $proc.Refresh()
+    $m['peak_ram_gb'] = if (-not $proc.HasExited) { [math]::Round($proc.PeakWorkingSet64 / 1GB, 2) } else { $null }
+    $m['peak_vram_gb'] = if ($vramPeak -gt 0) { [math]::Round($vramPeak / 1GB, 2) } else { $null }
     $results += [pscustomobject]$m
     $verdict = if ($m.pass) { 'PASS' } else { 'MISS' }
-    Write-Host ("   {0}: avg {1} fps, p99 {2} ms, 1% low {3} fps, >50ms x{4}, generated frames {5}, CPU busy p50 {6} ms, GPU busy p50 {7} ms" -f $verdict, $m.avg_fps, $m.p99_ms, $m.low1_fps, $m.spikes_over_50ms, $m.frames_generated, $m.cpu_busy_p50_ms, $m.gpu_busy_p50_ms)
+    Write-Host ("   {0}: avg {1} fps, p99 {2} ms, 1% low {3} fps, >50ms x{4}, generated frames {5}, CPU busy p50 {6} ms, GPU busy p50 {7} ms, peak RAM {8} GB, peak VRAM {9} GB" -f $verdict, $m.avg_fps, $m.p99_ms, $m.low1_fps, $m.spikes_over_50ms, $m.frames_generated, $m.cpu_busy_p50_ms, $m.gpu_busy_p50_ms, $m.peak_ram_gb, $m.peak_vram_gb)
 
     if ($PSCmdlet.ParameterSetName -eq 'Launch' -and -not $proc.HasExited) {
         if ($NoPrompt -or (Read-Host '   Stop the runner now? [Y/n]') -ne 'n') { Stop-Process -Id $proc.Id; $proc.WaitForExit(15000) | Out-Null }
@@ -254,7 +276,7 @@ for ($i = 1; $i -le $Runs; $i++) {
     }
 }
 
-$results | Select-Object run, avg_fps, p50_ms, p95_ms, p99_ms, max_ms, low1_fps, low01_fps, spikes_over_50ms, cpu_busy_p50_ms, cpu_busy_p99_ms, gpu_busy_p50_ms, gpu_busy_p99_ms, frames_rendered, frames_generated, pass |
+$results | Select-Object run, avg_fps, p50_ms, p95_ms, p99_ms, max_ms, low1_fps, low01_fps, spikes_over_50ms, cpu_busy_p50_ms, cpu_busy_p99_ms, gpu_busy_p50_ms, gpu_busy_p99_ms, peak_ram_gb, peak_vram_gb, frames_rendered, frames_generated, pass |
     Export-Csv -NoTypeInformation -Encoding utf8 (Join-Path $runDir 'summary.csv')
 $results | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $runDir 'summary.json')
 $allPass = -not ($results | Where-Object { -not $_.pass })

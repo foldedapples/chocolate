@@ -3104,3 +3104,67 @@ mod abi {
         assert_layout!(Message, 28, { kind: 0, dropped: 4, usec: 8, data: 12 });
     }
 }
+
+/// Synthetic contention benchmarks (no game, no audio device): how long the
+/// XMA decoder waits for `HEAP` while a sound bank is allocated. Ignored by
+/// default; run with
+/// `cargo test -p larp-hle --release --lib heap_lock_wait -- --ignored --nocapture`
+/// (and again with `LARP_AUDIO_LOCK=1`).
+#[cfg(test)]
+mod contention_bench {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// The nanoseconds at fractions `qs` of sorted `v`.
+    fn quantiles(v: &mut [u64], qs: &[f64]) -> Vec<u64> {
+        v.sort_unstable();
+        qs.iter()
+            .map(|q| v[((v.len() - 1) as f64 * q) as usize])
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "benchmark"]
+    fn heap_lock_wait() {
+        const BANK: usize = 8 << 20;
+        static STOP: AtomicBool = AtomicBool::new(false);
+        STOP.store(false, Ordering::Relaxed);
+        let loader = std::thread::spawn(|| {
+            let mut banks = 0u64;
+            while !STOP.load(Ordering::Relaxed) {
+                let (ptr, _) = heap_alloc(BANK, 0x100, false).expect("heap");
+                heap_free(ptr);
+                banks += 1;
+            }
+            banks
+        });
+        // The decoder takes `HEAP` for each block it reads or writes; one
+        // take every ~20 us here, far more often than a real one, to sample
+        // the waits.
+        let mut waits = Vec::with_capacity(200_000);
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            let asked = Instant::now();
+            drop(lock(&HEAP));
+            waits.push(asked.elapsed().as_nanos() as u64);
+            let pause = Instant::now();
+            while pause.elapsed() < Duration::from_micros(20) {
+                std::hint::spin_loop();
+            }
+        }
+        STOP.store(true, Ordering::Relaxed);
+        let banks = loader.join().unwrap();
+        let q = quantiles(&mut waits, &[0.5, 0.99, 0.999, 1.0]);
+        println!(
+            "heap_lock_wait audio_lock={} banks={} samples={} wait_us p50={:.1} p99={:.1} p99.9={:.1} max={:.1}",
+            audio_lock(),
+            banks,
+            waits.len(),
+            q[0] as f64 / 1e3,
+            q[1] as f64 / 1e3,
+            q[2] as f64 / 1e3,
+            q[3] as f64 / 1e3
+        );
+    }
+}

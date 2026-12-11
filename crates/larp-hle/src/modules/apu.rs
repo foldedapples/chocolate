@@ -1541,3 +1541,146 @@ mod abi {
         });
     }
 }
+
+/// Synthetic contention benchmark (no game, no audio device): how long the
+/// title's result polling (`XApuGetResultCount`, `XApuDequeueResult`) waits
+/// while another thread queues Opus packets to decode. Ignored by default; run with
+/// `cargo test -p larp-hle --release --lib opus_poll_wait -- --ignored --nocapture`.
+#[cfg(test)]
+mod contention_bench {
+    use super::*;
+    use opus_pure::{Application, OpusEncoder};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    fn quantiles(v: &mut [u64], qs: &[f64]) -> Vec<u64> {
+        v.sort_unstable();
+        qs.iter()
+            .map(|q| v[((v.len() - 1) as f64 * q) as usize])
+            .collect()
+    }
+
+    fn command(kind: u32, stream: u32) -> CommandId {
+        CommandId {
+            kind,
+            stream,
+            sequence: 0,
+            options: 0,
+            context: 0,
+        }
+    }
+
+    #[test]
+    #[ignore = "benchmark"]
+    fn opus_poll_wait() {
+        const STREAMS: u32 = 8;
+        static STOP: AtomicBool = AtomicBool::new(false);
+        static DECODED: AtomicU64 = AtomicU64::new(0);
+        STOP.store(false, Ordering::Relaxed);
+        DECODED.store(0, Ordering::Relaxed);
+        let input = ConnectInput {
+            process: DECODE_OPUS,
+            streams: 256,
+            commands_per_stream: 2,
+            memory: 0x10_4000,
+            frames_per_output: 0,
+            options: 1,
+        };
+        let mut output = ConnectOutput {
+            memory: std::ptr::null_mut(),
+            result_event: std::ptr::null_mut(),
+        };
+        let mut handle = std::ptr::null_mut();
+        assert_eq!(XApuConnect(&input, &mut output, &mut handle), S_OK);
+        let base = output.memory.cast::<u8>();
+        for stream in 0..STREAMS {
+            let activate = Activate {
+                id: command(ACTIVATE, stream),
+                channels: 2,
+                init_length: 0,
+                init: std::ptr::null(),
+                start_pitch: 1.0,
+                processing_length: 0,
+                processing: std::ptr::null_mut(),
+            };
+            assert_eq!(
+                XApuEnqueueCommand(handle, (&raw const activate).cast(), std::ptr::null_mut()),
+                S_OK
+            );
+        }
+        // A 20 ms stereo packet of a two-tone chord, at 128 kb/s.
+        let pcm: Vec<f32> = (0..960 * 2)
+            .map(|i| {
+                let t = (i / 2) as f32 / 48_000.0;
+                ((t * 440.0 * std::f32::consts::TAU).sin()
+                    + (t * 659.0 * std::f32::consts::TAU).sin())
+                    * 0.3
+            })
+            .collect();
+        let mut encoder = OpusEncoder::new(48_000, 2, Application::Audio).unwrap();
+        let mut packet = [0u8; 1500];
+        let n = encoder.encode(&pcm, 960, &mut packet).unwrap();
+        // SAFETY: inside the connection memory.
+        unsafe { std::ptr::copy_nonoverlapping(packet.as_ptr(), base, n) };
+        let (h, b) = (handle as usize, base as usize);
+        let producer = std::thread::spawn(move || {
+            let mut stream = 0;
+            while !STOP.load(Ordering::Relaxed) {
+                let process = Process {
+                    id: command(PROCESS, stream),
+                    pitch_ramp: 0.0,
+                    target_pitch: 1.0,
+                    first_frame: 0,
+                    frame_count: 960,
+                    input_length: n as u32,
+                    input: b as *const u8,
+                    output_length: 960 * 8,
+                    output: (b + 0x2_0000 + stream as usize * 960 * 8) as *mut u8,
+                };
+                match XApuEnqueueCommand(
+                    h as *mut Connection,
+                    (&raw const process).cast(),
+                    std::ptr::null_mut(),
+                ) {
+                    S_OK => {
+                        DECODED.fetch_add(1, Ordering::Relaxed);
+                        stream = (stream + 1) % STREAMS;
+                    }
+                    _ => std::thread::yield_now(),
+                }
+            }
+        });
+        // The title's polling thread: counts, and takes what is there.
+        let mut waits = Vec::with_capacity(400_000);
+        let end = Instant::now() + Duration::from_secs(3);
+        let mut result = std::mem::MaybeUninit::<ApuResult>::zeroed();
+        while Instant::now() < end {
+            let asked = Instant::now();
+            let count = XApuGetResultCount(handle, std::ptr::null_mut());
+            waits.push(asked.elapsed().as_nanos() as u64);
+            for _ in 0..count {
+                let asked = Instant::now();
+                let _ = XApuDequeueResult(handle, result.as_mut_ptr());
+                waits.push(asked.elapsed().as_nanos() as u64);
+            }
+            let pause = Instant::now();
+            while pause.elapsed() < Duration::from_micros(20) {
+                std::hint::spin_loop();
+            }
+        }
+        STOP.store(true, Ordering::Relaxed);
+        producer.join().unwrap();
+        while XApuDequeueResult(handle, result.as_mut_ptr()) == S_OK {}
+        assert_eq!(XApuDisconnect(handle), S_OK);
+        let q = quantiles(&mut waits, &[0.5, 0.99, 0.999, 1.0]);
+        println!(
+            "opus_poll_wait packets={} samples={} wait_us p50={:.1} p99={:.1} p99.9={:.1} max={:.1}",
+            DECODED.load(Ordering::Relaxed),
+            waits.len(),
+            q[0] as f64 / 1e3,
+            q[1] as f64 / 1e3,
+            q[2] as f64 / 1e3,
+            q[3] as f64 / 1e3
+        );
+    }
+}

@@ -71,7 +71,7 @@ Both work at the same time by default: press a controller button or move the mou
 ---
 
 ### 8. Copying saves crashed Chocolate or started a new game from scratch!
-- **Started from scratch:** The active profile directory is normally `Chocolate\data\7952987A\` when using the bundled `series-s.cmd` / `series-x.cmd` launchers, which set `LARP_DATA_DIR` to the package's `data` folder. For a custom launcher, check its `LARP_DATA_DIR`; `chocolate.exe config` prints the effective `data_dir` when run in the same environment. If `LARP_DATA_DIR` is unset, the Windows default is `%LOCALAPPDATA%\larp\data`. Follow the [save migration steps](setup-and-quickstart.md#4-migrating-game-saves-darner--victory--foxhound--larp) to back up the destination and copy both folders without merging save slots.
+- **Started from scratch:** The active profile directory is normally `Chocolate\data\7952987A\` when using the bundled `series-s.cmd` / `series-x.cmd` launchers, which set `LARP_DATA_DIR` to the package's `data` folder. For a custom launcher, check its `LARP_DATA_DIR`; `chocolate.exe config` prints the effective `data_dir` when run in the same environment. If `LARP_DATA_DIR` is unset, the Windows default is `%LOCALAPPDATA%\chocolate\data`. Follow the [save migration steps](setup-and-quickstart.md#4-migrating-game-saves-darner--victory--foxhound--larp) to back up the destination and copy both folders without merging save slots.
 - **Crashed on launch after copying:** Do **NOT** copy `settings.ini` or `temp\` from Darner/VIctory — only copy the **`saves`** and **`storage`** folders! If you accidentally copied the other port's `settings.ini`, close the game and move that file from the destination profile to a backup folder.
 
 ---

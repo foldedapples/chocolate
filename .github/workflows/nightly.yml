@@ -1,0 +1,100 @@
+name: Nightly
+
+# The Nightly channel: the Windows FULL zip of main's head, built the way the
+# Release workflow builds an alpha (tests, Agility hash checked, package.ps1,
+# BUILD.txt and --version naming the commit), kept as a workflow artifact
+# with its SHA-256 and a build provenance attestation. No tag, no release:
+# a nightly is untested in game. docs/agents/releasing.md has the channels.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  nightly:
+    name: Windows FULL zip (nightly artifact)
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      CARGO_TERM_COLOR: always
+      AGILITY_VERSION: 1.620.2
+      AGILITY_SHA256: 70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Skip a day without commits
+        id: plan
+        shell: pwsh
+        run: |
+          $recent = git log --since='26 hours ago' --format=%H -1
+          $go = if ($recent -or '${{ github.event_name }}' -eq 'workflow_dispatch') { 'true' } else { 'false' }
+          if ($go -eq 'false') { Write-Host 'No commit on main since the last nightly; nothing to build.' }
+          "go=$go`nhead=$((git rev-parse HEAD).Trim())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Cache Cargo dependencies
+        if: steps.plan.outputs.go == 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests
+        if: steps.plan.outputs.go == 'true'
+        run: cargo test --workspace --locked
+
+      - name: Fetch the Direct3D 12 Agility runtime (NuGet, hash checked)
+        if: steps.plan.outputs.go == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Join-Path $env:RUNNER_TEMP 'agility.zip'
+          $url = "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/$env:AGILITY_VERSION/microsoft.direct3d.d3d12.$env:AGILITY_VERSION.nupkg"
+          Invoke-WebRequest -Uri $url -OutFile $pkg
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $pkg).Hash.ToLowerInvariant()
+          if ($hash -ne $env:AGILITY_SHA256) { throw "Agility package hash is $hash, expected $env:AGILITY_SHA256" }
+          Expand-Archive -LiteralPath $pkg -DestinationPath (Join-Path $env:RUNNER_TEMP 'agility')
+
+      - name: Build and check the FULL zip
+        if: steps.plan.outputs.go == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          powershell -ExecutionPolicy Bypass -File tools\package\package.ps1 -AgilityDir (Join-Path $env:RUNNER_TEMP 'agility\build\native\bin\x64')
+          if ($LASTEXITCODE -ne 0) { throw "package.ps1 exited with $LASTEXITCODE" }
+          $head = '${{ steps.plan.outputs.head }}'
+          $zip = Get-ChildItem dist -Filter '*-windows-x64-FULL.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'package.ps1 made no FULL zip' }
+          $out = Join-Path $env:RUNNER_TEMP 'unzipped'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $out
+          $build = Get-Content -Raw (Join-Path $out 'BUILD.txt')
+          if ($build -notmatch [regex]::Escape($head)) { throw "BUILD.txt does not name $head" }
+          $said = (& (Join-Path $out 'bin\chocolate.exe') --version | Out-String).Trim()
+          if ($said -notmatch [regex]::Escape($head.Substring(0, 7))) { throw 'the exe in the zip does not say this commit' }
+          Write-Host "chocolate.exe --version: $said"
+          "ZIP=$($zip.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Attest build provenance
+        if: steps.plan.outputs.go == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*-windows-x64-FULL.zip
+
+      - name: Keep the zip as the nightly artifact
+        if: steps.plan.outputs.go == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chocolate-nightly-${{ steps.plan.outputs.head }}
+          path: |
+            dist/*-windows-x64-FULL.zip
+            dist/*-windows-x64-FULL.zip.sha256
+          retention-days: 14

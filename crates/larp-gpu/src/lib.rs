@@ -59,6 +59,7 @@ pub mod slfg;
 pub mod ffx;
 pub mod fsr;
 mod fsrfg;
+mod upscale_fallback;
 mod mvfg;
 pub mod capture;
 pub mod console;

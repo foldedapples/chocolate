@@ -38,6 +38,7 @@ is from or endorsed by Microsoft.
 | RT replacement shaders: counters only in diagnostics, procedural primitives skipped | skuza-oss/vodka `d582f18`, `c446437` | skuza-oss |
 | Power-throttling opt-outs as separate calls (EcoQoS off on Windows 10) | skuza-oss/vodka `crates/larp-hle/src/runtime.rs` | skuza-oss |
 | Record set guard (`apps/chocolate/src/record_guard.rs`, `RecordSetGuard` in `crates/larp-game/src/hooks.rs`): stops the title's 16-bit record-set capacity from overflowing into the heap | tyr0nsur/Darner `57764a64` `apps/darner/src/record_guard.rs` (earlier Darner by TrustNo1); names changed only | trustno1-coder |
+| Fallback upscaling when NGX refuses DLSS for the sizes asked (`crates/larp-gpu/src/upscale_fallback.rs`, its hook in `dlss.rs`): a bilinear stretch instead of a frozen picture | tyr0nsur/Darner `57764a64` `crates/darner-gpu/src/upscale_fallback.rs`; switch renamed `LARP_UPSCALE_FALLBACK` | trustno1-coder |
 | `chocolate pc-setup`: its checks and thresholds (game files, NVIDIA driver floor 572.16, NVIDIA driver number from the user-mode version, GPU preference, hardware scheduling, remappers, overlays, free space, RAM) | skuza-oss/vodka `launcher/src-tauri/src/pcsetup.rs` at `8c65543` (v0.5.5); reworked: no file is deleted, system changes need a typed yes | skuza-oss |
 | Top-level RT structures built for fast trace (`LARP_RT_FAST_TRACE=0` turns it off) | skuza-oss/vodka `crates/larp-gpu/src/rt.rs` `fast_trace_flags` | skuza-oss |
 

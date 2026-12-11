@@ -93,6 +93,16 @@ These are inside this folder, so they are kept apart from CNF Larp, LarpCity
 and Darner. Extracting a newer zip over this folder, or running
 configure.cmd again, never overwrites options.ini, data\, mods\ or cache\.
 
+Updating
+--------
+  Either extract the newer zip over this folder, or extract it to a folder of
+  its own beside this one (what Windows' "Extract All" does) and run its
+  configure.cmd: it finds this install and offers to carry over options.ini,
+  data\ and mods\ (copied: this install keeps working as it was) and cache\
+  (moved, so the new version's first start does not build every pipeline
+  again; this version rebuilds it if you start it again). Then delete this
+  folder when you no longer need it.
+
 Using a save
 ------------
   Close the game, then put the save's two folders, saves and storage (as

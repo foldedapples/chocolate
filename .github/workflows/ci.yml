@@ -199,6 +199,10 @@ jobs:
         if: steps.filter.outputs.code_changed == 'true'
         run: cargo test --workspace
 
+      - name: Test the Windows package scripts (options.ini, carrying an install over)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/package/test-options.ps1
+
       - name: Verify PR #376 Windows PSO blob scoping test
         if: steps.filter.outputs.code_changed == 'true'
         run: cargo test -p larp-gpu --lib legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory

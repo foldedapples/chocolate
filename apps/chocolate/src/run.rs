@@ -315,6 +315,9 @@ pub fn run(
     crate::hooks::settings(&hash, image.base());
     crate::hooks::lod_scale(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
+    // `LARP_RECORD_GUARD=0` (on by default): the title's record sets kept
+    // from passing their 16-bit capacity (`record_guard`, from Darner).
+    crate::record_guard::install(&hash, image.base());
     // The vignette switch (F10), before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::screenfx::install(&hash, image.base()) };

@@ -22,6 +22,7 @@ mod nvprofile;
 mod pcsetup;
 mod pieces;
 mod recommend;
+mod record_guard;
 mod run;
 mod runtimes;
 mod saves;

@@ -5,6 +5,37 @@ Windows FULL zip on the [Releases page](https://github.com/foldedapples/chocolat
 section for a version is that release's notes; `docs/agents/releasing.md` says how one is made.
 Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 
+## v0.1.0-alpha.11
+
+**Experimental.** Stability fixes from LarpCity and Darner, Chocolate Menu fixes, and settings profiles. Nothing here was played or benchmarked yet; see *Not verified yet*.
+
+### Stability
+
+- **Heap corruption from the title's record sets** (from Darner): a set whose records pass 0xFFE0 bytes got a 16-bit capacity of a few bytes, and the next pushes wrote about 64 KiB below its buffer. A guard drops the set's oldest live records with the title's own kill and compacts it before that push. On by default on build 1.0.2.1, every place it relies on compared first; `LARP_RECORD_GUARD=0` turns it off.
+- **20 crash and correctness fixes from LarpCity**, each with its tests and its author kept: title memory (block headers checked before freeing, overflowing map sizes refused), ray tracing (meshlet indices bounds-checked, NaN vertices cleaned before BLAS builds; a guarded BVH prebuild), card memory (pooled heap growth retried after a transient out-of-memory), the crash handler's instruction decoding, a missing copy barrier (black phone photos on AMD), descriptor rings (a free run across the search start; pending work recorded while tables are rebuilt), DirectStorage (a read's range checked before its memory is allocated), storage and saves (space queries, oversized save blobs), stale cached texture layouts, 3D texture mips, the PE loader, a null tiling pointer, a temp-file race and a leaked relaunch handle.
+
+### Chocolate Menu
+
+- A settings file nested too deep no longer crashes the game at every start.
+- A settings file that does not read is kept as `chocolate-menu.toml.bad` instead of being overwritten, so your favorites can be recovered; saves are flushed to disk first.
+- The Pack page reads a pack's files again only when one changes (it read every outfit file four times a second).
+
+### Settings
+
+- `chocolate.exe recommend --profile low-end|balanced|console|quality` turns the recommended settings toward what you put first, within the same limits ([docs](docs/recommended-settings.md#profiles)).
+- The compatibility matrix has a playability ladder, from "does not boot" to "story completed", rated only from recorded runs.
+
+### Not verified yet
+
+- The record set guard in play: whether it fires, and that the game runs on after it (its log line counts each prevented overflow).
+- The LarpCity fixes on this build in play; they passed their own tests in LarpCity and build here.
+- The menu changes and profiles on a real PC.
+- Everything still listed under v0.1.0-alpha.10.
+
+### Download
+
+`chocolate-v0.1.0-alpha.11-windows-x64-FULL.zip`; its SHA-256 is in the `.sha256` file beside it and at the end of the release's notes.
+
 ## v0.1.0-alpha.10
 
 **Experimental.** Adds a PC check and a safer path for shader replacements. Chocolate Menu is the same as in v0.1.0-alpha.9.

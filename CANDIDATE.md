@@ -47,7 +47,7 @@ every other C file was checked for real.
 | a | data and cache under `%LOCALAPPDATA%\chocolate-next` (`larp_core::config::APP_DIR_NAME`; also `bindings.ini`'s fallback) | passes |
 | b | `chocolate-next.exe`; `--version` `0.1.0-experimental.1 (on VODKA v0.5.5)`; window caption ` \| chocolate-next <version> <fps> …` (`larp_core::identity`) | passes; `larp-core` tests pass on Linux |
 | c | Chocolate's `pc-setup` with `larp_core::runtimes`, `larp_gpu::hwinfo`, `config::shared_dir`, the shipped-shader list; NVIDIA heap check uses VODKA's `nvprofile` | passes |
-| d | `runtimes.cmd`, `bin\runtimes.ps1`, `runtimes.json` (same 42 pinned files as VODKA's `get-runtimes.ps1`); RR, INT8 and XeSS marked supported | passes; `package.ps1` not taken (it builds `apps/chocolate` and stages Chocolate's launch scripts) |
+| d | `runtimes.cmd`, `bin\runtimes.ps1`, `runtimes.json` (same 42 pinned files as VODKA's `get-runtimes.ps1`); RR, INT8 and XeSS marked supported | passes; main's `package.ps1` not taken as it is (it builds `apps/chocolate` and stages Chocolate's launch scripts); chocolate-next's own is below, [Testing on hardware](#testing-on-hardware) |
 | e | record set guard (`record_guard.rs`, `RecordSetGuard` entry for `b99f876b…`); VODKA has the same build hash and `callhook::hook_entry` | passes |
 | f | `docs/BENCHMARKING.md`, `tools/bench/bench.ps1` with runner `chocolate-next` | passes |
 
@@ -70,6 +70,103 @@ Per crate while porting (debug, `cargo test -p <crate> --lib`): `larp-gpu` overl
 `larp-hle` 191 passed / 3 ignored, `larp-loader` 14/14, the app (`cargo test -p larp --bins`)
 35 passed / 1 ignored. The app's `pcsetup::tests::system_wide_changes_need_a_yes` failed on
 `651a767c` (step c changed the text, not its test); fixed in `7f69fadf`.
+
+## Testing on hardware
+
+### The package
+
+`tools/package/package.ps1` (Windows PowerShell, MSVC Build Tools, the Windows SDK's `dxc`)
+builds `chocolate-next.exe` as VODKA builds its releases (fat LTO, one codegen unit,
+`-C target-cpu=x86-64-v3`: any AVX2 CPU, never `native`) and writes
+`dist\chocolate-next-v<version>-<commit8>-windows-x64.zip` and its `.sha256`:
+
+```
+series-s.cmd  series-x.cmd  runtimes.cmd  zip-logs.cmd  SETUP.txt  BUILD.txt  CANDIDATE.md  LICENSE
+bin\chocolate-next.exe  bin\launch.ps1  bin\runtimes.ps1  bin\runtimes.json  bin\shader-replace\
+licenses\  (D3D12MA, VI-Ultrawide, opus, libdeflate, M0 trainer engine)
+packs-sample\  (docs/packs: README, schema, the sample pack)
+```
+
+It is based on main's script (layout, path remapping, allow-list, local-path scan, BUILD.txt,
+the exe checked inside the zip), not on VODKA's `scripts/build-release.ps1`, which builds
+`vodka.exe` and the Tauri launcher. From VODKA's it takes the release flags and the build ID
+(`VODKA_BUILD_ID`, commit and time), which must be the only one in both the staged and the
+zipped exe. No DLL is in the zip: `runtimes.cmd -Action All` downloads the Agility runtime
+(required: without `bin\D3D12\` no device is made), DLSS, Streamline and the rest from their
+publishers, hash-checked against `bin\runtimes.json`. No `.pdb`, game file or local path is
+let in (for that, `larp_core::policy` finds the source tree by its marker as on main, `53711a14`,
+and the vendored C is built with `/d1trimfile`).
+
+Run on the build PC at `4076edf9` (7 m 45 s build): 186 files (163 under `bin\shader-replace`,
+94 of them `.dxil`), 13.1 MB; the `.sha256` matches `Get-FileHash`; from the extracted folder
+`--version` and `pack-check packs-sample\sample\nova-flare` print as in step 4 below;
+`series-x.cmd` stops with exit 12 without `bin\D3D12\`, and with a stand-in game exe it set
+chocolate-next's folders over an outside `LARP_DATA_DIR`, passed the title arguments, wrote the
+log and `game-path.txt`, and `zip-logs.cmd` zipped the log and `BUILD.txt`. Nothing in the game.
+
+### Folders, and a Chocolate install's saves
+
+chocolate-next's defaults are under `%LOCALAPPDATA%\chocolate-next` (`APP_DIR_NAME`, step a):
+`data\` (saves in `<title id>\storage`, `settings.ini`, `crashes.log`, `stalls.log`),
+`cache\` (pipelines, translated shaders), `packs\`, and, from `series-*.cmd`, `logs\`.
+`bin\launch.ps1` sets `LARP_DATA_DIR` and `LARP_CACHE_DIR` to those two for the run even when
+they are set outside, refuses to start from a folder that holds a Chocolate install
+(`configure.cmd` or `bin\chocolate.exe`), and `bindings.ini` goes beside `series-x.cmd` in
+chocolate-next's own folder. Chocolate main keeps saves in its install's `data\<title id>\storage`
+(from its `series-*.cmd`) or `%LOCALAPPDATA%\chocolate\data` (started bare); VODKA and LarpCity
+in `%LOCALAPPDATA%\larp`. None of them is opened.
+
+To test with a Chocolate save, **copy** it, never move it, and not `settings.ini` (chocolate-next
+writes VODKA's settings model):
+
+```
+robocopy "<Chocolate install>\data\<title id>\storage" "%LOCALAPPDATA%\chocolate-next\data\<title id>\storage" /E
+```
+
+Save-format compatibility between the two trees is unchecked (Chocolate has the torn-manifest
+fix `aa24b011`, VODKA does not); keep the original.
+
+### Steps on the test PC
+
+1. `powershell -ExecutionPolicy Bypass -File tools\package\package.ps1` on a checkout of this
+   branch (or take a zip built from it); check
+   `(Get-FileHash -Algorithm SHA256 <zip>).Hash` against the `.sha256`.
+2. Extract into a new folder (not a Chocolate or VODKA install); `BUILD.txt` names the commit.
+3. `runtimes.cmd -Action All` (Agility, DLSS, Streamline, …; `runtimes.cmd` alone shows status).
+4. `bin\chocolate-next.exe --version` prints `chocolate-next 0.1.0-experimental.1 (on VODKA v0.5.5)`;
+   `bin\chocolate-next.exe pack-check packs-sample\sample\nova-flare` prints `ok     Nova Flare …`.
+5. Cold run: no `%LOCALAPPDATA%\chocolate-next\cache` yet (rename it aside for a later cold
+   run). `series-x.cmd "D:\Games\Title\game_scarlett_master.exe"`; later runs `series-x.cmd`.
+
+### What to check
+
+| Check | How | Where it shows |
+|---|---|---|
+| Engine attaches on game build 1.0.2.1 | Open the menu once in Story mode, in the world; Settings > engine status | log `menu           live engine started …`, `menu engine    …` lines; status row "ready" / "the engine is attached" (not "Unavailable") |
+| F11 opens and closes the menu | F11 in the world, again to close; also the pad shortcut; the title must not take the input while open | menu shows and goes; mouse look and the game's actions stop while open, come back after |
+| Side picture, both present paths | Frame generation off (`Host::present`), then DLSS-FG on (`frame_generator = dlss`, `frame_generation = 2x` in the F10 menu or `data\<title id>\settings.ini`) | the side panel drawn on both, opaque (no blend pass, by design here); no flicker on generated frames |
+| Game speed | Menu > Settings > game speed, a few steps, then back to 1x; "Keep Game Speed at Start" | "Game speed …x." note; the world slows/speeds; audio follows without crackle |
+| Audio | 10 minutes of driving and a cutscene | no stutter, crackle or desync |
+| Pipeline compile time, cold and warm | Time from start to the world with the "Compiling Pipelines" banner gone, cold cache then the same save warm; F9 shows `compiling … now, … queued` | log `pipeline warm manifest: loaded …` on the warm run; note both times |
+| Performance (promotion) | `tools/bench/bench.ps1`, runner `chocolate-next`, `docs/BENCHMARKING.md` | the compatibility matrix on Chocolate `main` |
+
+### Logs
+
+The branch has no `zip-logs` command. `series-*.cmd` writes everything the runner prints to
+`%LOCALAPPDATA%\chocolate-next\logs\chocolate-next-<time>-<console>.log` (the first line names
+the build ID); crashes go to `data\<title id>\crashes.log`, stalls to `data\stalls.log`.
+`zip-logs.cmd` zips the five newest logs, those notes, `settings.ini`, `bindings.ini` and
+`BUILD.txt` (never saves or caches) into `%LOCALAPPDATA%\chocolate-next\chocolate-next-logs-<time>.zip`.
+
+### CI
+
+No workflow on this branch builds it (only VODKA's two issue-comment guards are here). Main's
+`nightly.yml` cannot be pointed at it: `workflow_dispatch` with `--ref experimental/vodka-next`
+runs the branch's copy of the file, which does not exist, and main's job calls main's
+`package.ps1` and checks `bin\chocolate.exe`. A branch workflow would need its own file here
+(`push` on this branch, top-level `contents: read`, `windows-latest`, `tools/package/package.ps1`,
+upload the zip as an artifact; no secrets: the runtimes are not bundled); a dispatch-only one
+would also have to exist on `main` to be dispatchable. None is added.
 
 ## Chocolate Menu: what is ported
 

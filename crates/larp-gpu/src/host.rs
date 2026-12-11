@@ -2959,7 +2959,7 @@ pub(crate) fn tier_text(tier: i32) -> String {
 }
 
 /// Where the GPUs larp supports are listed.
-const SUPPORTED_GPUS: &str = "https://github.com/larpcity/larp/blob/main/docs/troubleshooting-and-crashes.md";
+const SUPPORTED_GPUS: &str = "https://github.com/foldedapples/chocolate/blob/main/docs/troubleshooting-and-crashes.md";
 
 /// Under Wine/Proton the tier is vkd3d-proton's answer, which settings can
 /// lower on a capable card.
@@ -2970,7 +2970,7 @@ const WINE_TIER: &str = " Under Wine/Proton the tier comes from vkd3d-proton: ch
 /// cards it hits, where the supported GPUs are listed and how to run anyway.
 fn ray_queries_refusal(tier: i32, wine: bool) -> String {
     format!(
-        "host device: unsupported GPU: it reports no DirectX ray tracing (DXR tier {}), and larp needs DXR \
+        "host device: unsupported GPU: it reports no DirectX ray tracing (DXR tier {}), and Chocolate needs DXR \
          (tier 1.1 for full lighting); without it the title stalls or crashes once it reaches its first 3D scene. \
          This is a missing GPU capability, not a lost device. GPUs below DXR 1.1 (GTX 10- and 16-series, \
          RX 5000 / RDNA 1, many integrated GPUs) are not supported: {SUPPORTED_GPUS}. LARP_ALLOW_NO_RT=1 starts \
@@ -19571,7 +19571,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("larp"),
+            w!("Chocolate"),
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,

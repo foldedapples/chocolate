@@ -1056,7 +1056,7 @@ fn upsert_ini_key(text: &str, key: &str, aliases: &[&str], value: &str) -> Strin
     }
     if !replaced {
         if out_lines.is_empty() {
-            out_lines.push("# Mouse & Keyboard controls for larp (editable live via F10 -> Controls)".to_owned());
+            out_lines.push("# Mouse & Keyboard controls for Chocolate (editable live via F10 -> Controls)".to_owned());
         }
         out_lines.push(format!("{key} = {value}"));
     }
@@ -1141,7 +1141,7 @@ fn store() -> &'static Mutex<LiveStore> {
         if loaded_path.is_none() {
             tracing::warn!(
                 searched = %tried.join("; "),
-                "no controls.ini found (default keybinds in use). To customise keys, copy controls.example.ini to controls.ini in your Larp folder (next to options.ini), or set LARP_CONTROLS_INI to its full path"
+                "no controls.ini found (default keybinds in use). To customise keys, copy controls.example.ini to controls.ini in your Chocolate folder (next to options.ini), or set LARP_CONTROLS_INI to its full path"
             );
         }
 
@@ -1940,7 +1940,7 @@ fn auto_center_from(value: Option<&str>) -> AutoCenterMode {
 
 fn default_controls_ini_text(keyboard_driving: bool) -> String {
     let mut lines = vec![
-        "# Mouse & Keyboard controls for larp (editable live via F10 -> Controls)".to_owned(),
+        "# Mouse & Keyboard controls for Chocolate (editable live via F10 -> Controls)".to_owned(),
         "enabled = 1".to_owned(),
         "sensitivity = 1.00".to_owned(),
         "invert_y = 0".to_owned(),

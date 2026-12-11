@@ -34,7 +34,7 @@ fn settings_file(exe: Option<&Path>) -> Result<PathBuf> {
         .unwrap_or_default();
     match (titles.pop(), titles.is_empty()) {
         (Some(one), true) => Ok(one.join("settings.ini")),
-        _ => anyhow::bail!("no title found: give the title's executable (`larp recommend <game exe>`) or set LARP_GAME_DIR"),
+        _ => anyhow::bail!("no title found: give the title's executable (`chocolate recommend <game exe>`) or set LARP_GAME_DIR"),
     }
 }
 
@@ -88,7 +88,7 @@ pub fn run(exe: Option<&Path>, apply: bool, heap: Option<Option<u32>>, profile: 
     }
     if !apply {
         if !changes.is_empty() {
-            println!("\nNothing was changed. `larp recommend --apply` writes these lines; F10 has the same under \"{}\".", larp_core::i18n::text("recommend.row.label"));
+            println!("\nNothing was changed. `chocolate recommend --apply` writes these lines; F10 has the same under \"{}\".", larp_core::i18n::text("recommend.row.label"));
         }
         return Ok(());
     }

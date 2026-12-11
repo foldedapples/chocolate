@@ -1,6 +1,6 @@
 //! Facts about this run that more than one crate learns and the log's
 //! summaries repeat: the start's header lines and the summary a crashed run
-//! ends with (`apps/larp` `header.rs`, `crashend.rs`). Each crate sets what
+//! ends with (`apps/chocolate` `header.rs`, `crashend.rs`). Each crate sets what
 //! it finds out (the host device its card, the settings the shader heap);
 //! nothing here decides anything.
 

@@ -89,10 +89,10 @@ pub fn explicitly_off() -> bool {
     parse_off(std::env::var("LARP_MFG_UNLOCKER").ok().as_deref())
 }
 
-/// What `larp run` found of OptiScaler beside `larp.exe`, in a sentence for the menu's status.
+/// What `larp run` found of OptiScaler beside `chocolate.exe`, in a sentence for the menu's status.
 static OPTISCALER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// Records that OptiScaler is beside `larp.exe`, with a sentence on what it does with frame
+/// Records that OptiScaler is beside `chocolate.exe`, with a sentence on what it does with frame
 /// generation (the first call stands). DLSS-G's own account of the frames it shows is not
 /// OptiScaler's, so `crate::slfg` no longer reads "no generated frame shown" as a refusal.
 pub fn set_optiscaler(note: String) {

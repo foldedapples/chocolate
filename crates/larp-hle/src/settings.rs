@@ -184,7 +184,7 @@ const LOD_KEY: &str = "object_detail_distance";
 /// follows then).
 static LOD_WANT: AtomicU32 = AtomicU32::new(0);
 /// Where the title keeps that scale in the image (the table's global; `0`
-/// until `apps/larp` `hooks.rs` `lod_scale` installed it).
+/// until `apps/chocolate` `hooks.rs` `lod_scale` installed it).
 static LOD_SCALE_AT: AtomicUsize = AtomicUsize::new(0);
 /// Corrections said so far, to the log's sixteen lines a run.
 static LOD_SAID: AtomicU8 = AtomicU8::new(0);

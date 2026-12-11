@@ -548,7 +548,7 @@ pub(super) fn restart() -> bool {
 
 // ------------------------------------------------------------ shader heap
 
-/// NVIDIA's shader heap for larp.exe as read at the start: none if it
+/// NVIDIA's shader heap for chocolate.exe as read at the start: none if it
 /// could not be read (no NVIDIA driver), else the profile's size in MiB
 /// (none: the driver's default, 512).
 static HEAP: Mutex<Option<Option<u32>>> = Mutex::new(None);
@@ -599,7 +599,7 @@ unsafe extern "system" {
 }
 
 /// Runs `larp nv-profile --mb <mb>` as Administrator (Windows asks first)
-/// for larp.exe and the title's executable. True if it was started.
+/// for chocolate.exe and the title's executable. True if it was started.
 pub(super) fn set_heap(mb: u32) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut params = format!("nv-profile --mb {mb}");

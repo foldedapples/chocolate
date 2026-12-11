@@ -2,7 +2,7 @@
 //! (on by default; `LARP_UPSCALER=off` leaves the title as it is).
 //!
 //! The title calls FidelityFX through four imports of
-//! `amd_fidelityfx_loader_xbox.dll`; `apps/larp` puts [`create_context`],
+//! `amd_fidelityfx_loader_xbox.dll`; `apps/chocolate` puts [`create_context`],
 //! [`destroy_context`], [`query`] and [`dispatch`] in their slots, so the
 //! console's FidelityFX code never runs. The descriptions are FidelityFX's
 //! public API (`ffx_api.h`, `ffx_upscale.h`): a context is an object of
@@ -11,7 +11,7 @@
 //! answered as FSR answers them, and a dispatch is a DLSS evaluation
 //! recorded into the title's host list where the dispatch stands; on an
 //! FSR context both are AMD's runtime's. The title picks the FidelityFX path
-//! only on a Series S; `apps/larp` detours its pick, after [`prepare`]
+//! only on a Series S; `apps/chocolate` detours its pick, after [`prepare`]
 //! or [`crate::fsr::prepare`] said one of the two is ready.
 //!
 //! DittoSR ([`DITTO`]) is a third answer, on the FSR path with its own
@@ -828,7 +828,7 @@ fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
     }
 }
 
-/// The model folder (`LARP_DLSS_PATH`), or `dlss\` beside `larp.exe` if present:
+/// The model folder (`LARP_DLSS_PATH`), or `dlss\` beside `chocolate.exe` if present:
 /// NGX looks for its models there after the program's own folder.
 pub(crate) fn model_folder() -> Option<String> {
     folder_of(std::env::var("LARP_DLSS_PATH").ok()).or_else(|| {
@@ -974,7 +974,7 @@ pub fn prepare() -> Result<String, String> {
             std::mem::transmute::<usize, ReleaseFeature>(release),
         )
     };
-    // The model's folder, searched after the program's own (or `dlss\` beside `larp.exe`).
+    // The model's folder, searched after the program's own (or `dlss\` beside `chocolate.exe`).
     let model = model_folder();
     // Kept for the run: NGX may look in the folder after init returns.
     let paths: &'static [*const u16] = Box::leak(

@@ -25,7 +25,7 @@
 //!   them, in the title's list where the dispatch stands, into textures of
 //!   ours;
 //! - its camera, read from the title's viewport record at the same point
-//!   (through what `apps/larp` set with [`set_camera_source`]);
+//!   (through what `apps/chocolate` set with [`set_camera_source`]);
 //! - its final picture, which is what the title presents: [`present`].
 //!
 //! The title records a frame's dispatch, submits its lists and presents on
@@ -494,7 +494,7 @@ fn models_place(folder_named: bool) -> &'static str {
     if named {
         "the model folder LARP_DLSS_PATH"
     } else {
-        "larp.exe's folder, as LARP_DLSS_PATH names no model folder"
+        "chocolate.exe's folder, as LARP_DLSS_PATH names no model folder"
     }
 }
 
@@ -707,7 +707,7 @@ mod dlssg_version_tests {
             count_note(None, false, || "its version is not known".to_owned()).expect("a note");
         assert!(
             note.ends_with(
-                "nvngx_dlssg.dll in larp.exe's folder, as LARP_DLSS_PATH names no model folder; its version is not known"
+                "nvngx_dlssg.dll in chocolate.exe's folder, as LARP_DLSS_PATH names no model folder; its version is not known"
             ),
             "{note}"
         );
@@ -719,7 +719,7 @@ mod dlssg_version_tests {
         assert_eq!(models_place(true), "the model folder LARP_DLSS_PATH");
         assert_eq!(
             models_place(false),
-            "larp.exe's folder, as LARP_DLSS_PATH names no model folder"
+            "chocolate.exe's folder, as LARP_DLSS_PATH names no model folder"
         );
     }
 
@@ -2064,7 +2064,7 @@ mod give_up_tests {
         .expect("advice");
         assert!(
             said.starts_with(
-                "another version of nvngx_dlssg.dll in larp.exe's folder, as LARP_DLSS_PATH names no model folder (its \
+                "another version of nvngx_dlssg.dll in chocolate.exe's folder, as LARP_DLSS_PATH names no model folder (its \
                  version is not known), or another generator"
             ),
             "{said}"

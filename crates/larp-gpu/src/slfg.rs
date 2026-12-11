@@ -864,7 +864,7 @@ fn quiet_step(quiet: u32, shown: u32) -> (u32, bool) {
 /// does on RTX 20/30 when its own start fails ("DLSS frame generation could
 /// not start on this GPU", #4478): Streamline says supported, the options
 /// are taken, and every present shows the title's frame alone. Never said
-/// with OptiScaler beside `larp.exe`: the frames are then its generator's,
+/// with OptiScaler beside `chocolate.exe`: the frames are then its generator's,
 /// and DLSS-G's count of them is not its account.
 fn refused(quiet: u32, optiscaler: bool) -> bool {
     quiet >= QUIET_PRESENTS && !optiscaler

@@ -17,7 +17,7 @@ pub struct Function {
 }
 
 /// Streamed buffers on the card as pieces of the layer's buffers
-/// (`larp_gpu` `pieces`, `apps/larp` `pieces.rs`): the title functions
+/// (`larp_gpu` `pieces`, `apps/chocolate` `pieces.rs`): the title functions
 /// that give a buffer object its GPU address or read one, replaced whole
 /// (each with its first instructions, compared before the replacement's
 /// jump is written over them), the loads of +0x18 as a GPU address
@@ -348,7 +348,7 @@ pub struct Capacities {
 /// from Victory-xmem (`crates/victory-loader/src/range_allocator.rs`,
 /// upstream PR #466, by vMohammad24, GPL-3.0-or-later; ported 2026-12-06):
 /// same sites, same mechanism, with the detour's relay and copy of the
-/// displaced instructions built by `larp_loader::detour` (`apps/larp`
+/// displaced instructions built by `larp_loader::detour` (`apps/chocolate`
 /// `hooks.rs` `range_allocator`).
 #[derive(Debug, Clone, Copy)]
 pub struct RangeAllocator {
@@ -409,7 +409,7 @@ pub struct UpscalerMode {
 
 /// The textures the card writes and the title's CPU reads by address
 /// (`larp_gpu` `copyback::buffers`): the title functions
-/// `apps/larp` `copyback.rs` replaces whole (each with its first
+/// `apps/chocolate` `copyback.rs` replaces whole (each with its first
 /// instructions, compared before the replacement's jump is written), the
 /// query step's call it retargets, the title functions and globals the
 /// replacements use, and the points where the diagnostics check judges the
@@ -1158,7 +1158,7 @@ pub struct RecordPool {
 
 /// TEMPORARY (phone audio): the title's speech functions, detoured in a
 /// diagnostics build to log each line played and each change of a speech
-/// sound's prepare result (`apps/larp` `hooks.rs` `speech`).
+/// sound's prepare result (`apps/chocolate` `hooks.rs` `speech`).
 #[derive(Debug, Clone, Copy)]
 pub struct Speech {
     /// `aud_speech_line_play_q(line, params) -> byte`: `line+48` points at
@@ -1174,7 +1174,7 @@ pub struct Speech {
 }
 
 /// The audio mixer's lock leak, and the title's mode without an audio
-/// output (`apps/larp` `hooks.rs` `audio_mix_unlock`).
+/// output (`apps/chocolate` `hooks.rs` `audio_mix_unlock`).
 ///
 /// `aud_mix_output_streams_q(manager, params)` (title+0x526_7720) takes
 /// the stream manager's lock (`manager+0`, a recursive lock of the title's)
@@ -1316,7 +1316,7 @@ pub struct Hooks {
     pub capacities: Option<Capacities>,
     /// The title's 16-bit range allocator: its slot ensure wrapped in the
     /// allocator's own lock, and its free-node check made to reject the -1
-    /// link (issue #395, `apps/larp` `hooks.rs` `range_allocator`).
+    /// link (issue #395, `apps/chocolate` `hooks.rs` `range_allocator`).
     pub range_allocator: Option<RangeAllocator>,
     /// More recording threads than the build's five (`crate::subrender`).
     pub subrender: Option<&'static crate::subrender::Subrender>,
@@ -1356,12 +1356,12 @@ pub struct Hooks {
     /// A leaf, and the one place every streamed texture's band is chosen:
     /// its five callers are the entity, sized, type-2 and drawable request
     /// paths, which cap the result by the view afterwards.
-    /// Replaced whole (`apps/larp` `hooks.rs`
+    /// Replaced whole (`apps/chocolate` `hooks.rs`
     /// `stream_band`).
     pub stream_band: Option<Function>,
     pub settings: Option<SettingsManager>,
     /// The title's world LOD scale and the metres global beside it, which
-    /// the layer's `lod_scale` option holds (`apps/larp` `hooks.rs`
+    /// the layer's `lod_scale` option holds (`apps/chocolate` `hooks.rs`
     /// `lod_scale`).
     pub lod_scale: Option<LodScale>,
     pub copy_back: Option<CopyBack>,

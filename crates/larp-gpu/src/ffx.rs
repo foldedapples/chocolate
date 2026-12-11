@@ -14,7 +14,7 @@
 //!
 //! A second runtime of the same API is DittoSR ([`Library::Ditto`]): one
 //! DLL, `amd_fidelityfx_dx12.dll` of its build, from the folder
-//! `LARP_DITTOSR_PATH` names, else `dittosr\` beside `larp.exe`. It answers
+//! `LARP_DITTOSR_PATH` names, else `dittosr\` beside `chocolate.exe`. It answers
 //! the upscaler itself and, with `frame_gen=1` in the `dittosr.ini` beside
 //! it, frame generation with a context of its own (prepare and dispatch
 //! alone, as [`crate::fsrfg`] drives it). Without AMD's DLL beside it (as
@@ -348,7 +348,7 @@ pub fn provider(library: Library, context: &mut Context) -> Option<String> {
 
 /// Loads a runtime once the host device is made: AMD's from
 /// `LARP_FSR_PATH`, DittoSR's from `LARP_DITTOSR_PATH` (else `dittosr\`
-/// beside `larp.exe`). Ok: the line to print, with the versions offered on
+/// beside `chocolate.exe`). Ok: the line to print, with the versions offered on
 /// this device; Err: why it is not there. Calling again returns the first
 /// answer.
 pub fn prepare(library: Library) -> Result<String, String> {
@@ -356,7 +356,7 @@ pub fn prepare(library: Library) -> Result<String, String> {
     ANSWER[library.index()].get_or_init(|| load(library)).clone()
 }
 
-/// Resolves `<exe_dir>\<dir_name>` as a fallback folder beside `larp.exe`.
+/// Resolves `<exe_dir>\<dir_name>` as a fallback folder beside `chocolate.exe`.
 fn beside_exe(dir_name: &str) -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| format!("the executable's folder is not known ({e})"))?;
     let beside = exe.parent().map(|d| d.join(dir_name)).ok_or("the executable has no folder")?;
@@ -414,7 +414,7 @@ fn effects_beside(loader: &str) -> Vec<std::path::PathBuf> {
 
 /// Loads the effect libraries that sit beside the loader at `loader`, so the
 /// loader finds them already loaded. It asks for them by name alone, and a
-/// bare name is looked for beside `larp.exe`, not beside the loader: from any
+/// bare name is looked for beside `chocolate.exe`, not beside the loader: from any
 /// other folder the runtime offered no upscaler and no frame generation.
 fn load_effects_beside(loader: &str) {
     use windows_sys::Win32::System::LibraryLoader::{

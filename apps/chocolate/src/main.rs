@@ -63,7 +63,7 @@ static HEAP: larp_gpu::Counting<mimalloc::MiMalloc> = larp_gpu::Counting(mimallo
 
 #[derive(Parser)]
 #[command(
-    name = "larp",
+    name = "chocolate",
     version,
     about = "Run an Xbox Series title natively on Windows"
 )]
@@ -283,7 +283,7 @@ fn main() -> Result<()> {
             header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, title_args.len()));
             // Save the real executable path, then apply the mod alias before
             // querying the driver. Loading `nvapi64.dll` can pull in a
-            // `winmm.dll` proxy beside larp.exe as its own dependency.
+            // `winmm.dll` proxy beside chocolate.exe as its own dependency.
             // A proxy or mod reads the process' name once, in its
             // `DllMain`, so `LARP_HOST_NAME` (see `host_name::apply`) has to
             // be in place by then, or a patch gated on that name stays off.
@@ -315,7 +315,7 @@ fn main() -> Result<()> {
         }
         Command::Recommend { exe, apply } => {
             #[cfg(windows)]
-            // The effective profile of this larp.exe by its full path, as at start (#4313).
+            // The effective profile of this chocolate.exe by its full path, as at start (#4313).
             let heap = nvprofile::startup_heap(nvprofile::own_path()).map(|(mb, _)| mb);
             #[cfg(not(windows))]
             let heap = None;

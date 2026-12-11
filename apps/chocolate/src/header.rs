@@ -59,9 +59,9 @@ fn exe_line(exe: Option<(u64, [u8; 32])>) -> String {
     match exe {
         Some((bytes, hash)) => {
             let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
-            format!("exe            larp.exe {bytes} bytes, SHA-256 {hex}")
+            format!("exe            chocolate.exe {bytes} bytes, SHA-256 {hex}")
         }
-        None => "exe            larp.exe could not be read for its SHA-256".to_owned(),
+        None => "exe            chocolate.exe could not be read for its SHA-256".to_owned(),
     }
 }
 
@@ -391,7 +391,7 @@ mod tests {
             lines,
             [
                 "larp           build v1.3.0-amd (AMD build), commit 0123456789ab",
-                "exe            larp.exe 3 bytes, SHA-256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "exe            chocolate.exe 3 bytes, SHA-256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
                 "os             Windows 10.0 build 26100",
                 "cpu            AMD Ryzen 7 7800X3D 8-Core Processor, 16 logical processors",
                 "memory         32768 MB of RAM; commit limit 40960 MB (RAM and page file)",
@@ -432,7 +432,7 @@ mod tests {
             lines,
             [
                 "larp           build dev (a development build, not a release), commit unknown",
-                "exe            larp.exe could not be read for its SHA-256",
+                "exe            chocolate.exe could not be read for its SHA-256",
                 "os             version unknown",
                 "cpu            model unknown",
                 "memory         unknown",

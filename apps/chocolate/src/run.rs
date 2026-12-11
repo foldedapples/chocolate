@@ -570,11 +570,11 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
 }
 
 /// What to say where neither the `fsr` nor the `dlss` folder is in
-/// `exe_dir` (larp.exe's): an UPDATE package extracted into a new folder
+/// `exe_dir` (chocolate.exe's): an UPDATE package extracted into a new folder
 /// has neither, and then no upscaler or frame generation of the layer's.
 fn runtimes_hint(exe_dir: &Path) -> Option<&'static str> {
     (!exe_dir.join("fsr").is_dir() && !exe_dir.join("dlss").is_dir()).then_some(
-        "neither an fsr nor a dlss folder is beside larp.exe: the FULL package carries both, the UPDATE package neither (it goes over a FULL install)",
+        "neither an fsr nor a dlss folder is beside chocolate.exe: the FULL package carries both, the UPDATE package neither (it goes over a FULL install)",
     )
 }
 

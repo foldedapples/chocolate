@@ -4,7 +4,7 @@
 //!
 //! - A file is taken for one of the tools by its version resource alone
 //!   ([`identify`]: `ProductName` / `OriginalFilename`), never by its name:
-//!   `winmm.dll` and `dxgi.dll` beside `larp.exe` are proxy names that any mod
+//!   `winmm.dll` and `dxgi.dll` beside `chocolate.exe` are proxy names that any mod
 //!   uses.
 //! - `OptiScaler.ini` beside OptiScaler says what it does with frame
 //!   generation ([`parse_ini`], [`Route`]). With `FGInput=dlssg` (or
@@ -275,7 +275,7 @@ pub struct Found {
 }
 
 /// Where MFG Unlocker is looked for when nobody asked for it: larp's own
-/// folders only (`<bin>\mfg`, `<root>\mfg`, then beside `larp.exe`). The
+/// folders only (`<bin>\mfg`, `<root>\mfg`, then beside `chocolate.exe`). The
 /// folders under `%LOCALAPPDATA%` are another program's or an older
 /// install's: those are used only when asked for (`LARP_MFG_UNLOCKER=1`).
 fn unlocker_places(bin: &Path) -> Vec<PathBuf> {
@@ -291,7 +291,7 @@ fn unlocker_places(bin: &Path) -> Vec<PathBuf> {
     places
 }
 
-/// The tools in `bin` (the folder of `larp.exe`). `identify` is [`identify`];
+/// The tools in `bin` (the folder of `chocolate.exe`). `identify` is [`identify`];
 /// `read` reads a text file.
 pub fn find_in(
     bin: &Path,
@@ -315,7 +315,7 @@ pub fn find_in(
     }
 }
 
-/// The tools beside this `larp.exe`, looked for once.
+/// The tools beside this `chocolate.exe`, looked for once.
 pub fn found() -> &'static Found {
     static FOUND: std::sync::OnceLock<Found> = std::sync::OnceLock::new();
     FOUND.get_or_init(|| {
@@ -400,7 +400,7 @@ pub fn plan(optiscaler: Option<Option<&OptiScaler>>, run: Run) -> Plan {
             say(
                 Level::Info,
                 format!(
-                    "OptiScaler is beside larp.exe without an OptiScaler.ini: it generates no frames until its menu (Insert) or that file says so ({GUIDE})"
+                    "OptiScaler is beside chocolate.exe without an OptiScaler.ini: it generates no frames until its menu (Insert) or that file says so ({GUIDE})"
                 ),
             );
             plan.note = Some(
@@ -420,7 +420,7 @@ pub fn plan(optiscaler: Option<Option<&OptiScaler>>, run: Run) -> Plan {
                     say(
                         Level::Info,
                         format!(
-                            "OptiScaler is beside larp.exe with frame generation off in OptiScaler.ini ([FrameGen] Enabled={}, FGInput={input}, FGOutput={output}): larp's frame generation is as without it",
+                            "OptiScaler is beside chocolate.exe with frame generation off in OptiScaler.ini ([FrameGen] Enabled={}, FGInput={input}, FGOutput={output}): larp's frame generation is as without it",
                             ini.enabled.map_or("auto".to_owned(), |b| b.to_string())
                         ),
                     );
@@ -458,7 +458,7 @@ pub fn plan(optiscaler: Option<Option<&OptiScaler>>, run: Run) -> Plan {
                         say(
                             Level::Warn,
                             format!(
-                                "OptiScaler: Streamline's {} was not found (looked in: {}), so frame generation stays on larp's own NGX path, where OptiScaler (FGInput={input}) sees none\n  put sl.interposer.dll, sl.common.dll, sl.dlss_g.dll, sl.reflex.dll and sl.pcl.dll in the streamline folder beside larp.exe ({GUIDE})",
+                                "OptiScaler: Streamline's {} was not found (looked in: {}), so frame generation stays on larp's own NGX path, where OptiScaler (FGInput={input}) sees none\n  put sl.interposer.dll, sl.common.dll, sl.dlss_g.dll, sl.reflex.dll and sl.pcl.dll in the streamline folder beside chocolate.exe ({GUIDE})",
                                 missing.file,
                                 if searched.is_empty() {
                                     "no folder".to_owned()
@@ -501,7 +501,7 @@ pub fn plan(optiscaler: Option<Option<&OptiScaler>>, run: Run) -> Plan {
         say(
             Level::Warn,
             format!(
-                "MFG Unlocker on an RTX 20/30 card without OptiScaler answering for DLSS frame generation: the unlocker's own DLSS-G start can fail on these cards (its message: \"DLSS frame generation could not start on this GPU\", #4478), and its XeSS route needs OptiScaler\n  add OptiScaler beside larp.exe with [FrameGen] Enabled=true, FGInput=dlssg, FGOutput=xefg, or set the frame generator to FSR ({GUIDE})"
+                "MFG Unlocker on an RTX 20/30 card without OptiScaler answering for DLSS frame generation: the unlocker's own DLSS-G start can fail on these cards (its message: \"DLSS frame generation could not start on this GPU\", #4478), and its XeSS route needs OptiScaler\n  add OptiScaler beside chocolate.exe with [FrameGen] Enabled=true, FGInput=dlssg, FGOutput=xefg, or set the frame generator to FSR ({GUIDE})"
             ),
         );
     }
@@ -713,7 +713,7 @@ mod tests {
     fn nothing_is_found_in_a_stock_folder_or_under_the_wrong_product() {
         assert_eq!(tools(&[], None), Found::default());
         // OptiScaler installed as winmm.dll is not an unlocker, and the
-        // unlocker's folders come before a winmm.dll beside larp.exe.
+        // unlocker's folders come before a winmm.dll beside chocolate.exe.
         let found = tools(
             &[
                 ("bin/winmm.dll", Tool::OptiScaler),

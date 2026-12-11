@@ -9,7 +9,7 @@
 //!   and `%LOCALAPPDATA%\larp\mods` (deduplicated by filename). Set `LARP_NO_MODS=1` to disable.
 //!   The `.asi` files beside `ViceHook.dll` are left to ViceHook, which loads them itself,
 //!   once it has loaded; if it fails to load, larp loads them as without it.
-//! - A `winmm.dll` proxy beside `larp.exe`: `winmm.dll` is delay-loaded (`build.rs`), so it is
+//! - A `winmm.dll` proxy beside `chocolate.exe`: `winmm.dll` is delay-loaded (`build.rs`), so it is
 //!   loaded here, first, by its full path, instead of while Windows starts the process (the
 //!   log and the run summary say which `winmm.dll` was loaded and from where).
 //! - `LARP_HOST_NAME=<file name>` (`host_name`): the main module goes by that name while all of
@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Non-system `winmm.dll` proxy loaded beside `larp.exe` by [`load_winmm`].
+/// Non-system `winmm.dll` proxy loaded beside `chocolate.exe` by [`load_winmm`].
 static WINMM_PROXY: OnceLock<PathBuf> = OnceLock::new();
 
 #[cfg(windows)]
@@ -60,10 +60,10 @@ fn mfg_asked() -> bool {
 }
 
 /// MFG Unlocker in larp's own folder (`bin\mfg`, `mfg`, or as `winmm.dll`
-/// beside `larp.exe`), known by its version resource
+/// beside `chocolate.exe`), known by its version resource
 /// (`fgtools::identify`), when nobody asked for it or against it. It is
 /// then used as if `LARP_MFG_UNLOCKER=1` were set: a `winmm.dll` beside
-/// `larp.exe` is loaded in any case ([`load_winmm`]), and an unlocker
+/// `chocolate.exe` is loaded in any case ([`load_winmm`]), and an unlocker
 /// loaded without the Streamline backend refuses DLSS frame generation
 /// (`0xBAD00001`) and holds the menu at 2x. `LARP_MFG_UNLOCKER=0` (or
 /// `false`, `off`, `no`) keeps this out.
@@ -85,7 +85,7 @@ fn installed_unlocker(found: Option<PathBuf>, off: bool, asked: bool) -> Option<
 
 /// Where an external MFG Unlocker DLL (`winmm.dll` or `MFGUnlocker.dll`) is
 /// looked for, in order: `LARP_MFG_UNLOCKER_DLL` alone when set, else the
-/// `mfg` folders, falling back to a `winmm.dll` proxy beside `larp.exe`.
+/// `mfg` folders, falling back to a `winmm.dll` proxy beside `chocolate.exe`.
 fn mfg_candidates() -> Vec<PathBuf> {
     if let Some(explicit) = larp_core::config::env_path("LARP_MFG_UNLOCKER_DLL") {
         return vec![explicit];
@@ -102,6 +102,8 @@ fn mfg_candidates() -> Vec<PathBuf> {
         }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        dirs.push(local.join("chocolate").join("mfg"));
+        dirs.push(local.join("chocolate").join("mfg-unlocker"));
         dirs.push(local.join("larp").join("mfg"));
         dirs.push(local.join("larp").join("mfg-unlocker"));
         dirs.push(local.join("darner").join("mfg"));
@@ -179,7 +181,7 @@ fn fg_warning(missing: Missing, streamline: Option<&larp_hle::slfg::MissingFile>
             "MFG Unlocker: its winmm.dll was not found (looked for: {}), so it is not loaded",
             folders(proxy)
         ));
-        lines.push("put it in the mfg folder beside larp.exe, or set LARP_MFG_UNLOCKER_DLL to the file".to_owned());
+        lines.push("put it in the mfg folder beside chocolate.exe, or set LARP_MFG_UNLOCKER_DLL to the file".to_owned());
     }
     if matches!(missing, Missing::Streamline | Missing::Both) {
         let nowhere: &[PathBuf] = &[];
@@ -191,7 +193,7 @@ fn fg_warning(missing: Missing, streamline: Option<&larp_hle::slfg::MissingFile>
         ));
         lines.push(
             "put sl.interposer.dll, sl.common.dll, sl.dlss_g.dll, sl.reflex.dll and sl.pcl.dll in the streamline \
-             folder beside larp.exe, or set LARP_STREAMLINE_DIR to their folder"
+             folder beside chocolate.exe, or set LARP_STREAMLINE_DIR to their folder"
                 .to_owned(),
         );
     }
@@ -257,7 +259,7 @@ pub fn load_mfg() {
         }
         tracing::info!(
             path = %proxy.display(),
-            "MFG Unlocker active via winmm.dll proxy already loaded beside larp.exe (Backspace opens its menu)"
+            "MFG Unlocker active via winmm.dll proxy already loaded beside chocolate.exe (Backspace opens its menu)"
         );
         eprintln!("MFG Unlocker active ({}). Backspace opens its menu.", proxy.display());
         warn_ampere_external_unlocker_dlss();
@@ -294,7 +296,7 @@ pub fn load_mfg() {
     }
 }
 
-/// OptiScaler beside `larp.exe`, and an unlocker on a card it does not start
+/// OptiScaler beside `chocolate.exe`, and an unlocker on a card it does not start
 /// on by itself: what `fgtools::plan` says is logged, the Streamline backend
 /// picked where OptiScaler answers for DLSS-G, and the menu's frame
 /// generation status given OptiScaler's sentence. Call after [`load_mfg`]
@@ -307,7 +309,7 @@ fn note_fg_tools() {
         return;
     }
     if let Some((dll, ini)) = &found.optiscaler {
-        tracing::info!(path = %dll.display(), ini = ini.is_some(), "OptiScaler found beside larp.exe (not part of larp; docs/frame-generation.md)");
+        tracing::info!(path = %dll.display(), ini = ini.is_some(), "OptiScaler found beside chocolate.exe (not part of larp; docs/frame-generation.md)");
     }
     let backend = std::env::var("LARP_FG_BACKEND").ok().filter(|v| !v.trim().is_empty());
     let streamline = larp_hle::slfg::find_runtime();
@@ -450,6 +452,7 @@ pub fn load_mods() {
         }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        dirs.push(local.join("chocolate").join("mods"));
         dirs.push(local.join("larp").join("mods"));
     }
 
@@ -490,7 +493,7 @@ pub fn load_mods() {
     });
 }
 
-/// Loads MFG Unlocker, `winmm.dll` (a proxy beside `larp.exe`, else Windows'
+/// Loads MFG Unlocker, `winmm.dll` (a proxy beside `chocolate.exe`, else Windows'
 /// own), and `mods\`, in that order. `host` (from `host_name::apply`,
 /// called before anything else that can load a mod) is dropped, and the main
 /// module's real name back, when they are loaded.
@@ -503,7 +506,7 @@ pub fn load_all(host: crate::host_name::Guard) {
 }
 
 /// Loads (or finds) `winmm.dll` and says which one it is: the proxy beside
-/// `larp.exe`, loaded by its full path, or Windows' own. Skips loading if
+/// `chocolate.exe`, loaded by its full path, or Windows' own. Skips loading if
 /// an external MFG Unlocker already loaded.
 #[cfg(windows)]
 fn load_winmm(host_name: Option<&str>) {
@@ -573,8 +576,8 @@ fn load_winmm(host_name: Option<&str>) {
         );
     }
     if is_system && beside.is_some() {
-        tracing::warn!("a winmm.dll beside larp.exe exists, but Windows' own is the one loaded");
-        println!("mods           winmm.dll beside larp.exe NOT in use: Windows' own was loaded first");
+        tracing::warn!("a winmm.dll beside chocolate.exe exists, but Windows' own is the one loaded");
+        println!("mods           winmm.dll beside chocolate.exe NOT in use: Windows' own was loaded first");
     }
 }
 

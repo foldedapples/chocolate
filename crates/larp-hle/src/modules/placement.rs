@@ -344,7 +344,67 @@ fn current_thread() -> *mut c_void {
 /// Binds the calling thread, one that runs title code, where the title's
 /// threads run (the module's text). Called first by such a thread.
 pub fn title_thread() {
+    console_float_mode();
     bind(current_thread(), Side::Title);
+}
+
+/// MXCSR's flush-to-zero (results) and denormals-are-zero (inputs) bits.
+const FTZ_DAZ: u32 = 0x8000 | 0x0040;
+
+/// Whether threads that run title code flush denormal floats to zero:
+/// only with `LARP_DENORMALS=flush`. VODKA v0.5.4 (`43d60e8`,
+/// `crates/larp-hle/src/modules/placement.rs`) does it by default, as on the
+/// console; that is not confirmed here, and it changes float results in
+/// title code, so it stays opt-in until A/B runs (docs/perf/fps-pacing.md)
+/// show it is faster and looks and plays the same. Then it becomes the
+/// default, or goes.
+fn flush_denormals() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = larp_core::switch::word("LARP_DENORMALS", &["flush", "keep"]) == Some("flush");
+        if on {
+            tracing::info!("title threads: denormal floats flushed to zero (LARP_DENORMALS=flush)");
+        }
+        on
+    })
+}
+
+/// Sets [`FTZ_DAZ`] on the calling thread; nothing else in MXCSR changes.
+#[cfg(target_arch = "x86_64")]
+fn set_ftz_daz() {
+    let mut csr = 0u32;
+    // SAFETY: reads and writes this thread's SSE control word; only the two
+    // denormal bits are set.
+    unsafe {
+        std::arch::asm!("stmxcsr [{}]", in(reg) &raw mut csr, options(nostack));
+        csr |= FTZ_DAZ;
+        std::arch::asm!("ldmxcsr [{}]", in(reg) &raw const csr, options(nostack));
+    }
+}
+
+/// The float mode for a thread that runs title code: [`set_ftz_daz`] when
+/// [`flush_denormals`], else the host's as it was.
+fn console_float_mode() {
+    #[cfg(target_arch = "x86_64")]
+    if flush_denormals() {
+        set_ftz_daz();
+    }
+}
+
+/// A title thread's start routine and its parameter, for [`title_start`].
+struct Start {
+    start: extern "system" fn(*mut c_void) -> u32,
+    parameter: *mut c_void,
+}
+
+/// Where a title image's new thread starts while [`flush_denormals`]: the
+/// float mode first, then the title's own start routine.
+extern "system" fn title_start(start: *mut c_void) -> u32 {
+    // SAFETY: made by `CreateThread` with `Box::into_raw`, for this thread
+    // alone.
+    let Start { start, parameter } = *unsafe { Box::from_raw(start.cast::<Start>()) };
+    console_float_mode();
+    start(parameter)
 }
 
 /// [`title_thread`] for a thread of the layer's that does a frame's work
@@ -403,11 +463,29 @@ pub extern "system" fn CreateThread(
     flags: u32,
     id: *mut u32,
 ) -> *mut c_void {
-    let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
+    let host_create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
+    // With `LARP_DENORMALS=flush` the thread starts in [`title_start`],
+    // which sets the float mode and then calls the title's routine. A null
+    // routine is passed on as it is, for the host to refuse.
+    let create = |flags: u32| -> *mut c_void {
+        if start.is_null() || !flush_denormals() {
+            return host_create(attributes, stack, start, parameter, flags, id);
+        }
+        // SAFETY: a thread start routine, as the title passes to the real
+        // `CreateThread`.
+        let routine = unsafe { std::mem::transmute::<*const c_void, extern "system" fn(*mut c_void) -> u32>(start) };
+        let boxed = Box::into_raw(Box::new(Start { start: routine, parameter }));
+        let thread = host_create(attributes, stack, title_start as *const c_void, boxed.cast(), flags, id);
+        if thread.is_null() {
+            // SAFETY: no thread was made, so nothing else owns it.
+            drop(unsafe { Box::from_raw(boxed) });
+        }
+        thread
+    };
     if bound_to().is_none() {
-        return create(attributes, stack, start, parameter, flags, id);
+        return create(flags);
     }
-    let thread = create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id);
+    let thread = create(flags | CREATE_SUSPENDED);
     if thread.is_null() {
         return thread;
     }
@@ -579,6 +657,24 @@ mod tests {
     };
     use std::ffi::c_void;
     use std::ffi::OsStr;
+
+    /// `LARP_DENORMALS=flush`: a denormal result is zero on the thread that
+    /// set the mode, and only there.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn ftz_daz_flushes_denormals_on_its_own_thread_only() {
+        let half = |x: f32| std::hint::black_box(x) / std::hint::black_box(2.0f32);
+        let tiny = f32::MIN_POSITIVE;
+        assert!(half(tiny) > 0.0, "a denormal result without the mode");
+        let flushed = std::thread::spawn(move || {
+            super::set_ftz_daz();
+            half(tiny)
+        })
+        .join()
+        .unwrap();
+        assert_eq!(flushed, 0.0, "flushed with the mode");
+        assert!(half(tiny) > 0.0, "this thread's mode is unchanged");
+    }
 
     #[test]
     fn cores_mode_reads_each_word_whatever_its_case() {

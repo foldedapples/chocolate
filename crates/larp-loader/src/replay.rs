@@ -395,7 +395,11 @@ pub unsafe fn replay_install(functions: &[(usize, usize, u32)]) -> Vec<(usize, D
     }
     let mut old = 0u32;
     // SAFETY: the allocation above.
-    unsafe { VirtualProtect(stubs as *const _, bytes, PAGE_EXECUTE_READ, &mut old) };
+    if unsafe { VirtualProtect(stubs as *const _, bytes, PAGE_EXECUTE_READ, &mut old) } == 0 {
+        // The stubs are the hooks handed out below: an executable page
+        // they must be, or the first call through them faults.
+        return functions.iter().map(|&(target, ..)| (target, DetourError::Protect(stubs))).collect();
+    }
     for (i, &(target, end, _)) in functions.iter().enumerate() {
         // SAFETY: a whole function of mapped code, by contract; the detour
         // displaces whole instructions with no branch among them and none

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
 use super::cheats::{self, Effect, Kind, Num, Type};
+use super::engine::{self, Live};
 use super::finder::{self, Finder, What};
 use super::memory::{self, Compare, Found, Search};
 use super::prefs::{self, COMBOS, KEYS, SPEEDS};
@@ -52,6 +53,10 @@ const OPENS: &str = "\u{25B8}";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Main,
+    /// A page of the live engine's.
+    Live(Live),
+    /// The pages of `cheats.toml`, and the cash finder.
+    Custom,
     Money,
     Time,
     Cheats(cheats::Page),
@@ -69,8 +74,10 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Page::Main => "Main menu",
-            Page::Money => "Money",
-            Page::Time => "Time",
+            Page::Live(l) => l.title(),
+            Page::Custom => "Custom cheats",
+            Page::Money => "Cash finder",
+            Page::Time => "Game speed & clock",
             Page::Cheats(cheats::Page::Player) => "Player",
             Page::Cheats(cheats::Page::Clothing) => "Clothing",
             Page::Cheats(cheats::Page::Character) => "Character",
@@ -96,6 +103,8 @@ impl Page {
 #[derive(Debug, Clone, PartialEq)]
 enum Id {
     Go(Page),
+    /// A row of a live page: its place and its key.
+    Live(Live, usize, u64),
     Cheat(usize),
     Speed,
     /// A game speed of the Fun page: on at it, off back to 1x.
@@ -198,6 +207,8 @@ pub(super) struct Menu {
     viewer: u64,
     cash: Finder,
     hour: Finder,
+    /// What the live pages' stepping rows are at.
+    local: engine::Local,
 }
 
 impl Default for Menu {
@@ -225,6 +236,7 @@ impl Default for Menu {
             viewer: 0,
             cash: Finder::new(What::Cash),
             hour: Finder::new(What::Hour),
+            local: engine::Local::default(),
         }
     }
 }
@@ -298,6 +310,11 @@ pub fn input(keys: &[u8], pads: &[Pad], anything: bool) -> Taken {
             s.menu.swallow = false;
             s.menu.repeat = None;
             s.menu.drawn = None;
+            // The live engine starts with the menu's first opening: a
+            // run with the menu shut is a run without it.
+            #[cfg(not(test))]
+            engine::start(s.dir.as_deref());
+            engine::menu_open(true);
             draw(s);
         }
         taken.all = s.menu.open || s.menu.swallow;
@@ -405,6 +422,7 @@ fn close(s: &mut State) {
     s.menu.repeat = None;
     s.menu.swallow = true;
     s.menu.drawn = None;
+    engine::menu_open(false);
     overlay::hide_side();
 }
 
@@ -413,10 +431,45 @@ fn items(s: &mut State) -> Vec<Item> {
     let page = s.menu.page();
     match page {
         Page::Main => {
-            let mut out = vec![
-                item("Money", Show::Opens(String::new()), Id::Go(Page::Money), "Find your cash, then set it, add to it or lock it."),
-                item("Time", Show::Opens(String::new()), Id::Go(Page::Time), "Game speed, and the in-game clock: set the hour or freeze it."),
-            ];
+            let mut out: Vec<Item> = if engine::allowed() {
+                Live::MAIN.iter().map(|&l| item(l.title(), Show::Opens(String::new()), Id::Go(Page::Live(l)), l.about())).collect()
+            } else {
+                Vec::new()
+            };
+            out.push(item(Page::Time.title(), Show::Opens(String::new()), Id::Go(Page::Time), "Slow motion to fast forward, and the in-game clock found in memory."));
+            let set_up = s.file.cheats.iter().filter(|c| c.enabled).count();
+            out.push(item(
+                Page::Custom.title(),
+                Show::Opens(format!("{set_up}/{}", s.file.cheats.len())),
+                Id::Go(Page::Custom),
+                "Your own entries from cheats.toml, and the cash finder that needs no addresses.",
+            ));
+            let mods = super::mods();
+            let loaded = mods.iter().filter(|m| m.state == super::ModState::Loaded).count();
+            out.push(item("Mods", Show::Opens(loaded.to_string()), Id::Go(Page::Mods), "The .dll and .asi mods loaded from the mods folders, and where to put them."));
+            out.push(item("Memory tools", Show::Opens(String::new()), Id::Go(Page::Memory), "Search the game's memory for a value, write and freeze it."));
+            out.push(item("Settings", Show::Opens(String::new()), Id::Go(Page::Settings), "Keys, frame-rate cap, upscaler, saving."));
+            out
+        }
+        Page::Live(l) => {
+            let on_line = engine::state_line().1;
+            engine::entries(l, &s.menu.local)
+                .into_iter()
+                .enumerate()
+                .map(|(i, e)| {
+                    let show = match e.show {
+                        engine::Shown::Button => Show::Nothing,
+                        engine::Shown::Toggle(on) => Show::Dot { on, usable: on_line },
+                        engine::Shown::Choice(t) => Show::Choice(t),
+                        engine::Shown::Opens(_, t) => Show::Opens(t),
+                        engine::Shown::Info(t) => Show::Text(t, Tone::Value),
+                    };
+                    item(e.label, show, Id::Live(l, i, e.key), e.about)
+                })
+                .collect()
+        }
+        Page::Custom => {
+            let mut out = vec![item(Page::Money.title(), Show::Opens(String::new()), Id::Go(Page::Money), "Find your cash in memory, then set it, add to it or lock it.")];
             for p in cheats::Page::ALL {
                 let all = s.file.cheats.iter().filter(|c| c.page == p).count();
                 if p == cheats::Page::Misc && all == 0 {
@@ -426,11 +479,6 @@ fn items(s: &mut State) -> Vec<Item> {
                 let label = Page::Cheats(p).title();
                 out.push(item(label, Show::Opens(format!("{set_up}/{all}")), Id::Go(Page::Cheats(p)), format!("{set_up} of {all} entries set up in cheats.toml.")));
             }
-            let mods = super::mods();
-            let loaded = mods.iter().filter(|m| m.state == super::ModState::Loaded).count();
-            out.push(item("Mods", Show::Opens(loaded.to_string()), Id::Go(Page::Mods), "The .dll and .asi mods loaded from the mods folders, and where to put them."));
-            out.push(item("Memory tools", Show::Opens(String::new()), Id::Go(Page::Memory), "Search the game's memory for a value, write and freeze it."));
-            out.push(item("Settings", Show::Opens(String::new()), Id::Go(Page::Settings), "Keys, frame-rate cap, upscaler, saving."));
             out
         }
         Page::Cheats(p) => {
@@ -706,6 +754,10 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
     let by = if dir != 0 { dir } else { 1 };
     match &row.id {
         Id::Go(p) if confirm => s.menu.stack.push(*p),
+        Id::Live(page, index, key) => match engine::run(*page, *index, *key, dir, confirm, &mut s.menu.local) {
+            engine::Done::Note(note) => s.menu.note = note,
+            engine::Done::Open(p) => s.menu.stack.push(Page::Live(p)),
+        },
         Id::Cheat(i) => cheat_row(s, *i, dir, confirm),
         Id::Preset(speed) => {
             let to = if (clock::speed() - speed).abs() < 1e-6 { 1.0 } else { *speed };
@@ -769,6 +821,7 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
         }
         Id::AllOff if confirm => {
             super::all_off(s);
+            engine::all_off(&mut s.menu.local);
             s.prefs.speed = 1.0;
             s.menu.note = "Everything off.".into();
         }
@@ -980,7 +1033,7 @@ fn panel(s: &mut State) -> Panel {
     let top = if at < top { at } else if at >= top + VISIBLE { at + 1 - VISIBLE } else { top };
     let mut rows = vec![
         banner_row(s),
-        row(Band::Title, vec![span(1, page.title(), Tone::Heading), span(COLUMNS - 11, "story mode", Tone::Dim)]),
+        title_row(page),
     ];
     // As many rows as the list has, up to VISIBLE (the viewer's are its
     // bytes).
@@ -1057,11 +1110,22 @@ fn panel(s: &mut State) -> Panel {
     rows.push(row(
         Band::Plain,
         vec![
-            span(1, format!("v{VERSION}  {} open/close  B back", s.prefs.key_name()), Tone::Dim),
+            span(1, format!("v{VERSION}  {} menu  A select  B back", s.prefs.key_name()), Tone::Dim),
             span(COLUMNS.saturating_sub(count.len() as u16 + 1), count, Tone::Dim),
         ],
     ));
     Panel { columns: COLUMNS, rows }
+}
+
+/// The page's name, and on the right where the live engine is: a green
+/// LIVE once it is attached to the game, the menu's story-mode mark before.
+fn title_row(page: Page) -> Row {
+    let (badge, tone) = match engine::state_line() {
+        (_, true) => (format!("{DOT} LIVE"), Tone::Rgb(ON)),
+        _ => ("story mode".to_owned(), Tone::Dim),
+    };
+    let title: String = page.title().chars().take(COLUMNS as usize - 14).collect();
+    row(Band::Title, vec![span(1, title, Tone::Heading), span(COLUMNS - 1 - badge.chars().count() as u16, badge, tone)])
 }
 
 /// The picture at the top: the player's alone, or Chocolate's with the
@@ -1223,11 +1287,18 @@ mod tests {
         // Chocolate's banner, with the name over it.
         assert!(matches!(&p.rows[0].band, Band::Image { image, .. } if image.width == 552));
         assert!(t[1].starts_with("Main menu"));
-        for name in ["Money", "Time", "Player", "Clothing", "Character", "Teleport", "Vehicles", "World & weather", "Weapons", "Fun & glitches", "Mods", "Memory tools", "Settings"] {
+        for name in ["Player & powers", "Money & cash", "Vehicles", "Weapons", "World, time & weather", "Teleport", "Character swap", "Clothing", "Engine status", "Game speed & clock", "Custom cheats", "Mods", "Memory tools", "Settings"] {
             assert!(t.iter().any(|r| r.starts_with(name)), "{name}: {t:?}");
         }
         assert!(!t.iter().any(|r| r.starts_with("Other")), "no misc entries, no page");
-        assert!(t.last().unwrap().ends_with("1/13"), "{t:?}");
+        assert!(t.last().unwrap().ends_with("1/14"), "{t:?}");
+        assert!(t[1].ends_with("story mode"), "no engine in a test: {t:?}");
+        // The cheat file's pages are one page down.
+        s.menu.stack.push(Page::Custom);
+        let t = texts(&panel(&mut s));
+        for name in ["Cash finder", "Player", "Clothing", "Character", "Teleport", "Vehicles", "World & weather", "Weapons", "Fun & glitches"] {
+            assert!(t.iter().any(|r| r.starts_with(name)), "{name}: {t:?}");
+        }
         // Every span fits the panel.
         for r in &p.rows {
             for sp in &r.spans {
@@ -1241,9 +1312,17 @@ mod tests {
         let mut s = test_state();
         s.menu.open = true;
         act_on(&mut s, CONFIRM);
+        assert_eq!(s.menu.page(), Page::Live(Live::Player));
+        // Not started in a test: the page says so, and a press does nothing.
+        let t = texts(&panel(&mut s));
+        assert!(t[2].starts_with("Live engine|"), "{t:?}");
+        act_on(&mut s, CONFIRM);
+        assert!(s.menu.note.is_empty());
+        act_on(&mut s, BACK);
+        s.menu.stack = vec![Page::Custom];
+        act_on(&mut s, CONFIRM);
         assert_eq!(s.menu.page(), Page::Money);
         act_on(&mut s, BACK);
-        act_on(&mut s, DOWN);
         act_on(&mut s, DOWN);
         act_on(&mut s, CONFIRM);
         assert_eq!(s.menu.page(), Page::Cheats(cheats::Page::Player));
@@ -1255,6 +1334,8 @@ mod tests {
         act_on(&mut s, UP);
         let (_, cursor, _) = *s.menu.place(Page::Cheats(cheats::Page::Player));
         assert_eq!(cursor, 8, "wrapped to the last");
+        act_on(&mut s, BACK);
+        assert_eq!(s.menu.page(), Page::Custom);
         act_on(&mut s, BACK);
         assert_eq!(s.menu.page(), Page::Main);
         act_on(&mut s, BACK);
@@ -1281,7 +1362,7 @@ mod tests {
         let mut s = test_state();
         s.file.cheats[0].name = "A very long name of a cheat that goes on and on".into();
         s.menu.stack.push(Page::Cheats(cheats::Page::Player));
-        for page in [Page::Main, Page::Money, Page::Time, Page::Mods, Page::Cheats(cheats::Page::Clothing), Page::Cheats(cheats::Page::Fun), Page::Cheats(cheats::Page::Player), Page::Settings, Page::Memory, Page::Frozen, Page::Viewer] {
+        for page in [Page::Main, Page::Custom, Page::Live(Live::Player), Page::Live(Live::Engine), Page::Money, Page::Time, Page::Mods, Page::Cheats(cheats::Page::Clothing), Page::Cheats(cheats::Page::Fun), Page::Cheats(cheats::Page::Player), Page::Settings, Page::Memory, Page::Frozen, Page::Viewer] {
             s.menu.stack = vec![page];
             let p = panel(&mut s);
             for r in &p.rows {

@@ -26,6 +26,7 @@
 mod banner;
 mod cheats;
 pub(crate) mod clock;
+mod engine;
 mod finder;
 mod memory;
 mod menu;
@@ -40,7 +41,7 @@ pub use menu::{Pad, Taken, input};
 use prefs::Prefs;
 
 /// The menu's version, shown in its footer.
-pub const VERSION: &str = "0.3";
+pub const VERSION: &str = "0.4";
 
 /// An entry of the cheat file as this run has it.
 #[derive(Debug, Clone, Default)]

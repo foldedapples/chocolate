@@ -11,6 +11,8 @@ publish.workspace = true
 larp-core.workspace = true
 larp-gpu.workspace = true
 larp-loader.workspace = true
+# The Chocolate Menu's live engine (third_party/m0-trainer-engine/ORIGIN.md).
+m0-trainer-engine = { path = "../../third_party/m0-trainer-engine" }
 larp-pe.workspace = true
 larp-formats.workspace = true
 larp-game.workspace = true

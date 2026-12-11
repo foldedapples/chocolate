@@ -40,21 +40,38 @@ over it and takes the input while it is open.
 
 ## Pages
 
-| Page | What is on it | Works without the game's addresses? |
-|---|---|---|
-| Money | find your cash, then set it, add $10,000 to $10,000,000, max it or lock it ([below](#money-and-time)) | yes: found by a search |
-| Time | **Game speed** (0.1x to 4x); find the clock, then set the hour, jump to sunrise / noon / sunset / midnight or freeze time | yes: found by a search |
-| Player | cheats from `cheats.toml` (`page = "player"`) | no: entries are placeholders |
-| Clothing | cheats (`page = "clothing"`): top, legs, shoes, hat, glasses, outfit preset, random outfit, clean clothes | no |
-| Character | cheats (`page = "character"`): switch to Lucia or Jason, character model (custom characters), hair, hair colour, facial hair | no |
-| Teleport | cheats (`page = "teleport"`): to the waypoint, forward, up, save and load a position | no |
-| Vehicles | cheats (`page = "vehicle"`): god mode, repair, flip, boost, spawn a car / bike / helicopter... | no |
-| World & weather | cheats (`page = "world"`) | no |
-| Weapons | cheats (`page = "weapons"`) | no |
-| Fun & glitches | bullet time (0.25x), super slow motion (0.1x), fast forward (2x), turbo world (4x); then cheats (`page = "fun"`): moon gravity, no clip, flying cars, explosive punches, riot mode... | the game speeds: yes |
-| Mods | every `.dll` / `.asi` mod the `mods` folders loaded (or that failed, with Windows' error), and the folders to put mods in | yes |
-| Memory tools | search, narrow, write, freeze, view the game's memory | yes |
-| Settings | open key, pad combination, side, frame-rate cap, upscaler, performance panel, save / load, reload the cheat file, turn everything off | yes |
+From 0.4 the menu's main pages are **live**: they are driven by the trainer engine of
+[M0 Mod Menu](https://github.com/AntiDajjal/m0-mod-menu) (by Moiz Chouhan, GPL-3.0-or-later),
+built into Chocolate from `third_party/m0-trainer-engine`. The engine carries the addresses of
+game build **1.0.2.1**, checks the loaded game against them, and runs each action on the game's
+own main thread. Nothing needs filling in.
+
+The engine starts the first time you open the menu. The title line shows a green `● LIVE` once
+it is attached; before that (still loading, or another game build) the live rows say so and do
+nothing. **Engine status** says which.
+
+| Page | What is on it |
+|---|---|
+| Player & powers | god mode, heal, refill cores, never wanted, wanted level 0 to 6, clear bounty, infinite stamina, super jump / run / swim, no ragdoll, seatbelt, invisible, ignored by everyone, never drown, max stats, clean up |
+| Money & cash | add $1,000 to $10,000,000 of story-mode cash to your pocket, wallet or safe; unlock the cash caps |
+| Vehicles | spawn any vehicle by class; repair, god mode, auto repair, infinite fuel, max upgrades, wash, flip, rainbow paint, delete |
+| Weapons | give any weapon by kind; infinite ammo, no reload, one-hit kill, explosive / fire ammo, explosive melee, no wear, refill, remove all |
+| World, time & weather | hour, freeze the clock, weather and its lock, gravity, traffic, pedestrians |
+| Teleport | to the map waypoint, or to a named place by group |
+| Character swap | play Lucia or Jason as another story character, step looks, trade places |
+| Clothing | random outfit, step each of six wardrobe slots, clean clothes |
+| Engine status | attached or not, the game image, ticks, catalog sizes |
+| Game speed & clock | **game speed** (0.1x to 4x), and the clock found by a memory search ([below](#money-and-time)) |
+| Custom cheats | the cash finder, and your own entries from `cheats.toml` by page (Player, Clothing, Character, Teleport, Vehicles, World & weather, Weapons, Fun & glitches). As shipped these entries are placeholders. |
+| Mods | every `.dll` / `.asi` mod the `mods` folders loaded (or that failed, with Windows' error), and the folders to put mods in |
+| Memory tools | search, narrow, write, freeze, view the game's memory |
+| Settings | open key, pad combination, side, frame-rate cap, upscaler, performance panel, save / load, reload the cheat file, turn everything off |
+
+**Not run in the game yet.** The live pages are type-checked and their menu logic is tested, but
+nobody has yet opened them in GTA VI under Chocolate. If the engine does not attach, Engine
+status shows its reason; `LARP_NO_MENU_ENGINE=1` keeps it from starting at all. The engine's
+files are written to a `menu-engine` folder beside `settings.ini`. The pictures on this page
+are of menu 0.3 and show the older layout.
 
 Each row shows its state on the right: a green dot is on, a red dot off, a grey one not set up;
 `< value >` changes with Left / Right; `[value]` is typed after Enter; `▸` opens a page. The

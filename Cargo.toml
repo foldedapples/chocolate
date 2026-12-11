@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*"]
+# Vendored as it is upstream; built as a dependency, not a member, so its own
+# tests and lints stay its own (third_party/m0-trainer-engine/ORIGIN.md).
+exclude = ["third_party"]
 
 [workspace.package]
 version = "0.1.0"

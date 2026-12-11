@@ -30,6 +30,7 @@ is from or endorsed by Microsoft.
 |---|---|---|
 | D3D12MA built without the constexpr mutex constructor | tyr0nsur/Darner `3ff9641` | trustno1-coder |
 | Chocolate Menu (F11 trainer for story mode) | Chocolate | foldedapples |
+| Chocolate Menu's live pages: the trainer engine in `third_party/m0-trainer-engine` (source and address tables unchanged; `ORIGIN.md` there) | AntiDajjal/m0-mod-menu `de9cd0e` (v1.7.5), GPL-3.0-or-later | Moiz Chouhan |
 | Series S by default on cards of 8.5 GB or less | VODKA's launcher default; LarpCity's own figures (2-12 fps on 8 GB as Series X) | foldedapples |
 | Release builds with fat LTO, one codegen unit | skuza-oss/vodka `scripts/build-release.ps1` | skuza-oss |
 | RT replacement shaders: counters only in diagnostics, procedural primitives skipped | skuza-oss/vodka `d582f18`, `c446437` | skuza-oss |

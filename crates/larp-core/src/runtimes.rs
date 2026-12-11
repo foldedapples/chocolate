@@ -378,7 +378,8 @@ mod tests {
     /// same SHA-256, and nothing else.
     #[test]
     fn the_table_is_the_manifests() {
-        let json = include_str!("../../../packaging/windows/bin/runtimes.json");
+        // A Windows checkout may have CRLF line ends.
+        let json = include_str!("../../../packaging/windows/bin/runtimes.json").replace('\r', "");
         let mut files = 0;
         for c in COMPONENTS {
             assert!(json.contains(&format!("\"id\": \"{}\"", c.id)), "{}", c.id);

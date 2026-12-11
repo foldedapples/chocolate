@@ -1,7 +1,8 @@
 # Chocolate Menu
 
 Chocolate Menu is an in-game trainer for **single-player story mode**, drawn by Chocolate's own
-overlay at the side of the screen. It is closed until you open it.
+overlay at the side of the screen, with a chocolate bar under its name. It is closed until you
+open it.
 
 ![Chocolate Menu's main page](images/chocolate-menu/main.png)
 
@@ -34,10 +35,13 @@ over it and takes the input while it is open.
 
 | Page | What is on it | Works without the game's addresses? |
 |---|---|---|
+| Money | find your cash, then set it, add $10,000 to $10,000,000, max it or lock it ([below](#money-and-time)) | yes: found by a search |
+| Time | **Game speed** (0.1x to 4x); find the clock, then set the hour, jump to sunrise / noon / sunset / midnight or freeze time | yes: found by a search |
 | Player | cheats from `cheats.toml` (`page = "player"`) | no: entries are placeholders |
-| Vehicle | cheats (`page = "vehicle"`) | no |
-| World & Time | **Game speed** (0.1x to 4x), then cheats (`page = "world"`) | game speed: yes |
+| Vehicles | cheats (`page = "vehicle"`): god mode, repair, flip, boost, spawn a car / bike / helicopter... | no |
+| World & weather | cheats (`page = "world"`) | no |
 | Weapons | cheats (`page = "weapons"`) | no |
+| Fun & glitches | bullet time (0.25x), super slow motion (0.1x), fast forward (2x), turbo world (4x); then cheats (`page = "fun"`): moon gravity, no clip, flying cars, explosive punches, riot mode... | the game speeds: yes |
 | Memory tools | search, narrow, write, freeze, view the game's memory | yes |
 | Settings | open key, pad combination, side, frame-rate cap, upscaler, performance panel, save / load, reload the cheat file, turn everything off | yes |
 
@@ -60,9 +64,33 @@ in, to show what that looks like. As shipped, every entry is a placeholder, show
 The pictures are drawn by the overlay's own code over an abstract background (no game
 picture): `tools/menu-preview/compose.py` says how to make them again.
 
+### Money and Time
+
+These two pages need nothing in `cheats.toml`: they find the number in the game's memory with
+your help, the same way the memory tools do, in a few steps.
+
+**Money**
+
+1. Type your cash exactly as the game shows it in **Cash the game shows** (Enter, digits, Enter).
+2. Select **Find my cash**. Many places will hold that number at first.
+3. Spend or pick up some money in the game. Type the new amount, and select **Narrow to the new
+   number**. Repeat until at most 8 places are left (usually two or three rounds).
+4. The page then shows **Cash** (type any amount), **+ $10,000** up to **+ $10,000,000**,
+   **Max cash** ($2,147,483,647) and **Lock cash** (spend all you like, it does not go down).
+
+**Time** works the same way with the hour of the in-game clock (0 to 23): search, wait for the
+next in-game hour, type it and narrow. Then **Hour** turns the clock with Left / Right, the
+presets jump to sunrise, noon, sunset or midnight, and **Freeze time** holds the hour.
+
+What is found is kept until the game ends; the game places these numbers somewhere new each
+start, so each run needs a new search. Locks show on the Frozen addresses page as "Cash lock" and
+"Clock lock" and go with "Turn everything off". If a search finds nothing, the game keeps the
+number in a form a plain search cannot see (scrambled, or as a float); that is not known until it
+has been tried with the game.
+
 ### Game speed
 
-World & Time > Game speed makes the game's clocks run faster or slower. Chocolate answers the
+Time > Game speed (and the Fun & glitches page's speeds) makes the game's clocks run faster or slower. Chocolate answers the
 game's clock imports (`QueryPerformanceCounter`, `GetTickCount(64)`, the interrupt-time queries,
 `timeGetTime`); after the first change each clock runs at the chosen rate from the time it had,
 so no clock goes back. Waits (`Sleep`) stay in real time, and a game that reads the processor's

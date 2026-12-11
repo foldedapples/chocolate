@@ -1,7 +1,9 @@
 # Chocolate Menu cheat definitions (story mode, offline only).
 #
 # The menu (F11, or RB + d-pad left on a pad) lists the entries below on its
-# Player, Vehicle, World & Time and Weapons pages. This file was written with
+# Player, Vehicles, World & weather, Weapons and Fun & glitches pages. (Its
+# Money and Time pages need no entries here: they find your cash and the
+# clock by searching the game's memory.) This file was written with
 # the menu's defaults the first time it ran; it is yours to edit, and
 # "Reload cheat file" on the menu's Settings page reads it again.
 #
@@ -158,6 +160,51 @@ page = "vehicle"
 kind = "button"
 enabled = false
 
+[[cheat]]
+id = "vehicle.flip"
+name = "Flip vehicle upright"
+page = "vehicle"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "vehicle.indestructible_tyres"
+name = "Bulletproof tyres"
+page = "vehicle"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "vehicle.drive_on_water"
+name = "Drive on water"
+page = "vehicle"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "vehicle.spawn_sports"
+name = "Spawn a sports car"
+about = "Needs a call into the game's functions."
+page = "vehicle"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "vehicle.spawn_bike"
+name = "Spawn a motorbike"
+about = "Needs a call into the game's functions."
+page = "vehicle"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "vehicle.spawn_helicopter"
+name = "Spawn a helicopter"
+about = "Needs a call into the game's functions."
+page = "vehicle"
+kind = "button"
+enabled = false
+
 # ---- World & Time ----------------------------------------------------
 
 [[cheat]]
@@ -202,4 +249,74 @@ id = "weapons.give_all"
 name = "Give all weapons"
 page = "weapons"
 kind = "button"
+enabled = false
+
+# ---- Fun & glitches ----------------------------------------------------
+# The page also has game speeds of its own (bullet time, fast forward).
+
+[[cheat]]
+id = "fun.low_gravity"
+name = "Moon gravity"
+about = "Everything falls slowly."
+page = "fun"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "fun.super_run"
+name = "Super run"
+page = "fun"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "fun.no_clip"
+name = "No clip"
+about = "Walk and fly through walls."
+page = "fun"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "fun.invisible"
+name = "Invisible"
+page = "fun"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "fun.explosive_ammo"
+name = "Explosive ammo"
+page = "fun"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "fun.explosive_punches"
+name = "Explosive punches"
+page = "fun"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "fun.flying_cars"
+name = "Flying cars"
+page = "fun"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "fun.ignored_by_everyone"
+name = "Ignored by everyone"
+about = "No one reacts to you."
+page = "fun"
+kind = "toggle"
+enabled = false
+
+[[cheat]]
+id = "fun.riot"
+name = "Riot mode"
+about = "Everyone on the street fights."
+page = "fun"
+kind = "toggle"
 enabled = false

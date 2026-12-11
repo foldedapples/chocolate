@@ -33,11 +33,12 @@ pub enum Page {
     Vehicle,
     World,
     Weapons,
+    Fun,
     Misc,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [Page::Player, Page::Vehicle, Page::World, Page::Weapons, Page::Misc];
+    pub const ALL: [Page; 6] = [Page::Player, Page::Vehicle, Page::World, Page::Weapons, Page::Fun, Page::Misc];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -45,6 +46,7 @@ impl Page {
             Page::Vehicle => "vehicle",
             Page::World => "world",
             Page::Weapons => "weapons",
+            Page::Fun => "fun",
             Page::Misc => "misc",
         }
     }
@@ -674,7 +676,7 @@ mod tests {
         assert!(!f.cheats.is_empty());
         // Every entry of the template waits for the game's addresses.
         assert!(f.cheats.iter().all(|c| !c.enabled && c.effect == Effect::None));
-        for page in [Page::Player, Page::Vehicle, Page::World, Page::Weapons] {
+        for page in [Page::Player, Page::Vehicle, Page::World, Page::Weapons, Page::Fun] {
             assert!(f.cheats.iter().any(|c| c.page == page), "{page:?}");
         }
         // Nothing of online play.

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
 use super::cheats::{self, Effect, Kind, Num, Type};
+use super::finder::{self, Finder, What};
 use super::memory::{self, Compare, Found, Search};
 use super::prefs::{self, COMBOS, KEYS, SPEEDS};
 use super::{State, VERSION, clock, state};
@@ -43,12 +44,19 @@ const CHOCOLATE: [u8; 3] = [214, 160, 112];
 const ON: [u8; 3] = [86, 214, 120];
 const OFF: [u8; 3] = [222, 82, 82];
 const UNUSABLE: [u8; 3] = [84, 90, 102];
+/// The bar under the menu's name: squares of chocolate, foil at its end.
+const SQUARE_LIGHT: [u8; 3] = [150, 86, 46];
+const SQUARE_DARK: [u8; 3] = [112, 58, 28];
+const GROOVE: [u8; 3] = [66, 33, 15];
+const FOIL: [u8; 3] = [196, 198, 208];
 const DOT: &str = "\u{25CF}";
 const OPENS: &str = "\u{25B8}";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
     Main,
+    Money,
+    Time,
     Cheats(cheats::Page),
     Memory,
     Results,
@@ -63,9 +71,12 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Page::Main => "Main menu",
+            Page::Money => "Money",
+            Page::Time => "Time",
             Page::Cheats(cheats::Page::Player) => "Player",
-            Page::Cheats(cheats::Page::Vehicle) => "Vehicle",
-            Page::Cheats(cheats::Page::World) => "World & Time",
+            Page::Cheats(cheats::Page::Vehicle) => "Vehicles",
+            Page::Cheats(cheats::Page::World) => "World & weather",
+            Page::Cheats(cheats::Page::Fun) => "Fun & glitches",
             Page::Cheats(cheats::Page::Weapons) => "Weapons",
             Page::Cheats(cheats::Page::Misc) => "Other",
             Page::Memory => "Memory tools",
@@ -85,6 +96,17 @@ enum Id {
     Go(Page),
     Cheat(usize),
     Speed,
+    /// A game speed of the Fun page: on at it, off back to 1x.
+    Preset(f64),
+    /// The finders' rows ([`finder`]).
+    FindValue(What),
+    FindSearch(What),
+    FindSet(What),
+    FindTo(What, i64),
+    FindAdd(What, i64),
+    FindHour,
+    FindLock(What),
+    FindClear(What),
     OpenKey,
     Combo,
     Side,
@@ -172,6 +194,8 @@ pub(super) struct Menu {
     search: Option<Search>,
     address: u64,
     viewer: u64,
+    cash: Finder,
+    hour: Finder,
 }
 
 impl Default for Menu {
@@ -197,6 +221,8 @@ impl Default for Menu {
             search: None,
             address: 0,
             viewer: 0,
+            cash: Finder::new(What::Cash),
+            hour: Finder::new(What::Hour),
         }
     }
 }
@@ -216,6 +242,13 @@ impl Menu {
 
     fn scan_ty(&self) -> Type {
         Type::NUMBERS[self.scan_type]
+    }
+
+    fn finder(&mut self, what: What) -> &mut Finder {
+        match what {
+            What::Cash => &mut self.cash,
+            What::Hour => &mut self.hour,
+        }
     }
 }
 
@@ -378,7 +411,10 @@ fn items(s: &mut State) -> Vec<Item> {
     let page = s.menu.page();
     match page {
         Page::Main => {
-            let mut out = Vec::new();
+            let mut out = vec![
+                item("Money", Show::Opens(String::new()), Id::Go(Page::Money), "Find your cash, then set it, add to it or lock it."),
+                item("Time", Show::Opens(String::new()), Id::Go(Page::Time), "Game speed, and the in-game clock: set the hour or freeze it."),
+            ];
             for p in cheats::Page::ALL {
                 let all = s.file.cheats.iter().filter(|c| c.page == p).count();
                 if p == cheats::Page::Misc && all == 0 {
@@ -394,14 +430,11 @@ fn items(s: &mut State) -> Vec<Item> {
         }
         Page::Cheats(p) => {
             let mut out = Vec::new();
-            if p == cheats::Page::World {
-                let speed = clock::speed();
-                let about = if clock::called() {
-                    "How fast the game's clocks run. Waits stay in real time."
-                } else {
-                    "How fast the game's clocks run. The game has not read them yet."
-                };
-                out.push(item("Game speed", Show::Choice(format!("{}x", prefs::format_speed(speed))), Id::Speed, about));
+            if p == cheats::Page::Fun {
+                for (name, speed, about) in FUN_SPEEDS {
+                    let on = (clock::speed() - speed).abs() < 1e-6;
+                    out.push(item(name, Show::Dot { on, usable: true }, Id::Preset(speed), about));
+                }
             }
             for i in 0..s.file.cheats.len() {
                 if s.file.cheats[i].page != p {
@@ -412,6 +445,12 @@ fn items(s: &mut State) -> Vec<Item> {
             if out.is_empty() {
                 out.push(item("Nothing here in cheats.toml", Show::Nothing, Id::Info, "Add entries with this page to cheats.toml."));
             }
+            out
+        }
+        Page::Money => finder_items(s, What::Cash),
+        Page::Time => {
+            let mut out = vec![speed_item()];
+            out.extend(finder_items(s, What::Hour));
             out
         }
         Page::Memory => {
@@ -662,6 +701,41 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
     match &row.id {
         Id::Go(p) if confirm => s.menu.stack.push(*p),
         Id::Cheat(i) => cheat_row(s, *i, dir, confirm),
+        Id::Preset(speed) => {
+            let to = if (clock::speed() - speed).abs() < 1e-6 { 1.0 } else { *speed };
+            clock::set_speed(to);
+            s.prefs.speed = to;
+            s.menu.note = format!("Game speed {}x.", prefs::format_speed(to));
+        }
+        Id::FindValue(w) if confirm => {
+            let text = s.menu.finder(*w).text.clone();
+            s.menu.edit = Some(Edit { id: row.id.clone(), text, hex: false });
+        }
+        Id::FindValue(w) => {
+            let f = s.menu.finder(*w);
+            let (lo, hi) = w.bounds();
+            let n = f.typed().unwrap_or(lo).saturating_add(i64::from(dir)).clamp(lo, hi);
+            f.text = n.to_string();
+        }
+        Id::FindSearch(w) if confirm => s.menu.note = s.menu.finder(*w).search(),
+        Id::FindSet(w) if confirm => {
+            let text = s.menu.finder(*w).now().map_or(String::new(), |n| n.to_string());
+            s.menu.edit = Some(Edit { id: row.id.clone(), text, hex: false });
+        }
+        Id::FindTo(w, n) if confirm => s.menu.note = s.menu.finder(*w).set(*n),
+        Id::FindAdd(w, n) if confirm => s.menu.note = s.menu.finder(*w).add(*n),
+        Id::FindHour => {
+            let f = s.menu.finder(What::Hour);
+            s.menu.note = match f.now() {
+                Some(now) => f.set((now + i64::from(by)).rem_euclid(24)),
+                None => "Find the hour first.".into(),
+            };
+        }
+        Id::FindLock(w) => s.menu.note = s.menu.finder(*w).toggle_lock(),
+        Id::FindClear(w) if confirm => {
+            s.menu.finder(*w).clear();
+            s.menu.note = "Cleared: type the number the game shows and search.".into();
+        }
         Id::Speed => {
             let now = clock::speed();
             let at = SPEEDS.iter().position(|&v| (v - now).abs() < 1e-6).unwrap_or(4);
@@ -796,6 +870,17 @@ fn cheat_row(s: &mut State, i: usize, dir: i32, confirm: bool) {
 fn commit(s: &mut State, edit: &Edit) {
     match edit.id {
         Id::ScanValue => s.menu.scan_text = edit.text.clone(),
+        Id::FindValue(w) => s.menu.finder(w).text = edit.text.clone(),
+        Id::FindSet(w) => {
+            let n = number(&edit.text).map(|n| match n {
+                Num::Int(i) => i,
+                Num::Float(f) => f as i64,
+            });
+            s.menu.note = match n {
+                Some(n) => s.menu.finder(w).set(n),
+                None => "Not a number.".into(),
+            };
+        }
         Id::ViewAt => match u64::from_str_radix(edit.text.trim(), 16) {
             Ok(a) => s.menu.viewer = a & !7,
             Err(_) => s.menu.note = "Not an address (hex digits).".into(),
@@ -838,6 +923,11 @@ fn start_search(s: &mut State, compare: Option<Compare>) {
 
 /// A finished search's result, taken.
 fn collect_search(s: &mut State) {
+    for what in [What::Cash, What::Hour] {
+        if let Some(note) = s.menu.finder(what).collect() {
+            s.menu.note = note;
+        }
+    }
     let done = s.menu.search.as_ref().is_some_and(|x| !x.progress.running.load(std::sync::atomic::Ordering::Acquire));
     if !done {
         return;
@@ -884,6 +974,8 @@ fn panel(s: &mut State) -> Panel {
     let top = if at < top { at } else if at >= top + VISIBLE { at + 1 - VISIBLE } else { top };
     let mut rows = vec![
         row(Band::Head, vec![span(1, "Chocolate", Tone::Rgb(CHOCOLATE)), span(20, "MENU", Tone::Heading)]),
+        chocolate_bar(SQUARE_LIGHT),
+        chocolate_bar(SQUARE_DARK),
         row(Band::Title, vec![span(1, page.title(), Tone::Heading), span(COLUMNS - 11, "story mode", Tone::Dim)]),
     ];
     // As many rows as the list has, up to VISIBLE (the viewer's are its
@@ -968,6 +1060,96 @@ fn panel(s: &mut State) -> Panel {
     Panel { columns: COLUMNS, rows }
 }
 
+/// One row of the chocolate bar under the menu's name: seven squares
+/// with grooves between them, then the foil it is unwrapped from.
+fn chocolate_bar(square: [u8; 3]) -> Row {
+    const SQUARES: u16 = 7;
+    const FOIL_PART: u16 = 9_000;
+    const GROOVE_PART: u16 = 900;
+    let each = (u16::MAX - FOIL_PART) / SQUARES;
+    let mut parts = Vec::new();
+    for _ in 0..SQUARES {
+        parts.push((each - GROOVE_PART, square));
+        parts.push((GROOVE_PART, GROOVE));
+    }
+    parts.push((FOIL_PART, FOIL));
+    row(Band::Meter { parts, mark: None, thick: 5 }, Vec::new())
+}
+
+/// The Time page's game speed.
+fn speed_item() -> Item {
+    let about = if clock::called() {
+        "How fast the game's clocks run: slow motion to fast forward. Waits stay in real time."
+    } else {
+        "How fast the game's clocks run. The game has not read them yet."
+    };
+    item("Game speed", Show::Choice(format!("{}x", prefs::format_speed(clock::speed()))), Id::Speed, about)
+}
+
+/// The Fun page's game speeds: name, speed, what it says.
+const FUN_SPEEDS: [(&str, f64, &str); 4] = [
+    ("Bullet time (0.25x)", 0.25, "Everything slows down. Select again for normal speed."),
+    ("Super slow motion (0.1x)", 0.1, "Almost frozen. Select again for normal speed."),
+    ("Fast forward (2x)", 2.0, "Everything runs twice as fast. Select again for normal speed."),
+    ("Turbo world (4x)", 4.0, "Four times as fast: chaos. Select again for normal speed."),
+];
+
+/// The rows of a finder's page (Money, or Time's clock).
+fn finder_items(s: &mut State, what: What) -> Vec<Item> {
+    let f = s.menu.finder(what);
+    let mut out = Vec::new();
+    let (value_label, value_about) = match what {
+        What::Cash => ("Cash the game shows", "Enter, type your cash exactly as the game shows it, Enter."),
+        What::Hour => ("Hour the game shows", "Enter, type the clock's hour (0 to 23, 24-hour), Enter."),
+    };
+    out.push(item(value_label, Show::Entry(f.text.clone()), Id::FindValue(what), value_about));
+    let places = f.places();
+    if f.running() {
+        out.push(item("Searching...", Show::Text(format!("{}%", f.percent()), Tone::Later), Id::Info, "The game keeps running meanwhile."));
+    } else {
+        match f.hits() {
+            None | Some(0) => {
+                let label = match what {
+                    What::Cash => "Find my cash",
+                    What::Hour => "Find the clock",
+                };
+                out.push(item(label, Show::Nothing, Id::FindSearch(what), "Searches the game's memory for the number typed above."));
+            }
+            Some(n) if places.is_none() => {
+                out.push(item("Narrow to the new number", Show::Text(format!("{} left", finder::grouped(n as i64)), Tone::Value), Id::FindSearch(what), finder::advice(what, n)));
+            }
+            Some(_) => {}
+        }
+    }
+    if let Some(places) = &places {
+        let now = f.now();
+        let locked = f.locked();
+        match what {
+            What::Cash => {
+                let shown = now.map_or("?".into(), |n| format!("${}", finder::grouped(n)));
+                out.push(item("Cash", Show::Entry(shown), Id::FindSet(what), format!("Found at {} place{}. Enter to type an amount.", places.len(), if places.len() == 1 { "" } else { "s" })));
+                for (label, n) in [("+ $10,000", 10_000), ("+ $100,000", 100_000), ("+ $1,000,000", 1_000_000), ("+ $10,000,000", 10_000_000)] {
+                    out.push(item(label, Show::Nothing, Id::FindAdd(what, n), "Added to your cash now."));
+                }
+                out.push(item("Max cash", Show::Nothing, Id::FindTo(what, i64::from(i32::MAX)), "$2,147,483,647: the most it holds."));
+                out.push(item("Lock cash", Show::Dot { on: locked, usable: true }, Id::FindLock(what), "Spend all you like: the cash stays where it is."));
+            }
+            What::Hour => {
+                let shown = now.map_or("?".into(), |n| format!("{n:02}:00"));
+                out.push(item("Hour", Show::Choice(shown), Id::FindHour, "Left and Right turn the clock an hour."));
+                for (label, n) in [("Sunrise (06:00)", 6), ("Noon (12:00)", 12), ("Sunset (19:00)", 19), ("Midnight (00:00)", 0)] {
+                    out.push(item(label, Show::Nothing, Id::FindTo(what, n), ""));
+                }
+                out.push(item("Freeze time", Show::Dot { on: locked, usable: true }, Id::FindLock(what), "The clock stays at this hour."));
+            }
+        }
+    }
+    if f.found.is_some() && !f.running() {
+        out.push(item("Start over", Show::Nothing, Id::FindClear(what), "Forgets what was found (each game start needs a new search)."));
+    }
+    out
+}
+
 /// A row of the viewer: the address, eight bytes, and them as text.
 fn hex_row(at: u64) -> Row {
     let mut b = [0u8; 8];
@@ -1013,12 +1195,14 @@ mod tests {
         let p = panel(&mut s);
         let t = texts(&p);
         assert_eq!(t[0], "Chocolate|MENU");
-        assert!(t[1].starts_with("Main menu"));
-        for name in ["Player", "Vehicle", "World & Time", "Weapons", "Memory tools", "Settings"] {
+        // The chocolate bar: two rows of squares, no text.
+        assert!(matches!(p.rows[1].band, Band::Meter { .. }) && matches!(p.rows[2].band, Band::Meter { .. }));
+        assert!(t[3].starts_with("Main menu"));
+        for name in ["Money", "Time", "Player", "Vehicles", "World & weather", "Weapons", "Fun & glitches", "Memory tools", "Settings"] {
             assert!(t.iter().any(|r| r.starts_with(name)), "{name}: {t:?}");
         }
         assert!(!t.iter().any(|r| r.starts_with("Other")), "no misc entries, no page");
-        assert!(t.last().unwrap().ends_with("1/6"), "{t:?}");
+        assert!(t.last().unwrap().ends_with("1/9"), "{t:?}");
         // Every span fits the panel.
         for r in &p.rows {
             for sp in &r.spans {
@@ -1031,6 +1215,11 @@ mod tests {
     fn moving_opening_and_going_back() {
         let mut s = test_state();
         s.menu.open = true;
+        act_on(&mut s, CONFIRM);
+        assert_eq!(s.menu.page(), Page::Money);
+        act_on(&mut s, BACK);
+        act_on(&mut s, DOWN);
+        act_on(&mut s, DOWN);
         act_on(&mut s, CONFIRM);
         assert_eq!(s.menu.page(), Page::Cheats(cheats::Page::Player));
         let t = texts(&panel(&mut s));
@@ -1050,9 +1239,9 @@ mod tests {
     #[test]
     fn world_page_sets_game_speed_and_settings_change() {
         let mut s = test_state();
-        s.menu.stack.push(Page::Cheats(cheats::Page::World));
+        s.menu.stack.push(Page::Time);
         let t = texts(&panel(&mut s));
-        assert!(t[2].starts_with("Game speed|"), "{t:?}");
+        assert!(t[4].starts_with("Game speed|"), "{t:?}");
         s.menu.stack = vec![Page::Settings];
         act_on(&mut s, RIGHT);
         assert_eq!(s.prefs.key_name(), "F12");
@@ -1067,7 +1256,7 @@ mod tests {
         let mut s = test_state();
         s.file.cheats[0].name = "A very long name of a cheat that goes on and on".into();
         s.menu.stack.push(Page::Cheats(cheats::Page::Player));
-        for page in [Page::Main, Page::Cheats(cheats::Page::Player), Page::Settings, Page::Memory, Page::Frozen, Page::Viewer] {
+        for page in [Page::Main, Page::Money, Page::Time, Page::Cheats(cheats::Page::Fun), Page::Cheats(cheats::Page::Player), Page::Settings, Page::Memory, Page::Frozen, Page::Viewer] {
             s.menu.stack = vec![page];
             let p = panel(&mut s);
             for r in &p.rows {
@@ -1082,6 +1271,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn money_and_time_pages_find_before_they_set() {
+        let mut s = test_state();
+        s.menu.stack = vec![Page::Money];
+        let t = texts(&panel(&mut s));
+        assert!(t[4].starts_with("Cash the game shows|"), "{t:?}");
+        assert!(t[5].starts_with("Find my cash"), "{t:?}");
+        assert!(!t.iter().any(|r| r.starts_with("Max cash")), "nothing to set before it is found");
+        // Found at two places: the setting rows appear.
+        s.menu.cash.found = Some(Found { ty: Some(Type::I32), hits: vec![(0x1000, Num::Int(5)), (0x2000, Num::Int(5))], capped: false, scans: 2 });
+        let t = texts(&panel(&mut s));
+        for name in ["Cash|", "+ $1,000,000", "Max cash", "Lock cash|", "Start over"] {
+            assert!(t.iter().any(|r| r.starts_with(name)), "{name}: {t:?}");
+        }
+        // Too many places: narrow first.
+        s.menu.cash.found = Some(Found { ty: Some(Type::I32), hits: vec![(0x1000, Num::Int(5)); 40], capped: false, scans: 1 });
+        let t = texts(&panel(&mut s));
+        assert!(t.iter().any(|r| r.starts_with("Narrow to the new number|40 left")), "{t:?}");
+        // Fun page: a game speed is on, then off again.
+        let _rate = clock::TEST_RATE.lock().unwrap_or_else(|e| e.into_inner());
+        s.menu.stack = vec![Page::Cheats(cheats::Page::Fun)];
+        act_on(&mut s, CONFIRM);
+        assert_eq!(clock::speed(), 0.25);
+        act_on(&mut s, CONFIRM);
+        assert_eq!(clock::speed(), 1.0);
     }
 
     #[test]
@@ -1158,7 +1374,7 @@ mod tests {
             ("main", Page::Main, 0, ""),
             ("player", Page::Cheats(cheats::Page::Player), 4, ""),
             ("vehicle", Page::Cheats(cheats::Page::Vehicle), 1, "Repair vehicle: done."),
-            ("world-time", Page::Cheats(cheats::Page::World), 0, "Game speed 0.5x."),
+            ("world-time", Page::Time, 0, "Game speed 0.5x."),
             ("weapons", Page::Cheats(cheats::Page::Weapons), 0, ""),
             ("settings", Page::Settings, 3, ""),
             ("memory", Page::Memory, 3, ""),

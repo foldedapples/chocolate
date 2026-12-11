@@ -6,7 +6,11 @@
 //! no pad or keyboard input.
 //!
 //! What it does without knowing the game:
-//! - game speed: the title's clocks run faster or slower ([`clock`]);
+//! - game speed: the title's clocks run faster or slower ([`clock`]),
+//!   also as the Fun page's bullet time and fast forward;
+//! - the Money and Time pages: the cash and the in-game hour, found by a
+//!   guided search the player narrows, then set, added to or locked
+//!   ([`finder`]);
 //! - the layer's frame-rate cap and upscaler (through the settings file,
 //!   as the F10 menu sets them) and its performance panel (F9's);
 //! - a memory tool over the title's memory: search for a value and narrow
@@ -15,12 +19,13 @@
 //! - its own settings saved and loaded (`chocolate-menu.toml`, [`prefs`]).
 //!
 //! What needs the game: every cheat of the Player, Vehicle, World and
-//! Weapons pages comes from `cheats.toml` ([`cheats`]), written beside the
+//! Weapons and Fun pages comes from `cheats.toml` ([`cheats`]), written beside the
 //! layer's settings file with placeholder entries the first time the menu
 //! runs. Online play is not a part of it: nothing here talks to a network.
 
 mod cheats;
 pub(crate) mod clock;
+mod finder;
 mod memory;
 mod menu;
 mod prefs;
@@ -34,7 +39,7 @@ pub use menu::{Pad, Taken, input};
 use prefs::Prefs;
 
 /// The menu's version, shown in its footer.
-pub const VERSION: &str = "0.1";
+pub const VERSION: &str = "0.2";
 
 /// An entry of the cheat file as this run has it.
 #[derive(Debug, Clone, Default)]

@@ -6,8 +6,8 @@
 //!
 //! A blob's name is a hash of the host description, which follows from the
 //! title pipeline's key only for one build of everything between them: the
-//! executable (translator, root signatures, the host's description of the
-//! state), the translation's settings ([`translation_settings`]), the
+//! code that describes it (the translator, root signatures, the host's
+//! description of the state: [`description_sources`]), the translation's settings ([`translation_settings`]), the
 //! shader replacements, the driver, the static samplers' places
 //! (`super::samplers`), the host's D3D12 runtime and the environment's
 //! switches. The file holds a hash of all of them ([`Parts`]); a file of
@@ -398,11 +398,12 @@ fn to_hex(bytes: &[u8; 16]) -> String {
 struct Parts {
     /// The blobs' folder (adapter, driver and PIX mode, or vkd3d-proton's host).
     dir: Vec<u8>,
-    /// The executable's hash: the translator, the host's description of a
-    /// pipeline and every other compiled part.
-    exe: [u8; 32],
+    /// The code a description follows from ([`description_sources`]): the
+    /// translator, the host's description of a pipeline and the crates
+    /// under them, not the whole executable.
+    sources: [u8; 32],
     /// The translation's settings ([`translation_settings`]); its sources
-    /// are in [`Parts::exe`].
+    /// are in [`Parts::sources`].
     translation: [u8; 32],
     diagnostics: bool,
     /// The shader replacements (`crate::shader_replace::identity`).
@@ -430,7 +431,7 @@ impl Parts {
         };
         part(VERSION);
         part(&self.dir);
-        part(&self.exe);
+        part(&self.sources);
         part(&self.translation);
         part(&[u8::from(self.diagnostics)]);
         part(&self.replacements);
@@ -451,19 +452,12 @@ impl Parts {
     }
 }
 
-/// This run's identity, `None` (no manifest) if the executable cannot be read.
+/// This run's identity.
 fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
-    let exe = match exe_hash() {
-        Ok(exe) => exe,
-        Err(e) => {
-            tracing::warn!(error = %e, "pipeline warm manifest: off, the executable cannot be read");
-            return None;
-        }
-    };
     let host = crate::host::host();
     let parts = Parts {
         dir: dir.as_os_str().as_encoded_bytes().to_vec(),
-        exe,
+        sources: description_sources(),
         translation: translation_settings(),
         diagnostics: cfg!(feature = "diagnostics"),
         replacements: crate::shader_replace::identity(),
@@ -489,8 +483,8 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
 /// (`larp_shader::SWITCHES`) and the clean-up passes (`shader_opt`). This
 /// hashes the same settings, by the same accessors, the switches by name
 /// whatever their prefix, so none is left to [`blob_env`]; the sources, that
-/// file are in the executable's hash
-/// ([`Parts::exe`]). Not `build`'s hash itself: that file is left as it is.
+/// file are in [`description_sources`]
+/// ([`Parts::sources`]). Not `build`'s hash itself: that file is left as it is.
 /// An input added to `build` is to be added here.
 fn translation_settings() -> [u8; 32] {
     translation_settings_for(larp_shader::emit::host_float_bits())
@@ -531,11 +525,32 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     *hash.finalize().as_bytes()
 }
 
-fn exe_hash() -> io::Result<[u8; 32]> {
-    let file = File::open(std::env::current_exe()?)?;
-    let mut hash = blake3::Hasher::new();
-    hash.update_reader(file)?;
-    Ok(*hash.finalize().as_bytes())
+/// The hash of the code a pipeline's description and blob name follow
+/// from, made by `build.rs` at compile time: this crate and the workspace
+/// crates under it (`CHOCOLATE_DESCRIPTION_CRATES`), `Cargo.lock`, the
+/// toolchain, the target, the optimization level and the features.
+///
+/// It stood for the whole executable's hash before, which every release
+/// changed (the version and commit are in it), so the first start after any
+/// update, a menu or translation change or none, described all ~84,000
+/// title pipelines again to learn names whose blobs were still on disk. A
+/// change outside these crates cannot change a name. Should one ever do so,
+/// an entry names a blob the description no longer makes: the pipeline is
+/// passed over at warming and made when the title first draws with it, as
+/// with no manifest, and `LARP_WARM_MANIFEST=verify` reports such entries.
+fn description_sources() -> [u8; 32] {
+    parse_hex32(env!("CHOCOLATE_DESCRIPTION_SOURCES")).expect("build.rs writes 64 hex digits")
+}
+
+fn parse_hex32(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(out)
 }
 
 /// The loaded module `name`: its path and the bytes of its file, or that it
@@ -611,7 +626,7 @@ mod tests {
     fn parts() -> Parts {
         Parts {
             dir: b"C:/cache/pipelines/blobs-windows-v1-x".to_vec(),
-            exe: [1; 32],
+            sources: [1; 32],
             translation: [2; 32],
             diagnostics: false,
             replacements: [3; 32],
@@ -621,6 +636,26 @@ mod tests {
             modules: [b"d3d12.dll: C:/w/d3d12.dll".to_vec(), b"D3D12Core.dll: not loaded".to_vec()],
             env: vec![(b"LARP_X".to_vec(), b"1".to_vec())],
         }
+    }
+
+    #[test]
+    fn the_description_sources_cover_every_workspace_crate_under_this_one() {
+        // The build script found them through the Cargo.toml files: the
+        // translator and every other workspace crate this one uses.
+        let crates: Vec<&str> = env!("CHOCOLATE_DESCRIPTION_CRATES").split(',').collect();
+        assert_eq!(crates[0], "larp-gpu");
+        for needed in ["larp-shader", "larp-core", "larp-formats", "larp-pipeline"] {
+            assert!(crates.contains(&needed), "{needed} missing from {crates:?}");
+        }
+        // Not the application, the menu and audio (larp-hle) or the loader:
+        // a release that changes only those keeps the manifest.
+        for outside in ["chocolate", "larp-hle", "larp-game", "larp-loader", "larp-pe"] {
+            assert!(!crates.contains(&outside), "{outside} is not under the description");
+        }
+        assert!(description_sources() != [0; 32]);
+        assert_eq!(parse_hex32(&"ab".repeat(32)), Some([0xab; 32]));
+        assert_eq!(parse_hex32("ab"), None);
+        assert_eq!(parse_hex32(&"zz".repeat(32)), None);
     }
 
     #[test]
@@ -665,7 +700,7 @@ mod tests {
         type Flip = fn(&mut Parts);
         let flips: [(&str, Flip); 15] = [
             ("dir", |p| p.dir.push(b'2')),
-            ("exe", |p| p.exe[31] ^= 1),
+            ("sources", |p| p.sources[31] ^= 1),
             ("translation settings", |p| p.translation[0] ^= 1),
             ("diagnostics", |p| p.diagnostics = true),
             ("replacements", |p| p.replacements[5] ^= 1),

@@ -2672,6 +2672,47 @@ fn describe(g: u64, stand_in: u64) -> Result<Described, Refusal> {
     Ok(Described { desc, index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap })
 }
 
+/// The build flags the host gets for a structure of the title's `flags`: a top level is built
+/// with `PREFER_FAST_TRACE` in place of `PREFER_FAST_BUILD` (traced many times a frame, built
+/// once). Applied in [`host_inputs`], so the prebuild, the build and every update of a
+/// structure agree. Bottom levels keep the title's flags: on NVIDIA fast-trace bottom levels
+/// are about 1.47 times as large and no longer fit the title's pool slots (holes in the RT
+/// shadows, VODKA #66). `LARP_RT_FAST_TRACE=0` (or `off`) keeps the title's flags everywhere.
+///
+/// From VODKA (skuza-oss/vodka `rt.rs` `fast_trace_flags`, its default mode only).
+fn fast_trace_flags(top: bool, flags: u32) -> u32 {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| {
+        !matches!(std::env::var("LARP_RT_FAST_TRACE").ok().as_deref().map(str::trim), Some("0" | "off"))
+    });
+    promote_top(on && top, flags)
+}
+
+/// `flags` with `PREFER_FAST_TRACE` in place of `PREFER_FAST_BUILD` when `promote`.
+fn promote_top(promote: bool, flags: u32) -> u32 {
+    if !promote {
+        return flags;
+    }
+    let fast_build = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
+    let fast_trace = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
+    (flags & !fast_build) | fast_trace
+}
+
+#[cfg(test)]
+#[test]
+fn a_promoted_top_level_prefers_tracing_and_keeps_its_other_flags() {
+    let f = |x: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS| x.0 as u32;
+    let update = f(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE);
+    let perform = f(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE);
+    let build = f(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD);
+    let trace = f(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE);
+    assert_eq!(promote_top(true, update | build), update | trace);
+    assert_eq!(promote_top(true, update | perform), update | perform | trace);
+    assert_eq!(promote_top(false, update | build), update | build);
+    // An update's flags are those of the build it stands on, with PERFORM_UPDATE added.
+    assert_eq!(promote_top(true, update | build | perform), promote_top(true, update | build) | perform);
+}
+
 /// D3D12 inputs of a structure: `count` instances at `instances` for a top level, `geometries`
 /// for a bottom level. The prebuild and the build make theirs here.
 fn host_inputs(
@@ -2687,7 +2728,7 @@ fn host_inputs(
         } else {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
         },
-        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(flags as i32),
+        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(fast_trace_flags(top, flags) as i32),
         NumDescs: if top { count } else { geometries.len() as u32 },
         DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
         Anonymous: if top {

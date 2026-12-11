@@ -14,6 +14,10 @@ Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 - **Heap corruption from the title's record sets** (from Darner): a set whose records pass 0xFFE0 bytes got a 16-bit capacity of a few bytes, and the next pushes wrote about 64 KiB below its buffer. A guard drops the set's oldest live records with the title's own kill and compacts it before that push. On by default on build 1.0.2.1, every place it relies on compared first; `LARP_RECORD_GUARD=0` turns it off.
 - **20 crash and correctness fixes from LarpCity**, each with its tests and its author kept: title memory (block headers checked before freeing, overflowing map sizes refused), ray tracing (meshlet indices bounds-checked, NaN vertices cleaned before BLAS builds; a guarded BVH prebuild), card memory (pooled heap growth retried after a transient out-of-memory), the crash handler's instruction decoding, a missing copy barrier (black phone photos on AMD), descriptor rings (a free run across the search start; pending work recorded while tables are rebuilt), DirectStorage (a read's range checked before its memory is allocated), storage and saves (space queries, oversized save blobs), stale cached texture layouts, 3D texture mips, the PE loader, a null tiling pointer, a temp-file race and a leaked relaunch handle.
 
+### Audio
+
+- **Crackle can now be measured.** The XMA decoder counts the times the game's mixer read blocks the decoder had not filled while the voice still had input (heard as crackle or a dropout), and decoding passes of 4 ms or more. `play.log` gets an `XMA audio:` line when they move, at most every 30 s. Nothing in the audio path changed; this is the number the audio fixes will be measured against.
+
 ### Chocolate Menu
 
 - A settings file nested too deep no longer crashes the game at every start.
@@ -30,6 +34,7 @@ Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 - The record set guard in play: whether it fires, and that the game runs on after it (its log line counts each prevented overflow).
 - The LarpCity fixes on this build in play; they passed their own tests in LarpCity and build here.
 - The menu changes and profiles on a real PC.
+- The underrun count against what is heard: it should rise with audible crackle and stay at 0 without it.
 - Everything still listed under v0.1.0-alpha.10.
 
 ### Download

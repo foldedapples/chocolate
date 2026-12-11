@@ -988,6 +988,14 @@ impl Xma {
         let mut taken = lock(&self.slots[index as usize].ring);
         let size = context.field(0, 22, 5).max(1);
         // The count is the title's: reduced first, so the sum stays small.
+        let before = context.field(9, 0, 5) % size;
+        let ready = ready_blocks(context.field(0, 27, 5) % size, before, context.field(1, 31, 1), size);
+        // The mixer took blocks the decoder had not filled while input was
+        // left: it plays stale samples (crackle, a dropout).
+        if blocks.min(size) > ready && context.field(0, 20, 2) != 0 {
+            UNDERRUNS.fetch_add(1, Ordering::Relaxed);
+            UNDERRUN_BLOCKS.fetch_add(u64::from(blocks.min(size) - ready), Ordering::Relaxed);
+        }
         let read = (context.field(9, 0, 5) + blocks % size) % size;
         context.set_field(9, 0, 5, read);
         if blocks > 0 {
@@ -1048,9 +1056,64 @@ impl Xma {
         }
         let took = start.elapsed();
         if took.as_millis() >= 4 {
+            SLOW_PASSES.fetch_add(1, Ordering::Relaxed);
             tracing::debug!(active, ms = took.as_millis(), "slow XMA decoding pass");
         }
+        report_underruns();
     }
+}
+
+/// Times the mixer read blocks the decoder had not filled while the voice
+/// still had input, the blocks so read, and decoding passes of 4 ms or more,
+/// since the start ([`underrun_counts`]).
+static UNDERRUNS: AtomicU64 = AtomicU64::new(0);
+static UNDERRUN_BLOCKS: AtomicU64 = AtomicU64::new(0);
+static SLOW_PASSES: AtomicU64 = AtomicU64::new(0);
+
+/// The XMA underruns, blocks read unfilled and slow decoding passes so far:
+/// what an audio report reads (crackle and dropouts are underruns).
+pub fn underrun_counts() -> [u64; 3] {
+    [UNDERRUNS.load(Ordering::Relaxed), UNDERRUN_BLOCKS.load(Ordering::Relaxed), SLOW_PASSES.load(Ordering::Relaxed)]
+}
+
+/// Decoded blocks the title has not read yet in a ring of `size` blocks,
+/// from the decoder's `write` block, the title's `read` block and the
+/// "output writable" bit: with `write == read` the ring is empty while it is
+/// writable and full when it is not.
+fn ready_blocks(write: u32, read: u32, writable: u32, size: u32) -> u32 {
+    let size = size.max(1);
+    let (write, read) = (write % size, read % size);
+    if write == read {
+        if writable != 0 { 0 } else { size }
+    } else {
+        (write + size - read) % size
+    }
+}
+
+/// An info line when the counts moved, at most every 30 s: the first one,
+/// then what came since the last line.
+fn report_underruns() {
+    static LAST: Mutex<Option<(Instant, [u64; 3])>> = Mutex::new(None);
+    let now = underrun_counts();
+    if now[0] == 0 && now[2] == 0 {
+        return;
+    }
+    let mut last = lock(&LAST);
+    let due = last.is_none_or(|(at, counts)| counts != now && at.elapsed().as_secs() >= 30);
+    if !due {
+        return;
+    }
+    let before = last.map_or([0; 3], |(_, c)| c);
+    *last = Some((Instant::now(), now));
+    drop(last);
+    tracing::info!(
+        underruns = now[0] - before[0],
+        blocks = now[1] - before[1],
+        slow_passes = now[2] - before[2],
+        total_underruns = now[0],
+        total_slow_passes = now[2],
+        "XMA audio: the mixer read blocks not decoded yet (crackle, dropouts), and decoding passes of 4 ms or more, since the last line"
+    );
 }
 
 /// Computes the output block device address without `u32` truncation wraparound.
@@ -1684,6 +1747,20 @@ pub(crate) fn module() -> HleModule {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ready_blocks_reads_the_ring_as_the_title_does() {
+        // Empty: write == read and still writable.
+        assert_eq!(ready_blocks(3, 3, 1, 8), 0);
+        // Full: write == read and no longer writable.
+        assert_eq!(ready_blocks(3, 3, 0, 8), 8);
+        // Ahead and wrapped.
+        assert_eq!(ready_blocks(6, 2, 1, 8), 4);
+        assert_eq!(ready_blocks(1, 6, 1, 8), 3);
+        // Out-of-range fields wrap; a zero size counts as one block.
+        assert_eq!(ready_blocks(9, 2, 1, 8), 7);
+        assert_eq!(ready_blocks(0, 0, 0, 0), 1);
+    }
+
     use super::*;
 
     #[test]

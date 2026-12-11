@@ -1,7 +1,7 @@
 [package]
 name = "chocolate"
 description = "Chocolate: runs an Xbox Series title natively on Windows. Built on LarpCity (larpcity/larp), with ports from VODKA and Darner."
-version = "0.1.0-alpha.10"
+version = "0.1.0-alpha.11"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

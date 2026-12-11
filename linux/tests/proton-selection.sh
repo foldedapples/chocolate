@@ -488,7 +488,7 @@ printf ' INFO larp_gpu::host: host device: D3D12 device made\r\n[larp exited wit
 
 got="$(hint "$home" "$logs/frame0.log" "$experimental")"
 check "#4000 hint: a frame-0 stall under Experimental is named with its version" \
-  "$(first_line "$got")" "note: larp ended before its first frame under Proton - Experimental (1795610945 experimental-11.0-20261123b)"
+  "$(first_line "$got")" "note: Chocolate ended before its first frame under Proton - Experimental (1795610945 experimental-11.0-20261123b)"
 check "#4000 hint: without a GE-Proton installed, says which to install" "$(holds "$got" "Try GE-Proton 11-16 or newer")" "yes"
 check "#4000 hint: status 0 after a frame-0 stall" "$(holds "$got" "rc=0")" "yes"
 

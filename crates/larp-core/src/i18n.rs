@@ -323,4 +323,22 @@ mod tests {
             }
         }
     }
+
+    /// The text a player reads names this program, its exe and its menu as
+    /// Chocolate, not as the upstream `larp` / LarpCity it is built on.
+    /// Keys may keep the upstream name (`look.fg_backend.larp`); `LARP_*`
+    /// variables are the configuration interface and stay.
+    #[test]
+    fn no_catalog_text_names_the_upstream_program() {
+        for locale in CATALOGS {
+            for &(key, text) in locale.messages {
+                let lower = text.to_ascii_lowercase().replace("larp_", "");
+                assert!(
+                    !lower.contains("larp"),
+                    "{}: {key:?} names the upstream program: {text:?}",
+                    locale.tag
+                );
+            }
+        }
+    }
 }

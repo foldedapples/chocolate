@@ -3,7 +3,7 @@
 ## Supported builds
 
 Security fixes land on `main` and in the official releases at
-[github.com/larpcity/larp/releases](https://github.com/larpcity/larp/releases).
+[github.com/foldedapples/chocolate/releases](https://github.com/foldedapples/chocolate/releases).
 Source builds from other branches or forks, community launchers, and repacks are
 not covered by this policy.
 
@@ -46,7 +46,7 @@ is not a vulnerability.
 
 ## Scope
 
-In scope: the `larp` source tree, build scripts, CI workflows, release packaging,
+In scope: the Chocolate source tree, build scripts, CI workflows, release packaging,
 and the official release assets.
 
 Out of scope: game files and saves, third-party launchers, repacks, mods,
@@ -56,12 +56,12 @@ copy. Report those to the upstream project or vendor.
 ## Verifying a download
 
 Official assets are the files attached to a release at
-[github.com/larpcity/larp/releases](https://github.com/larpcity/larp/releases).
+[github.com/foldedapples/chocolate/releases](https://github.com/foldedapples/chocolate/releases).
 PR test artifacts are not releases and are not supported builds.
 
 Release notes may list a SHA-256 for the archive, and GitHub shows a digest for
 each uploaded asset. Hash the downloaded **archive before extracting** it: the
-hash of the ZIP is not the hash of `bin\larp.exe` inside it. See
+hash of the ZIP is not the hash of `bin\chocolate.exe` inside it. See
 [Verifying a download](docs/releases.md#verifying-a-download) for the PowerShell
 command; on Linux use `sha256sum the-file.zip`. A matching hash proves the file
 is byte-identical to the published asset; it does not prove the build is free of
@@ -70,7 +70,7 @@ bugs or malware.
 GitHub may also publish a **release attestation** for an asset. Verify it with
 `gh release verify-asset <tag> <asset>`; if your CLI does not have that command,
 pass the release predicate explicitly:
-`gh attestation verify <asset> --repo larpcity/larp --predicate-type https://in-toto.io/attestation/release/v0.2`.
+`gh attestation verify <asset> --repo foldedapples/chocolate --predicate-type https://in-toto.io/attestation/release/v0.2`.
 A release attestation binds an asset to a release; it does not establish a
 reproducible build or a particular builder.
 

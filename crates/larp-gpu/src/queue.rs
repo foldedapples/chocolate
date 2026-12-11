@@ -1114,7 +1114,17 @@ impl Written {
         crate::pieces::ours(at as usize, bytes, crate::pieces::Ours::BottomOfPipe);
         // Into the heap fed in the card's memory: likewise.
         crate::heapfeed::layer_wrote(at as usize, bytes);
+        // A title thread may be parked on this qword with `WaitOnAddress`
+        // (the title's fence wait reads the fence value a list writes at
+        // the bottom of the pipe): wake it now rather than at its timeout.
+        // Keyed by the aligned qword holding the written bytes.
+        crate::fence::wake_address(wake_key(at).cast());
     }
+}
+
+/// The `WaitOnAddress` key of a 4- or 8-byte write at `at`: its aligned qword.
+fn wake_key(at: *mut u8) -> *const u8 {
+    ((at as usize) & !7) as *const u8
 }
 
 fn system_timestamp() -> u64 {
@@ -1417,6 +1427,29 @@ static NEWER_FUNCTIONS: Table<38> = Table(queue_table(true));
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_written_wakes_a_thread_parked_on_its_qword() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static WORD: AtomicU64 = AtomicU64::new(0);
+        let waiter = std::thread::spawn(|| {
+            let seen = 0u64;
+            // Long enough that only a wake (or the value already changed)
+            // returns it as woken; a missed wake returns false.
+            // SAFETY: a live aligned qword and a local of the same size.
+            unsafe { crate::fence::wait_on_address(WORD.as_ptr().cast(), (&raw const seen).cast(), 8, 60_000) }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        Written::Value(7).write(WORD.as_ptr().cast(), 8);
+        assert!(waiter.join().unwrap(), "the write did not wake the waiter");
+        assert_eq!(WORD.load(Ordering::Acquire), 7);
+    }
+
+    #[test]
+    fn the_wake_key_is_the_aligned_qword() {
+        assert_eq!(wake_key(0x1000 as *mut u8) as usize, 0x1000);
+        assert_eq!(wake_key(0x1004 as *mut u8) as usize, 0x1000);
+    }
 
     const SRGB: u32 = 0; // DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709
 

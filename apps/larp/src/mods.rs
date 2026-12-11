@@ -190,7 +190,10 @@ pub fn load_mods() {
         tracing::info!("mods: off (LARP_NO_MODS=1)");
         return;
     }
-    let folders: Vec<Vec<PathBuf>> = mod_dirs()
+    let dirs = mod_dirs();
+    // Chocolate Menu's Mods page names them.
+    larp_hle::trainer::note_mod_folders(dirs.iter().map(|d| d.display().to_string()).collect());
+    let folders: Vec<Vec<PathBuf>> = dirs
         .iter()
         .filter_map(|dir| std::fs::read_dir(dir).ok())
         .map(|entries| {
@@ -206,17 +209,20 @@ pub fn load_mods() {
             let name = file_stem(&dll);
             tracing::info!(mod_name = %name, path = %dll.display(), "mod loaded");
             eprintln!("Mod {name} loaded ({}).", dll.display());
+            larp_hle::trainer::note_mod(&name, &dll.display().to_string(), larp_hle::trainer::ModState::Loaded);
         }
         ModEvent::Failed(dll, code) => {
             let name = file_stem(&dll);
             tracing::warn!(mod_name = %name, path = %dll.display(), error = code, "mod failed to load");
             eprintln!("Mod {name} did not load (Windows error {code}): running without it.");
+            larp_hle::trainer::note_mod(&name, &dll.display().to_string(), larp_hle::trainer::ModState::Failed(code));
         }
         ModEvent::LeftToHost { asi, host } => {
             let name = file_stem(&asi);
             let host_file = host.file_name().unwrap_or_default().to_string_lossy();
             tracing::info!(mod_name = %name, path = %asi.display(), host = %host.display(), "mod left to its plugin host");
             eprintln!("Mod {name}: left to {host_file}, which loads the .asi files beside it.");
+            larp_hle::trainer::note_mod(&name, &asi.display().to_string(), larp_hle::trainer::ModState::LeftToHost(host_file.to_string()));
         }
     });
 }

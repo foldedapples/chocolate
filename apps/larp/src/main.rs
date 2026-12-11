@@ -187,6 +187,14 @@ enum Command {
         #[arg(long, conflicts_with = "apply")]
         json: bool,
     },
+    /// Check a Chocolate Menu community pack (a folder with `character.json`)
+    /// as the game would read it, and say everything that is wrong with it.
+    /// With no folder: show where packs are kept and what is there.
+    PackCheck {
+        /// The pack's folder.
+        #[arg(value_name = "FOLDER")]
+        folder: Option<PathBuf>,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -265,6 +273,37 @@ fn main() -> Result<()> {
         Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
         #[cfg(windows)]
         Command::PcSetup { game, apply, approve, json } => pcsetup::command(game, apply, approve, json),
+        Command::PackCheck { folder } => pack_check(folder),
+    }
+}
+
+/// `chocolate-next.exe pack-check [FOLDER]`: the reader Chocolate Menu
+/// uses, from the command line. Fails when the pack has a mistake. From
+/// Chocolate main's `main.rs`.
+fn pack_check(folder: Option<PathBuf>) -> Result<()> {
+    let Some(folder) = folder else {
+        match larp_hle::trainer::packs_dir() {
+            Some(dir) => {
+                println!("Community packs are kept in {}", dir.display());
+                println!("Put a pack's folder in {} and choose Play As > Community Packs > Import Packs in the game.", dir.join("import").display());
+            }
+            None => println!("No folder of this user's was found for community packs."),
+        }
+        return Ok(());
+    };
+    let report = larp_hle::trainer::check_pack(&folder);
+    for w in &report.warnings {
+        println!("note   {w}");
+    }
+    for e in &report.errors {
+        println!("wrong  {e}");
+    }
+    match report.title() {
+        Some(title) if report.ok() => {
+            println!("ok     {title}");
+            Ok(())
+        }
+        _ => anyhow::bail!("{}: {} mistake(s); the pack would be refused", folder.display(), report.errors.len()),
     }
 }
 
@@ -294,4 +333,23 @@ pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     let game = larp_core::Config::load()?.game_dir;
     anyhow::ensure!(game.is_some(), "no paths given and LARP_GAME_DIR is not set");
     Ok(game.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cli, Command, pack_check};
+    use clap::Parser;
+
+    /// `pack-check` takes a folder, or none; the sample pack in
+    /// `docs/packs/sample` reads, and a folder with no pack fails.
+    #[test]
+    fn pack_check_reads_the_sample_and_refuses_a_folder_without_a_pack() {
+        let cli = Cli::try_parse_from(["chocolate-next", "pack-check", "x"]).unwrap();
+        assert!(matches!(cli.command, Command::PackCheck { folder: Some(f) } if f.as_os_str() == "x"));
+        let cli = Cli::try_parse_from(["chocolate-next", "pack-check"]).unwrap();
+        assert!(matches!(cli.command, Command::PackCheck { folder: None }));
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        pack_check(Some(root.join("docs/packs/sample/nova-flare"))).unwrap();
+        assert!(pack_check(Some(root.join("docs/packs/sample"))).is_err());
+    }
 }

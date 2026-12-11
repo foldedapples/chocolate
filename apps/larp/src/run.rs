@@ -244,6 +244,10 @@ pub fn run(
     larp_hle::modules::placement::start();
     // The settings file before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
+    // Chocolate Menu's settings and banner, beside it.
+    if let Some(dir) = larp_hle::runtime::title().settings_file().parent() {
+        larp_hle::trainer::load(dir);
+    }
     larp_loader::report_crashes();
     larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
     larp_hle::modules::kernel::report_host_aborts();

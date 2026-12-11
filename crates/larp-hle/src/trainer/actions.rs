@@ -108,6 +108,22 @@ pub(super) struct Facts {
     /// The outfit the character wears, as the game gives it.
     pub outfit: u32,
     pub lead: Option<Lead>,
+    /// The model the player is (its 64-bit hash), and the one the engine
+    /// kept as the original when it was first changed (zero before that).
+    pub model: u64,
+    pub original: u64,
+    /// The player is an animal the engine steers.
+    pub animal: bool,
+    /// How many actors, and props, the engine has spawned.
+    pub actors: u64,
+    pub props: u64,
+}
+
+impl Facts {
+    /// The player is not the character the story has.
+    pub(super) fn playing_as_another(&self) -> bool {
+        self.original != 0 && self.model != 0 && self.model != self.original
+    }
 }
 
 pub(super) trait Game {
@@ -179,6 +195,11 @@ enum Pending {
         copy: bool,
         since: u64,
     },
+    /// The player's model is being changed to `hash64`.
+    Model { hash64: u64, name: String, was: u64, since: u64 },
+    /// The original character is being put back.
+    Unswap { to: u64, since: u64 },
+    Actor { name: String, actors: u64, since: u64 },
 }
 
 /// The actions under way and what the menu knows of the session.
@@ -189,6 +210,8 @@ pub(super) struct Actions {
     original_outfit: Option<u32>,
     /// What this menu did to vehicles, by vehicle.
     customs: Vec<(u64, Custom)>,
+    /// This menu changed who the player is, and has not seen it undone.
+    swapped: bool,
 }
 
 pub(super) fn dollars(n: i64) -> String {
@@ -224,6 +247,12 @@ impl Actions {
     /// Whether anything awaits the game's answer.
     pub(super) fn working(&self) -> bool {
         !self.pending.is_empty()
+    }
+
+    /// Whether the game is to be looked at: an action awaits its answer,
+    /// or the player is someone the game may change back itself.
+    pub(super) fn watching(&self) -> bool {
+        self.working() || self.swapped
     }
 
     fn sent(g: &mut (impl Game + ?Sized), cmd: Cmd) -> Result<(), Outcome> {
@@ -279,9 +308,7 @@ impl Actions {
         if f.outfit == handle {
             return outcome(Mark::Confirmed, format!("{name}: already worn."));
         }
-        if self.original_outfit.is_none() && f.outfit != 0 {
-            self.original_outfit = Some(f.outfit);
-        }
+        self.keep_outfit(&f);
         if let Err(o) = Self::sent(g, Cmd::ApplyPedOutfitHandle(handle)).and_then(|()| Self::sent(g, Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })) {
             return o;
         }
@@ -303,6 +330,96 @@ impl Actions {
         self.pending.retain(|p| !matches!(p, Pending::Outfit { .. } | Pending::Restore { .. }));
         self.pending.push(Pending::Restore { to: self.original_outfit, was: f.outfit, since: f.ticks });
         outcome(Mark::Working, "Restoring the original outfit...")
+    }
+
+    /// Notes the outfit worn as the one to restore, before the first change.
+    pub(super) fn keep_outfit(&mut self, f: &Facts) {
+        if self.original_outfit.is_none() && f.outfit != 0 {
+            self.original_outfit = Some(f.outfit);
+        }
+    }
+
+    /// Makes the player the model `hash64` (an animal with `animal`). The
+    /// engine keeps the character played before the first change, and the
+    /// change is confirmed by the model the player is read to be after.
+    pub(super) fn play_as(&mut self, g: &mut (impl Game + ?Sized), hash64: u64, name: &str, animal: bool, aquatic: bool) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if hash64 == 0 {
+            return outcome(Mark::Unavailable, format!("{name}: not a model of this game build."));
+        }
+        if f.model == 0 {
+            return outcome(Mark::Unavailable, "Who you play as could not be read; nothing is changed.");
+        }
+        if f.model == hash64 {
+            return outcome(Mark::Confirmed, format!("You already play as {name}."));
+        }
+        if f.vehicle != 0 {
+            return outcome(Mark::Unavailable, "Leave the vehicle first: a character is changed on foot.");
+        }
+        if self.busy(|p| matches!(p, Pending::Model { .. } | Pending::Unswap { .. })) {
+            return outcome(Mark::Working, "A character is still being loaded.");
+        }
+        let cmd = if animal { Cmd::BecomeAnimalSkin { hash64, aquatic } } else { Cmd::SetPlayerSkinHash64(hash64) };
+        if let Err(o) = Self::sent(g, cmd) {
+            return o;
+        }
+        self.pending.push(Pending::Model { hash64, name: name.to_owned(), was: f.model, since: f.ticks });
+        outcome(Mark::Working, format!("{name}: loading the model..."))
+    }
+
+    /// The character the story has again. Nothing is sent when the player
+    /// already is that character.
+    pub(super) fn restore_character(&mut self, g: &mut (impl Game + ?Sized)) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if !f.playing_as_another() {
+            self.swapped = false;
+            return outcome(Mark::Confirmed, "You are the original character already; nothing to restore.");
+        }
+        if self.busy(|p| matches!(p, Pending::Model { .. } | Pending::Unswap { .. })) {
+            return outcome(Mark::Working, "A character is still being loaded.");
+        }
+        if let Err(o) = Self::sent(g, Cmd::RestoreOriginalPlayerSkin) {
+            return o;
+        }
+        self.pending.push(Pending::Unswap { to: f.original, since: f.ticks });
+        outcome(Mark::Working, "Restoring the original character...")
+    }
+
+    /// Spawns the actor `hash64` near the player, apart from the player:
+    /// kept on the engine's list of what it made, for Clean Up.
+    pub(super) fn spawn_actor(&mut self, g: &mut (impl Game + ?Sized), hash64: u64, name: &str) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if hash64 == 0 {
+            return outcome(Mark::Unavailable, format!("{name}: not a model of this game build."));
+        }
+        if self.busy(|p| matches!(p, Pending::Actor { .. })) {
+            return outcome(Mark::Working, "An actor is still being spawned.");
+        }
+        if let Err(o) = Self::sent(g, Cmd::SpawnPedEx { hash64, role: 0, weapon_hash32: 0, invincible: false, add_to_spooner: true }) {
+            return o;
+        }
+        self.pending.push(Pending::Actor { name: name.to_owned(), actors: f.actors, since: f.ticks });
+        outcome(Mark::Working, format!("{name}: spawning nearby..."))
+    }
+
+    /// Spawns a vehicle saved with what this menu gave it, and seats the
+    /// player in it; the paint and upgrades are given once the player is.
+    pub(super) fn spawn_build(&mut self, g: &mut (impl Game + ?Sized), name: &str, hash64: u64, custom: Custom) -> Outcome {
+        self.spawn_as(g, name, hash64, true, custom, false)
+    }
+
+    /// What this menu gave the vehicle `vehicle`.
+    pub(super) fn custom(&self, vehicle: u64) -> Custom {
+        self.custom_of(vehicle)
     }
 
     /// Spawns the vehicle `hash64` near the player; with `enter`, seats
@@ -378,11 +495,17 @@ impl Actions {
 
     /// Looks at the game for the actions under way; what was settled.
     pub(super) fn poll(&mut self, g: &mut (impl Game + ?Sized)) -> Vec<Outcome> {
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && !self.swapped {
             return Vec::new();
         }
         let f = g.facts();
         let mut done = Vec::new();
+        // The game puts the story's character back itself at times (a
+        // death, a cutscene, a mission's start): that is said, once.
+        if self.swapped && f.session == Session::Ready && f.model != 0 && !f.playing_as_another() && !self.busy(|p| matches!(p, Pending::Model { .. } | Pending::Unswap { .. })) {
+            self.swapped = false;
+            done.push(outcome(Mark::Unavailable, "The game put the original character back (a death, cutscene or mission does)."));
+        }
         let mut keep = Vec::new();
         for mut p in std::mem::take(&mut self.pending) {
             match self.step(g, &f, &mut p) {
@@ -470,6 +593,17 @@ impl Actions {
                 if let Some(seated_since) = *seating {
                     if f.spawned != 0 && f.vehicle == f.spawned {
                         let mut text = format!("{what}: spawned, and you are in it.");
+                        if !*copy && custom.any() {
+                            if let Some(rgb) = custom.paint {
+                                g.send(Cmd::SetVehicleCustomRgb(rgb));
+                            }
+                            if custom.maxed {
+                                g.send(Cmd::MaxUpgradeVehicle);
+                            }
+                            let c = *custom;
+                            self.note_custom(f.vehicle, |to| *to = c);
+                            text.push_str(" Its saved paint and upgrades were queued.");
+                        }
                         if *copy {
                             if custom.any() {
                                 if let Some(rgb) = custom.paint {
@@ -509,6 +643,38 @@ impl Actions {
                 }
                 None
             }
+            Pending::Model { hash64, name, was, since } => {
+                if !settled(*since) {
+                    return None;
+                }
+                // The model read is the one asked for, and the player is in
+                // the world with it (the session is ready).
+                if f.model == *hash64 && f.session == Session::Ready {
+                    self.swapped = true;
+                    return Some(outcome(Mark::Confirmed, format!("You play as {name} (the game reads the model back). Restore Original Character undoes it.")));
+                }
+                if late(*since) {
+                    let still = if f.model == *was { "you are who you were" } else { "the game reads another model" };
+                    return Some(outcome(Mark::Failed, format!("{name}: the game did not load the model; {still}.")));
+                }
+                None
+            }
+            Pending::Unswap { to, since } => {
+                if !settled(*since) {
+                    return None;
+                }
+                if f.model == *to && !f.animal && f.session == Session::Ready {
+                    self.swapped = false;
+                    return Some(outcome(Mark::Confirmed, "Original character restored (the game reads the model back)."));
+                }
+                late(*since).then(|| outcome(Mark::Failed, "The original character was not restored: the game reads another model. Try Restore again."))
+            }
+            Pending::Actor { name, actors, since } => {
+                if f.actors > *actors {
+                    return Some(outcome(Mark::Confirmed, format!("{name}: spawned nearby. Clean Up removes what this menu spawned.")));
+                }
+                late(*since).then(|| outcome(Mark::Failed, format!("{name}: the game did not spawn it (the model did not load).")))
+            }
         }
     }
 }
@@ -532,12 +698,17 @@ pub(super) mod tests {
         pub full: bool,
         pub default_outfit: u32,
         pub level: i32,
+        /// A model the made-up game cannot load.
+        pub no_model: Option<u64>,
     }
+
+    /// The model the made-up game's player starts as.
+    pub(in super::super) const LUCIA: u64 = 0x1C1A;
 
     impl Fake {
         pub(in super::super) fn ready() -> Fake {
             Fake {
-                facts: Facts { session: Session::Ready, bank: 1_000, pocket: 250, outfit: 7, lead: Some(Lead::Lucia), ..Facts::default() },
+                facts: Facts { session: Session::Ready, bank: 1_000, pocket: 250, outfit: 7, lead: Some(Lead::Lucia), model: LUCIA, ..Facts::default() },
                 default_outfit: 7,
                 ..Fake::default()
             }
@@ -563,6 +734,20 @@ pub(super) mod tests {
                         self.facts.spawned = 0x5000_0000 + self.facts.spawns * 0x100;
                     }
                     Cmd::WarpIntoLastSpawnedVehicle if !self.no_seat => self.facts.vehicle = self.facts.spawned,
+                    Cmd::SetPlayerSkinHash64(h) | Cmd::BecomeAnimalSkin { hash64: h, .. } if self.no_model != Some(h) => {
+                        if self.facts.original == 0 {
+                            self.facts.original = self.facts.model;
+                        }
+                        self.facts.model = h;
+                        self.facts.animal = matches!(cmd, Cmd::BecomeAnimalSkin { .. });
+                        self.facts.lead = None;
+                    }
+                    Cmd::RestoreOriginalPlayerSkin if self.facts.original != 0 => {
+                        self.facts.model = self.facts.original;
+                        self.facts.animal = false;
+                        self.facts.lead = Some(Lead::Lucia);
+                    }
+                    Cmd::SpawnPedEx { hash64, .. } if self.no_model != Some(hash64) => self.facts.actors += 1,
                     _ => {}
                 }
             }
@@ -761,6 +946,83 @@ pub(super) mod tests {
         let done = settle(&mut a, &mut g);
         assert!(done[0].text.ends_with("are not copied."), "{}", done[0].text);
         assert_eq!(g.sent.len(), 2);
+    }
+
+    #[test]
+    fn playing_as_another_is_confirmed_by_the_model_and_keeps_the_way_back() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        const DOG: u64 = 0xD06;
+        const CAL: u64 = 0xCA1;
+        assert_eq!(a.restore_character(&mut g).mark, Mark::Confirmed, "nothing to restore");
+        assert!(g.sent.is_empty(), "and nothing sent for it");
+        assert_eq!(a.play_as(&mut g, DOG, "Boxer Dog", true, false).mark, Mark::Working);
+        assert_eq!(a.play_as(&mut g, CAL, "Cal", false, false).mark, Mark::Working, "one at a time");
+        let said = settle(&mut a, &mut g);
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].mark, Mark::Confirmed, "{}", said[0].text);
+        assert!(matches!(g.sent[..], [Cmd::BecomeAnimalSkin { hash64: DOG, aquatic: false }]));
+        assert!(g.facts.animal && g.facts.playing_as_another());
+        // A second change keeps the first character as the one to go back to.
+        a.play_as(&mut g, CAL, "Cal", false, false);
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Confirmed);
+        assert_eq!((g.facts.model, g.facts.original), (CAL, LUCIA));
+        assert_eq!(a.play_as(&mut g, CAL, "Cal", false, false).text, "You already play as Cal.");
+        assert_eq!(a.restore_character(&mut g).mark, Mark::Working);
+        let said = settle(&mut a, &mut g);
+        assert_eq!(said[0].mark, Mark::Confirmed, "{}", said[0].text);
+        assert_eq!(g.facts.model, LUCIA);
+        assert!(!g.facts.animal);
+        assert!(matches!(g.sent.last(), Some(Cmd::RestoreOriginalPlayerSkin)));
+        let before = g.sent.len();
+        assert_eq!(a.restore_character(&mut g).mark, Mark::Confirmed, "pressed again");
+        assert_eq!(g.sent.len(), before);
+    }
+
+    #[test]
+    fn a_model_that_does_not_load_and_a_character_the_game_puts_back_are_said() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        g.no_model = Some(0xBAD);
+        a.play_as(&mut g, 0xBAD, "Ghost", false, false);
+        let said = settle(&mut a, &mut g);
+        assert_eq!(said[0].mark, Mark::Failed, "{}", said[0].text);
+        assert_eq!(g.facts.model, LUCIA);
+        g.facts.vehicle = 0x4000;
+        assert_eq!(a.play_as(&mut g, 0xD06, "Boxer Dog", true, false).mark, Mark::Unavailable, "not in a vehicle");
+        g.facts.vehicle = 0;
+        g.facts.session = Session::Loading;
+        assert_eq!(a.play_as(&mut g, 0xD06, "Boxer Dog", true, false).mark, Mark::Unavailable, "not while loading");
+        g.facts.session = Session::Ready;
+        a.play_as(&mut g, 0xD06, "Boxer Dog", true, false);
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Confirmed);
+        // The game itself puts the story's character back (a death).
+        g.facts.model = LUCIA;
+        g.facts.animal = false;
+        let said = a.poll(&mut g);
+        assert_eq!(said.len(), 1);
+        assert!(said[0].text.starts_with("The game put the original character back"), "{}", said[0].text);
+        assert!(a.poll(&mut g).is_empty(), "said once");
+    }
+
+    #[test]
+    fn an_actor_spawned_nearby_is_apart_from_the_player() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        assert_eq!(a.spawn_actor(&mut g, 0xD06, "Boxer Dog").mark, Mark::Working);
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Confirmed);
+        assert!(matches!(g.sent[..], [Cmd::SpawnPedEx { hash64: 0xD06, role: 0, weapon_hash32: 0, invincible: false, add_to_spooner: true }]));
+        assert_eq!((g.facts.model, g.facts.actors), (LUCIA, 1), "the player is who they were");
+        g.no_model = Some(0xBAD);
+        a.spawn_actor(&mut g, 0xBAD, "Ghost");
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Failed);
+    }
+
+    #[test]
+    fn a_saved_build_is_given_its_paint_and_upgrades_once_the_player_is_in_it() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        a.spawn_build(&mut g, "Coupe: mine", 0xC0, Custom { paint: Some([1, 2, 3]), maxed: true });
+        let said = settle(&mut a, &mut g);
+        assert_eq!(said[0].mark, Mark::Confirmed, "{}", said[0].text);
+        assert!(matches!(g.sent[g.sent.len() - 2..], [Cmd::SetVehicleCustomRgb([1, 2, 3]), Cmd::MaxUpgradeVehicle]));
+        assert_eq!(a.custom(g.facts.vehicle), Custom { paint: Some([1, 2, 3]), maxed: true });
     }
 
     #[test]

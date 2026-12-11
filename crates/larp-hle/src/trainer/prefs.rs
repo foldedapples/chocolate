@@ -63,11 +63,18 @@ pub enum FavKind {
     Weapon,
     Place,
     Outfit,
+    /// A character or animal to play as, or to spawn.
+    Actor,
 }
 
 impl FavKind {
-    const ALL: [(FavKind, &'static str); 4] =
-        [(FavKind::Vehicle, "vehicle"), (FavKind::Weapon, "weapon"), (FavKind::Place, "place"), (FavKind::Outfit, "outfit")];
+    const ALL: [(FavKind, &'static str); 5] = [
+        (FavKind::Vehicle, "vehicle"),
+        (FavKind::Weapon, "weapon"),
+        (FavKind::Place, "place"),
+        (FavKind::Outfit, "outfit"),
+        (FavKind::Actor, "actor"),
+    ];
 
     pub fn word(self) -> &'static str {
         FavKind::ALL.iter().find(|k| k.0 == self).map_or("", |k| k.1)
@@ -98,8 +105,49 @@ impl Fav {
     }
 }
 
+/// A vehicle as this menu built it: its model, and what the menu gave it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Build {
+    pub name: String,
+    pub hash64: u64,
+    pub paint: Option<[u8; 3]>,
+    pub maxed: bool,
+}
+
+impl Build {
+    /// As the file has it: `model:paint:maxed:name`, the paint `RRGGBB` or `-`.
+    pub fn text(&self) -> String {
+        let paint = self.paint.map_or("-".to_owned(), |[r, g, b]| format!("{r:02X}{g:02X}{b:02X}"));
+        format!("{:X}:{paint}:{}:{}", self.hash64, u8::from(self.maxed), self.name)
+    }
+
+    pub fn parse(text: &str) -> Option<Build> {
+        let mut parts = text.splitn(4, ':');
+        let hash64 = u64::from_str_radix(parts.next()?, 16).ok().filter(|&h| h != 0)?;
+        let paint = match parts.next()? {
+            "-" => None,
+            hex if hex.len() == 6 => {
+                let n = u32::from_str_radix(hex, 16).ok()?;
+                Some([(n >> 16) as u8, (n >> 8) as u8, n as u8])
+            }
+            _ => return None,
+        };
+        let maxed = match parts.next()? {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        };
+        let name = parts.next()?.trim();
+        (!name.is_empty()).then(|| Build { name: name.to_owned(), hash64, paint, maxed })
+    }
+}
+
 /// The most favorites kept.
 pub const MOST_FAVORITES: usize = 64;
+/// The most actors kept as used lately, vehicle builds, and weapons of the loadout.
+pub const MOST_RECENT: usize = 12;
+pub const MOST_BUILDS: usize = 24;
+pub const MOST_LOADOUT: usize = 16;
 /// The amounts a deposit steps through.
 pub const DEPOSITS: [i64; 7] = [1_000, 10_000, 50_000, 100_000, 500_000, 1_000_000, 10_000_000];
 
@@ -121,11 +169,17 @@ pub struct Prefs {
     /// The vehicle the first page's "Spawn Vehicle" spawns.
     pub vehicle: Option<Fav>,
     pub favorites: Vec<Fav>,
+    /// The actors played as or spawned last, the latest first.
+    pub recent: Vec<Fav>,
+    /// Vehicles saved with what this menu gave them.
+    pub builds: Vec<Build>,
+    /// The weapons "Give Saved Loadout" gives.
+    pub loadout: Vec<Fav>,
 }
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { key: 0, combo: 0, right: true, keep_speed: false, speed: 1.0, deposit: 100_000, enter: true, vehicle: None, favorites: Vec::new() }
+        Prefs { key: 0, combo: 0, right: true, keep_speed: false, speed: 1.0, deposit: 100_000, enter: true, vehicle: None, favorites: Vec::new(), recent: Vec::new(), builds: Vec::new(), loadout: Vec::new() }
     }
 }
 
@@ -165,7 +219,12 @@ impl Prefs {
              enter_after_spawn = {}\n\
              {vehicle}\
              # Favorites: kind:key:name (the menu writes them; Tab or Y on a row).\n\
-             favorites = [{favorites}]\n",
+             favorites = [{favorites}]\n\
+             # The actors used last (Play As), vehicle builds saved (model:paint:maxed:name)\n\
+             # and the weapons of the saved loadout: all written by the menu.\n\
+             recent_actors = [{recent}]\n\
+             vehicle_builds = [{builds}]\n\
+             loadout = [{loadout}]\n",
             toml::quote(self.key_name()),
             toml::quote(self.combo_name()),
             toml::quote(if self.right { "right" } else { "left" }),
@@ -175,6 +234,9 @@ impl Prefs {
             self.enter,
             vehicle = self.vehicle.as_ref().map_or(String::new(), |v| format!("spawn_vehicle = {}\n", toml::quote(&v.text()))),
             favorites = self.favorites.iter().map(|f| toml::quote(&f.text())).collect::<Vec<_>>().join(", "),
+            recent = self.recent.iter().map(|f| toml::quote(&f.text())).collect::<Vec<_>>().join(", "),
+            builds = self.builds.iter().map(|b| toml::quote(&b.text())).collect::<Vec<_>>().join(", "),
+            loadout = self.loadout.iter().map(|f| toml::quote(&f.text())).collect::<Vec<_>>().join(", "),
             keys = KEYS.iter().map(|k| k.0).collect::<Vec<_>>().join(", "),
             combos = COMBOS.iter().map(|c| c.0).collect::<Vec<_>>().join(", "),
         )
@@ -227,7 +289,37 @@ impl Prefs {
                         }
                     }
                 }
-                ("open_key" | "pad_combo" | "side" | "keep_game_speed" | "enter_after_spawn" | "spawn_vehicle" | "favorites", _) => {
+                ("recent_actors", Value::Array(list)) => {
+                    for item in list.iter().take(MOST_RECENT) {
+                        match item.as_str().and_then(Fav::parse).filter(|f| f.kind == FavKind::Actor) {
+                            Some(f) if !p.recent.iter().any(|x| x.key == f.key) => p.recent.push(f),
+                            Some(_) => {}
+                            None => bad("an entry is not an actor as the menu writes it"),
+                        }
+                    }
+                }
+                ("vehicle_builds", Value::Array(list)) => {
+                    for item in list.iter().take(MOST_BUILDS) {
+                        match item.as_str().and_then(Build::parse) {
+                            Some(b) => p.builds.push(b),
+                            None => bad("an entry is not a build as the menu writes it"),
+                        }
+                    }
+                }
+                ("loadout", Value::Array(list)) => {
+                    for item in list.iter().take(MOST_LOADOUT) {
+                        match item.as_str().and_then(Fav::parse).filter(|f| f.kind == FavKind::Weapon) {
+                            Some(f) if !p.loadout.iter().any(|x| x.key == f.key) => p.loadout.push(f),
+                            Some(_) => {}
+                            None => bad("an entry is not a weapon as the menu writes it"),
+                        }
+                    }
+                }
+                (
+                    "open_key" | "pad_combo" | "side" | "keep_game_speed" | "enter_after_spawn" | "spawn_vehicle" | "favorites" | "recent_actors"
+                    | "vehicle_builds" | "loadout",
+                    _,
+                ) => {
                     bad("not a value it takes")
                 }
                 _ => bad("not a setting of the menu"),
@@ -261,6 +353,12 @@ mod tests {
                 Fav { kind: FavKind::Vehicle, key: 0x1A2B, name: "Coupe".into() },
                 Fav { kind: FavKind::Place, key: 7, name: "Vice Beach: pier".into() },
             ],
+            recent: vec![Fav { kind: FavKind::Actor, key: 0xD06, name: "Boxer Dog".into() }],
+            builds: vec![
+                Build { name: "Coupe: mine".into(), hash64: 0x1A2B, paint: Some([74, 44, 26]), maxed: true },
+                Build { name: "Bike".into(), hash64: 0x77, paint: None, maxed: false },
+            ],
+            loadout: vec![Fav { kind: FavKind::Weapon, key: 0x51, name: "Pistol".into() }],
         };
         let (q, wrong) = Prefs::parse(&p.text());
         assert!(wrong.is_empty(), "{wrong:?}");
@@ -292,6 +390,16 @@ mod tests {
         assert_eq!(wrong.len(), 4, "{wrong:?}");
         assert_eq!(Fav::parse("weapon:zz:Bat"), None);
         assert_eq!(Fav::parse("outfit:9:"), None);
+        // A build is model:paint:maxed:name, and nothing else.
+        assert_eq!(Build::parse("C0:4A2C1A:1:Coupe: mine"), Some(Build { name: "Coupe: mine".into(), hash64: 0xC0, paint: Some([0x4A, 0x2C, 0x1A]), maxed: true }));
+        for wrong in ["0:-:0:Coupe", "C0:red:0:Coupe", "C0:-:2:Coupe", "C0:-:1:", "C0:-:1"] {
+            assert_eq!(Build::parse(wrong), None, "{wrong}");
+        }
+        let (p, wrong) = Prefs::parse("recent_actors = [\"vehicle:1:Coupe\", \"actor:D06:Boxer Dog\"]\nloadout = [\"weapon:51:Pistol\", \"weapon:51:Pistol\"]\nvehicle_builds = [\"nonsense\"]\n");
+        assert_eq!(p.recent.len(), 1);
+        assert_eq!(p.loadout.len(), 1);
+        assert!(p.builds.is_empty());
+        assert_eq!(wrong.len(), 2, "{wrong:?}");
     }
 
     #[test]

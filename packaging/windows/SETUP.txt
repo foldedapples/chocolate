@@ -55,20 +55,22 @@ until that finishes, and later starts reuse them from cache\.
 Chocolate Menu (in-game trainer, story mode only)
 --------------------------------------------------
 Off until you open it: F11, or RB + d-pad left on a pad (held together).
-Up/Down move, Left/Right change a value, Enter or A selects, Esc or B goes
-back (and closes it from the first page), Tab or Y marks a favorite. While
-it is open the game gets no keyboard or pad input. F9 (performance panel)
-and F10 (settings menu) work as before.
+Up/Down move (hold to scroll), Left/Right change a value, Enter or A
+selects, Esc or B goes back (and closes it from the first page), Tab or Y
+marks a favorite. While it is open the game gets no keyboard or pad input.
+F9 (performance panel) and F10 (settings menu) work as before.
 The first page does these with one press of Enter:
-  Add to BuckMe Bank          Change Outfit          Spawn Vehicle
-  Duplicate Current Vehicle   Clear Wanted Level
-and opens Player, Money & Banking, Wardrobe, Vehicles, Weapons, Teleport,
-World & Weather, Favorites and Settings. It is built in: there is no
-trainer DLL, cheat file or address to set up. It works with game build
+  Add to BuckMe Bank   Change Outfit       Play As
+  Spawn & Enter        Duplicate & Enter   Clear Wanted Level
+Play As lists the game's own characters and animals (search by name);
+Restore Original Character puts you back. The pages are Player & Movement,
+Money & Banking, Wardrobe, Vehicles, Weapons & Ammo, Teleport, World &
+Weather, Glitches & Fun, Favorites and Settings. It is built in: there is
+no trainer DLL, cheat file or address to set up. It works with game build
 1.0.2.1; on another build, or while the game loads, a row says
-"unavailable" and nothing is changed. Green text means the game's own state
-confirmed the change. The menu has nothing for online play and never
-connects to anything. More: docs/CHOCOLATE-MENU.md in the source repository.
+"unavailable" and nothing is changed. The footer says QUEUED, APPLIED (the
+game's own state confirmed it) or UNAVAILABLE. The menu has nothing for
+online play and never connects to anything. More: docs/CHOCOLATE-MENU.md in the source repository.
 
 Where your files are
 --------------------

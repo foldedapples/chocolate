@@ -356,7 +356,7 @@ const COCOA: Palette = Palette {
     background: [24, 14, 9],
     border: [112, 70, 40],
     title: [62, 35, 19],
-    selected: [176, 98, 36],
+    selected: [0, 200, 224],
     rule: [74, 46, 28],
     heading: [255, 244, 228],
     text: [236, 222, 204],
@@ -1456,11 +1456,11 @@ mod tests {
         // The ground lets the game through; the border does not.
         assert_eq!(plain[0], [112, 70, 40, 255]);
         assert_eq!(plain[(h / 2 * w + w / 2) as usize], [24, 14, 9, super::SIDE_GROUND]);
-        assert_eq!(count(&plain, [176, 98, 36, 255]), 0);
+        assert_eq!(count(&plain, [0, 200, 224, 255]), 0);
         assert_eq!(count(&plain, [74, 46, 28, 255]), 0);
         // The cursor's band and a list row's hairline are solid.
         let (_, _, chosen) = draw(vec![empty(Band::Selected), empty(Band::Plain)]);
-        assert!(count(&chosen, [176, 98, 36, 255]) > 0);
+        assert!(count(&chosen, [0, 200, 224, 255]) > 0);
         let (w2, h2, lined) = draw(vec![empty(Band::Lined), empty(Band::Plain)]);
         assert_eq!((w2, h2), (w, h));
         let hairline = count(&lined, [74, 46, 28, 255]);

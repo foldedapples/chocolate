@@ -22,7 +22,8 @@ use m0_trainer_engine::hook;
 use m0_trainer_engine::{MainThreadCmd as Cmd, protag_swap};
 
 use super::actions::{Actions, Facts, Game, Lead, Mark, Outcome, Session, dollars};
-use super::prefs::{DEPOSITS, Fav, FavKind, MOST_FAVORITES, Prefs};
+use super::actions::Custom;
+use super::prefs::{Build, DEPOSITS, Fav, FavKind, MOST_BUILDS, MOST_FAVORITES, MOST_LOADOUT, MOST_RECENT, Prefs};
 
 /// The engine's address table and names, written beside the menu's files
 /// for the engine to read (it takes a folder, not text).
@@ -60,17 +61,30 @@ pub(super) enum Live {
     Character,
     Favorites,
     Engine,
+    /// Who the player is: the actors' browser.
+    PlayAs,
+    /// The actors of one kind ([`Kind`] as a number).
+    Actors(u8),
+    ActorSearch,
+    ActorRecent,
+    ActorFavorites,
+    /// One actor: Play As, or Spawn Nearby.
+    Actor(u64),
+    WeaponSearch,
+    /// The vehicles saved with what this menu gave them.
+    Builds,
+    Fun,
 }
 
 impl Live {
     /// The pages the first page lists, in its order.
-    pub(super) const PAGES: [Live; 8] =
-        [Live::Player, Live::Money, Live::Wardrobe, Live::Vehicle, Live::Weapons, Live::Teleport, Live::World, Live::Favorites];
+    pub(super) const PAGES: [Live; 9] =
+        [Live::Player, Live::Money, Live::Wardrobe, Live::Vehicle, Live::Weapons, Live::Teleport, Live::World, Live::Fun, Live::Favorites];
 
     pub(super) fn title(self) -> &'static str {
         match self {
             Live::Home => "Chocolate Menu",
-            Live::Player => "Player",
+            Live::Player => "Player & Movement",
             Live::Money => "Money & Banking",
             Live::Wardrobe => "Wardrobe",
             Live::Outfits => "Outfits",
@@ -79,13 +93,22 @@ impl Live {
             Live::VehicleClasses => "Spawn Vehicle",
             Live::Vehicles(_) => "Spawn Vehicle",
             Live::VehicleSearch => "Vehicle Search",
-            Live::Weapons => "Weapons",
+            Live::Weapons => "Weapons & Ammo",
             Live::WeaponClasses => "Give Weapon",
             Live::WeaponsOf(_) => "Give Weapon",
             Live::World => "World & Weather",
+            Live::PlayAs => "Play As",
+            Live::Actors(k) => Kind::ALL[usize::from(k).min(3)].title(),
+            Live::ActorSearch => "Actor Search",
+            Live::ActorRecent => "Recently Used",
+            Live::ActorFavorites => "Favorite Actors",
+            Live::Actor(_) => "Actor",
+            Live::WeaponSearch => "Weapon Search",
+            Live::Builds => "Saved Builds",
+            Live::Fun => "Glitches & Fun",
             Live::Teleport => "Teleport",
             Live::Places(_) => "Places",
-            Live::Character => "Character Swap",
+            Live::Character => "Story Lead Swap",
             Live::Favorites => "Favorites",
             Live::Engine => "Engine Status",
         }
@@ -97,10 +120,13 @@ impl Live {
             Live::Money => "The BuckMe bank balance and pocket cash, deposits of any amount.",
             Live::Wardrobe => "Outfits worn at once, saved looks, Restore Original.",
             Live::Vehicle => "Spawn, duplicate, repair, paint, upgrades, fuel.",
-            Live::Weapons => "Give any weapon, ammo, no reload.",
+            Live::Weapons => "Give any weapon, a saved loadout, ammo, no reload.",
+            Live::Fun => "Low gravity, moon jump, slow motion, rainbow cars; Reset All Effects.",
+            Live::PlayAs => "Play as another character or an animal, or spawn one nearby.",
+            Live::Character => "Which story character each lead is, through the game's own swap.",
             Live::Teleport => "To your map waypoint, or to a named place.",
-            Live::World => "Time of day, weather, gravity, traffic, game speed.",
-            Live::Favorites => "The vehicles, weapons, places and outfits you marked (Tab, or Y on a pad).",
+            Live::World => "Time, weather, gravity, traffic, props, and Clean Up of what was spawned.",
+            Live::Favorites => "The vehicles, weapons, places, outfits and actors you marked (Tab, or Y on a pad).",
             _ => "",
         }
     }
@@ -149,6 +175,21 @@ pub(super) struct Local {
     paint: usize,
     /// What the vehicle search looks for.
     pub search: String,
+    pub actor_search: String,
+    pub weapon_search: String,
+    /// The wardrobe piece "Remove Item" takes off.
+    piece: usize,
+    ammo: usize,
+    /// The weapons given from this menu in this run, the latest last.
+    given: Vec<Fav>,
+    /// The row asked to be pressed again before it acts.
+    armed: Option<u64>,
+    /// Effects of Glitches & Fun that are the menu's to undo.
+    moon: bool,
+    slow: bool,
+    randomizer: bool,
+    /// A count mixed into the random picks.
+    rolls: u64,
 }
 
 impl Default for Local {
@@ -167,12 +208,43 @@ impl Default for Local {
             outfit: None,
             paint: 0,
             search: String::new(),
+            actor_search: String::new(),
+            weapon_search: String::new(),
+            piece: 0,
+            ammo: 2,
+            given: Vec::new(),
+            armed: None,
+            moon: false,
+            slow: false,
+            randomizer: false,
+            rolls: 0,
         }
     }
 }
 
 const GRAVITY: [(&str, f32); 5] = [("Normal", 1.0), ("Moon", 0.16), ("Low", 0.4), ("Zero", 0.0), ("Heavy", 2.0)];
 const DENSITY: [(&str, f32); 5] = [("None", 0.0), ("Half", 0.5), ("Normal", 1.0), ("Double", 2.0), ("Triple", 3.0)];
+/// Gravity's place in [`GRAVITY`] for the effects that set it.
+const NORMAL_GRAVITY: usize = 0;
+const MOON_GRAVITY: usize = 1;
+const LOW_GRAVITY: usize = 2;
+/// The game's speed in slow motion.
+const SLOW_MOTION: f32 = 0.35;
+/// The pieces "Remove Item" takes off, and the engine's group of each.
+const PIECES: [(&str, u8); 11] = [
+    ("Hat", 0),
+    ("Glasses", 1),
+    ("Mask", 2),
+    ("Jacket", 3),
+    ("Top", 4),
+    ("Bottoms", 6),
+    ("Dress", 7),
+    ("Footwear", 8),
+    ("Bag", 9),
+    ("Watch", 10),
+    ("Gloves", 11),
+];
+const AMMO: [u32; 6] = [30, 60, 120, 250, 500, 999];
 const LEADS: [&str; 2] = ["Lucia", "Jason"];
 const SLOTS: [&str; 6] = ["Slot 1", "Slot 2", "Slot 3", "Slot 4", "Slot 5", "Slot 6"];
 const PAINTS: [(&str, [u8; 3]); 10] = [
@@ -204,11 +276,76 @@ pub(super) struct Vehicle {
     pub hash64: u64,
 }
 
+/// What an actor is listed under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Story,
+    Civilian,
+    Law,
+    Animal,
+}
+
+impl Kind {
+    const ALL: [Kind; 4] = [Kind::Story, Kind::Civilian, Kind::Law, Kind::Animal];
+
+    fn title(self) -> &'static str {
+        match self {
+            Kind::Story => "Story Characters",
+            Kind::Civilian => "Civilians",
+            Kind::Law => "Law Enforcement",
+            Kind::Animal => "Animals",
+        }
+    }
+}
+
+/// A character or animal model the game has: one to play as, or to spawn.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Actor {
+    pub name: String,
+    /// The game's own name of the model (empty where it is not known).
+    pub model: String,
+    pub kind: Kind,
+    pub hash64: u64,
+}
+
+impl Actor {
+    /// Lives in water: not played on land by chance.
+    fn aquatic(&self) -> bool {
+        self.kind == Kind::Animal && self.model.to_ascii_lowercase().starts_with("crf_")
+    }
+
+    fn dog(&self) -> bool {
+        self.kind == Kind::Animal && format!("{} {}", self.name, self.model).to_ascii_lowercase().contains("dog")
+    }
+}
+
+/// A weapon the game lists.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Weapon {
+    pub name: String,
+    pub model: String,
+    pub class: String,
+    pub hash32: u32,
+    pub award: u32,
+    pub ammo_award: u32,
+    /// Its ammo as an item of the inventory (zero where it has none).
+    pub ammo_item: u32,
+}
+
+impl Weapon {
+    fn give(&self) -> Cmd {
+        Cmd::GiveWeapon { hash32: self.hash32, award_hash32: self.award, ammo_award_hash32: self.ammo_award, equip: true }
+    }
+}
+
 /// The game as the pages need it: [`Game`], and what the engine lists.
 pub(super) trait World: Game {
     fn flag(&self, flag: Flag) -> bool;
     fn set_flag(&mut self, flag: Flag, on: bool);
     fn vehicles(&self) -> Vec<Vehicle>;
+    /// The character and animal models the running game has.
+    fn actors(&self) -> Vec<Actor>;
+    fn weapons(&self) -> Vec<Weapon>;
     /// Outfits: handle, name, and whose ("F", "M", "U").
     fn outfits(&self) -> Vec<(u32, String, String)>;
 }
@@ -233,6 +370,8 @@ pub(super) enum Field {
     Amount,
     /// The vehicle search: letters and digits.
     Search,
+    ActorSearch,
+    WeaponSearch,
 }
 
 /// What a row does.
@@ -244,8 +383,6 @@ enum Run {
     Toggle(Flag, Option<fn(bool) -> Cmd>),
     /// A command with nothing to read back.
     Do(Cmd),
-    /// Two commands, in order.
-    Both(Cmd, Cmd),
     Step(Stepper),
     /// Something of the character swap's, which is called, not queued.
     Swap(Swap),
@@ -268,6 +405,29 @@ enum Run {
     Paint,
     SavePlace,
     Favorite(Fav),
+    PlayAs(u64),
+    SpawnActor(u64),
+    RestoreCharacter,
+    /// A random actor of a kind, played as.
+    Random(Kind),
+    Dog,
+    Weapon(u32),
+    SaveLoadout,
+    GiveLoadout,
+    AmmoAmount,
+    AddAmmo,
+    /// A command sent at the second press.
+    Twice(Cmd),
+    RemovePiece,
+    Strip,
+    SaveBuild,
+    Build(usize),
+    Cleanup,
+    LowGravity,
+    Moon,
+    Slow,
+    Randomizer,
+    ResetFun,
 }
 
 #[derive(Clone, Copy)]
@@ -453,7 +613,8 @@ impl Game for Real {
             .flatten()
             .filter(|n| (0..=6).contains(n));
         let vehicle = if s.world.in_vehicle && s.world.current_veh_ptr > 0x10000 { s.world.current_veh_ptr } else { 0 };
-        let lead = match model_of(s.world.ped_ptr) {
+        let model = model_of(s.world.ped_ptr);
+        let lead = match model {
             0 => None,
             m if m == eng::custom_chars::default_model_hash_for_mp_type(1) => Some(Lead::Lucia),
             m if m == eng::custom_chars::default_model_hash_for_mp_type(0) => Some(Lead::Jason),
@@ -472,6 +633,11 @@ impl Game for Real {
             spawn_pending: hook::has_pending_spawn(),
             outfit: hook::active_outfit_handle(),
             lead,
+            model,
+            original: hook::orig_player_skin_hash64(),
+            animal: hook::is_animal_player(),
+            actors: hook::ped_spawn_success_count(),
+            props: hook::prop_spawn_success_count(),
         }
     }
 
@@ -505,6 +671,54 @@ impl World for Real {
     fn outfits(&self) -> Vec<(u32, String, String)> {
         eng::live_or_catalog_outfits()
     }
+
+    fn actors(&self) -> Vec<Actor> {
+        eng::peds()
+            .into_iter()
+            .filter(|p| p.hash64 != 0)
+            .map(|p| {
+                let kind = match p.category {
+                    eng::names::PedCatalogCategory::Animal => Kind::Animal,
+                    eng::names::PedCatalogCategory::Player => Kind::Story,
+                    // The story's cast: the models its scenes use.
+                    _ if p.model_name.to_ascii_lowercase().starts_with("cs_") => Kind::Story,
+                    _ if p.is_law => Kind::Law,
+                    _ => Kind::Civilian,
+                };
+                let name = [&p.display_name, &p.name, &p.model_name].into_iter().find(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| format!("{:016X}", p.hash64));
+                Actor { name, model: p.model_name, kind, hash64: p.hash64 }
+            })
+            .collect()
+    }
+
+    fn weapons(&self) -> Vec<Weapon> {
+        eng::weapons()
+            .into_iter()
+            .map(|w| Weapon {
+                name: if w.name.is_empty() { w.model_name.clone() } else { w.name },
+                model: w.model_name,
+                class: w.category,
+                hash32: w.hash32,
+                award: w.award_hash32,
+                ammo_award: w.ammo_award_hash32,
+                ammo_item: if w.in_inv_db { w.ammo_hash32 } else { 0 },
+            })
+            .collect()
+    }
+}
+
+/// Whether the engine's address table has every one of `keys` for this
+/// game build: a row whose action needs one it lacks is left out.
+fn bound(keys: &[&str]) -> bool {
+    keys.iter().all(|k| offset(k) != 0)
+}
+
+/// What changing who the player is needs, and spawning an actor.
+const ACTOR_KEYS: [&str; 4] = ["create_ped_direct", "ped_params_ctor", "add_ped_to_world", "request_model_by_id"];
+
+fn actors_bound() -> bool {
+    static BOUND: OnceLock<bool> = OnceLock::new();
+    *BOUND.get_or_init(|| bound(&ACTOR_KEYS))
 }
 
 /// The sorted, distinct groups of a catalog.
@@ -520,7 +734,9 @@ fn group_of(text: &str) -> &str {
 }
 
 /// The toggles, and the command that goes with each one's change.
-const TOGGLES: [(Flag, Option<fn(bool) -> Cmd>); 23] = [
+const TOGGLES: [(Flag, Option<fn(bool) -> Cmd>); 25] = [
+    (Flag::Loop(hook::LOOP_RAINBOW_TRAFFIC), None),
+    (Flag::Loop(hook::LOOP_VEH_HORN_BOOST), None),
     (Flag::Loop(hook::LOOP_PLAYER_GOD), Some(Cmd::SetPlayerGodMode)),
     (Flag::Loop(hook::LOOP_NO_RAGDOLL), Some(Cmd::SetPedNoRagdoll)),
     (Flag::Loop(hook::LOOP_SEATBELT), Some(Cmd::SetSeatbelt)),
@@ -554,7 +770,8 @@ fn toggle(g: &dyn World, label: &str, about: &str, bit: u64) -> Entry {
 
 /// How many toggles are on (the frozen clock among them).
 pub(super) fn toggles_on(g: &dyn World, l: &Local) -> usize {
-    TOGGLES.iter().filter(|t| g.flag(t.0)).count() + usize::from(l.clock_frozen)
+    TOGGLES.iter().filter(|t| g.flag(t.0)).count()
+        + [l.clock_frozen, l.slow, l.randomizer, l.gravity != NORMAL_GRAVITY].into_iter().filter(|on| *on).count()
 }
 
 /// The outfits listed for `whose`, by name.
@@ -579,6 +796,62 @@ fn spawn_choices(g: &dyn World, p: &Prefs) -> Vec<(u64, String)> {
     let favorites: Vec<(u64, String)> =
         all.iter().filter(|v| p.favorites.iter().any(|f| f.kind == FavKind::Vehicle && f.key == v.0)).cloned().collect();
     if favorites.is_empty() { all } else { favorites }
+}
+
+/// Whether a name or a model's own name has what was typed.
+/// A model's own name is matched whatever joins its parts ("cs cal" finds
+/// `cs_cal`): the keyboard's underscore is not typed here.
+fn has(search: &str, name: &str, model: &str) -> bool {
+    let s = search.trim().to_lowercase();
+    let squash = |t: &str| t.chars().filter(|c| !matches!(c, '_' | '-' | ' ')).collect::<String>().to_lowercase();
+    !s.is_empty() && (name.to_lowercase().contains(&s) || (!squash(&s).is_empty() && squash(model).contains(&squash(&s))))
+}
+
+fn actor_fav(a: &Actor) -> Fav {
+    Fav { kind: FavKind::Actor, key: a.hash64, name: a.name.clone() }
+}
+
+/// An actor's row: it opens the actor's own page.
+fn actor_entry(a: &Actor, p: &Prefs) -> Entry {
+    let star = if p.favorites.iter().any(|f| f.kind == FavKind::Actor && f.key == a.hash64) { "*" } else { "" };
+    let about = if a.model.is_empty() { "Enter: Play As, or Spawn Nearby. Tab or Y: favorite.".to_owned() } else { format!("Model {}. Enter: Play As, or Spawn Nearby. Tab or Y: favorite.", a.model) };
+    let mut e = entry(a.name.clone(), about, Shown::Opens(Live::Actor(a.hash64), star.into()), Run::Open(Live::Actor(a.hash64)));
+    e.key = a.hash64;
+    e.fav = Some(actor_fav(a));
+    e
+}
+
+fn sorted(mut list: Vec<Actor>) -> Vec<Actor> {
+    list.sort_by(|a, b| a.name.cmp(&b.name).then(a.hash64.cmp(&b.hash64)));
+    list
+}
+
+/// The dog "Play as a Dog" is: a breed asked for first where the game has it.
+fn dog(actors: &[Actor]) -> Option<Actor> {
+    let dogs = sorted(actors.iter().filter(|a| a.dog()).cloned().collect());
+    ["rottweiler", "shepherd", "labrador", "retriever"]
+        .iter()
+        .find_map(|breed| dogs.iter().find(|d| format!("{} {}", d.name, d.model).to_ascii_lowercase().contains(breed)))
+        .or(dogs.first())
+        .cloned()
+}
+
+/// A pick among `n` that differs from press to press (no more is asked of it).
+fn pick(seed: u64, n: usize) -> usize {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
+    x ^= x >> 29;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 32;
+    (x % n.max(1) as u64) as usize
+}
+
+/// Who the player is, in words.
+fn playing(g: &dyn World, f: &Facts) -> String {
+    match (f.lead, f.model) {
+        (Some(lead), _) => lead.name().to_owned(),
+        (None, 0) => "-".to_owned(),
+        (None, model) => g.actors().into_iter().find(|a| a.hash64 == model).map_or("another model".to_owned(), |a| a.name),
+    }
 }
 
 fn matches(v: &Vehicle, search: &str) -> bool {
@@ -646,22 +919,27 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                     Run::OutfitStep,
                 ),
                 entry(
-                    "Spawn Vehicle",
-                    format!(
-                        "Enter spawns it on clear ground beside you{}. Left and Right choose; Vehicles has search.",
-                        if p.enter { " and seats you once it is there" } else { "" }
-                    ),
+                    "Spawn & Enter",
+                    "Enter spawns it on clear ground beside you and seats you once it is there. Left and Right choose; Vehicles has search.",
                     Shown::Choice(chosen.unwrap_or_else(|| "choose".into())),
                     Run::SpawnChosen,
                 ),
                 entry(
-                    "Duplicate Current Vehicle",
-                    "Another of the vehicle you are in, beside it, the first left where it is. Paint and upgrades this menu gave it are copied.",
+                    "Duplicate & Enter",
+                    "Another of the vehicle you are in, and you in it; the first stays. Paint and upgrades this menu gave are copied.",
                     Shown::Info(vehicle),
                     Run::Duplicate,
                 ),
                 entry("Clear Wanted Level", "Sets the wanted level to zero and reads it back. Never Wanted is a toggle of its own, under Player.", Shown::Info(wanted), Run::ClearWanted),
             ];
+            if actors_bound() {
+                out.insert(2, entry(
+                    "Play As",
+                    "Become another character or an animal, or spawn one nearby. Search, favorites, and Restore Original Character.",
+                    Shown::Opens(Live::PlayAs, playing(g, f)),
+                    Run::Open(Live::PlayAs),
+                ));
+            }
             for page in Live::PAGES {
                 let count = if page == Live::Favorites { p.favorites.len().to_string() } else { String::new() };
                 out.push(opens(page, count));
@@ -678,22 +956,21 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             button("Heal", "Full health, and your vehicle repaired.", Cmd::ReplenishAndRepair),
             button("Refill Stamina & Cores", "Health, stamina and the other cores full.", Cmd::ReplenishAllCores),
             toggle(g, "God Mode", "You take no damage.", hook::LOOP_PLAYER_GOD),
-            toggle(g, "Infinite Stamina", "Stamina never runs out.", hook::LOOP_INF_STAMINA),
+            toggle(g, "Unlimited Stamina", "Stamina never runs out.", hook::LOOP_INF_STAMINA),
             entry("Clear Wanted Level", "Sets the wanted level to zero and reads it back.", Shown::Button, Run::ClearWanted),
             toggle(g, "Never Wanted", "Keeps the wanted level at zero until you turn this off.", hook::LOOP_NEVER_WANTED),
             entry("Wanted Level", "Left and Right set the stars, 0 to 6.", Shown::Choice(l.wanted.to_string()), Run::Step(Stepper::Wanted)),
             button("Clear Bounty & Heat", "Bounties and police heat are wiped.", Cmd::ClearBountyAndHeat),
             toggle(g, "Super Jump", "Jump much higher.", hook::LOOP_SUPER_JUMP),
-            toggle(g, "Super Run", "Run much faster.", hook::LOOP_SUPER_RUN),
-            toggle(g, "Super Swim", "Swim much faster.", hook::LOOP_SUPER_SWIM),
+            toggle(g, "Fast Run", "Run much faster.", hook::LOOP_SUPER_RUN),
+            toggle(g, "Fast Swim", "Swim much faster.", hook::LOOP_SUPER_SWIM),
             toggle(g, "No Ragdoll", "You are never knocked down.", hook::LOOP_NO_RAGDOLL),
             toggle(g, "Seatbelt", "You are never thrown from a vehicle.", hook::LOOP_SEATBELT),
             toggle(g, "Invisible", "Nobody sees you.", hook::LOOP_INVISIBLE),
             toggle(g, "Ignored by Everyone", "Police and people leave you alone.", hook::LOOP_IGNORED_BY_ALL),
             toggle(g, "Never Drown", "You can stay under water.", hook::LOOP_NEVER_DROWN),
             button("Max All Stats", "Every player stat at its highest.", Cmd::MaxAllPlayerStats),
-            button("Clean Up", "Blood, dirt and damage marks removed.", Cmd::CleanPedDamage),
-            opens(Live::Character, ""),
+            button("Clean Player", "Blood, dirt and damage marks removed.", Cmd::CleanPedDamage),
         ],
         Live::Money => {
             let read = |n: i64| if ready { dollars(n) } else { "-".into() };
@@ -731,13 +1008,27 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                     Shown::Choice(whose),
                     Run::Step(Stepper::Whose),
                 ),
-                entry("Restore Original", "The outfit worn before this menu changed it.", Shown::Button, Run::RestoreOutfit),
+                entry("Restore Original Outfit", "The outfit worn before this menu changed it or took pieces off.", Shown::Button, Run::RestoreOutfit),
                 entry("Save Current Look", "The outfit and body as they are now, kept as a look.", Shown::Button, Run::SaveLook),
                 entry("Saved Looks", "Looks kept; Enter wears one.", Shown::Opens(Live::Looks, eng::saved_outfits().len().to_string()), Run::Open(Live::Looks)),
                 button("Random Outfit", "A random outfit from your character's wardrobe.", Cmd::RandomizePlayerWardrobe),
             ];
             for (slot, name) in SLOTS.iter().enumerate() {
                 out.push(entry(*name, "Left and Right step this part of the outfit.", Shown::Choice("< >".into()), Run::Step(Stepper::Slot(slot as u8))));
+            }
+            out.push(entry(
+                "Remove Item",
+                "Left and Right choose a piece; Enter takes it off. Restore Original Outfit puts the outfit back.",
+                Shown::Choice(PIECES[l.piece].0.into()),
+                Run::RemovePiece,
+            ));
+            if bound(&["strip_base_outfit_hash"]) {
+                out.push(entry(
+                    "Remove All Clothing",
+                    "Every piece that comes off is taken off; the model's own body layers stay. Restore Original Outfit undoes it.",
+                    Shown::Button,
+                    Run::Strip,
+                ));
             }
             out.push(button("Clean Clothes", "Blood and dirt removed.", Cmd::CleanPedDamage));
             out
@@ -771,13 +1062,16 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
         }
         Live::Vehicle => vec![
             entry("Spawn Vehicle", "Search, classes and every vehicle the game lists.", Shown::Opens(Live::VehicleClasses, g.vehicles().len().to_string()), Run::Open(Live::VehicleClasses)),
+            entry("Spawn & Enter", "The vehicle chosen on the first page, and you in it. Left and Right choose.", Shown::Choice(p.vehicle.as_ref().map_or("choose".into(), |v| v.name.clone())), Run::SpawnChosen),
             entry(
-                "Duplicate Current Vehicle",
-                "Another of the vehicle you are in, beside it, the first left where it is.",
+                "Duplicate & Enter",
+                "Another of the vehicle you are in, beside it, and you in it; the first is left as it is.",
                 Shown::Button,
                 Run::Duplicate,
             ),
-            entry("Enter After Spawning", "You are seated in a vehicle once it is seen to be there.", Shown::Toggle(p.enter), Run::EnterAfter),
+            entry("Save This Build", "The vehicle you are in, with the paint and upgrades this menu gave it, kept to spawn again.", Shown::Button, Run::SaveBuild),
+            entry("Saved Builds", "Builds kept; Enter spawns one and seats you. Left, twice, deletes one.", Shown::Opens(Live::Builds, p.builds.len().to_string()), Run::Open(Live::Builds)),
+            entry("Enter After Spawning", "For the lists under Spawn Vehicle: you are seated once the vehicle is seen to be there.", Shown::Toggle(p.enter), Run::EnterAfter),
             button("Repair", "Your vehicle as new.", Cmd::VehicleRepairSilent),
             entry("Paint", "Left and Right paint your vehicle.", Shown::Choice(PAINTS[l.paint].0.into()), Run::Paint),
             entry("Max Upgrades", "Every upgrade your vehicle can take.", Shown::Button, Run::MaxUpgrades),
@@ -832,21 +1126,38 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             }
             list.into_iter().map(|v| vehicle_entry(v, p)).collect()
         }
-        Live::Weapons => vec![
-            entry("Give Weapon", "Every weapon the game lists, by kind.", Shown::Opens(Live::WeaponClasses, eng::weapons().len().to_string()), Run::Open(Live::WeaponClasses)),
-            button("Refill Ammo", "Every weapon's ammo full.", Cmd::RefillAllAmmo),
-            toggle(g, "Infinite Ammo", "Ammo never runs out.", hook::LOOP_INF_AMMO),
-            toggle(g, "No Reload", "The clip never empties.", hook::LOOP_NO_RELOAD),
-            toggle(g, "One-Hit Kill", "Everything you hit goes down.", hook::LOOP_ONE_HIT_KILL),
-            toggle(g, "Explosive Ammo", "Bullets explode where they hit.", hook::LOOP_EXPLOSIVE_AMMO),
-            toggle(g, "Fire Ammo", "Bullets set fire to what they hit.", hook::LOOP_FIRE_AMMO),
-            toggle(g, "Explosive Melee", "Punches explode.", hook::LOOP_EXPLOSIVE_MELEE),
-            toggle(g, "No Weapon Wear", "Weapons never degrade.", hook::LOOP_NO_WEP_DEGRADATION),
-            button("Remove All Weapons", "Your weapons are taken away.", Cmd::RemoveAllWeapons),
-        ],
+        Live::Weapons => {
+            let all = g.weapons();
+            let found = all.iter().filter(|w| has(&l.weapon_search, &w.name, &w.model)).count();
+            let last = l.given.last().map_or("give a weapon first".to_owned(), |w| w.name.clone());
+            vec![
+                entry("Give Weapon", "Every weapon the game lists, by kind.", Shown::Opens(Live::WeaponClasses, all.len().to_string()), Run::Open(Live::WeaponClasses)),
+                entry("Search", "Enter, type part of a weapon's name or model, Enter.", Shown::Typed(l.weapon_search.clone()), Run::Type(Field::WeaponSearch)),
+                entry(
+                    "Results",
+                    "The weapons whose name or model has what was typed.",
+                    Shown::Opens(Live::WeaponSearch, if l.weapon_search.trim().is_empty() { String::new() } else { found.to_string() }),
+                    Run::Open(Live::WeaponSearch),
+                ),
+                entry("Give Saved Loadout", "Every weapon of the loadout saved, each with full ammo.", Shown::Info(p.loadout.len().to_string()), Run::GiveLoadout),
+                entry("Save Loadout", "The weapons given from this menu since the game started become the loadout.", Shown::Info(l.given.len().to_string()), Run::SaveLoadout),
+                entry("Ammo Amount", "Left and Right choose how much Add Ammo adds.", Shown::Choice(AMMO[l.ammo].to_string()), Run::AmmoAmount),
+                entry("Add Ammo", "That much ammo for the weapon this menu gave last. Left and Right change the amount.", Shown::Info(last), Run::AddAmmo),
+                button("Refill Equipped Weapon", "The weapon in your hands: clip and reserve full.", Cmd::InstantRefillWeaponAmmo),
+                button("Refill All Weapons", "Every weapon you own: ammo full.", Cmd::RefillAllAmmo),
+                toggle(g, "Unlimited Ammo", "Ammo never runs out. Apart from No Reload.", hook::LOOP_INF_AMMO),
+                toggle(g, "No Reload", "The clip never empties. Apart from Unlimited Ammo.", hook::LOOP_NO_RELOAD),
+                toggle(g, "One-Hit Kill", "Everything you hit goes down.", hook::LOOP_ONE_HIT_KILL),
+                toggle(g, "Explosive Ammo", "Bullets explode where they hit.", hook::LOOP_EXPLOSIVE_AMMO),
+                toggle(g, "Fire Ammo", "Bullets set fire to what they hit.", hook::LOOP_FIRE_AMMO),
+                toggle(g, "Explosive Melee", "Punches explode.", hook::LOOP_EXPLOSIVE_MELEE),
+                toggle(g, "No Weapon Wear", "Weapons never degrade.", hook::LOOP_NO_WEP_DEGRADATION),
+                entry("Remove All Weapons", "Every weapon you carry is taken away. Asked twice: press Enter again to do it.", Shown::Button, Run::Twice(Cmd::RemoveAllWeapons)),
+            ]
+        }
         Live::WeaponClasses => {
-            let all = eng::weapons();
-            let classes = groups(all.iter().map(|w| w.category.clone()));
+            let all = g.weapons();
+            let classes = groups(all.iter().map(|w| w.class.clone()));
             if classes.is_empty() {
                 return vec![waiting("No weapons listed yet")];
             }
@@ -854,18 +1165,172 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                 .iter()
                 .enumerate()
                 .map(|(i, class)| {
-                    let n = all.iter().filter(|w| group_of(&w.category) == class).count();
+                    let n = all.iter().filter(|w| group_of(&w.class) == class).count();
                     entry(class.clone(), "Open the kind.", Shown::Opens(Live::WeaponsOf(i as u16), n.to_string()), Run::Open(Live::WeaponsOf(i as u16)))
                 })
                 .collect()
         }
         Live::WeaponsOf(class) => {
-            let all = eng::weapons();
-            let classes = groups(all.iter().map(|w| w.category.clone()));
+            let all = g.weapons();
+            let classes = groups(all.iter().map(|w| w.class.clone()));
             let Some(class) = classes.get(usize::from(class)) else { return vec![waiting("No weapons listed yet")] };
-            let mut list: Vec<_> = all.iter().filter(|w| group_of(&w.category) == class).collect();
+            let mut list: Vec<_> = all.iter().filter(|w| group_of(&w.class) == class).collect();
             list.sort_by(|a, b| a.name.cmp(&b.name));
             list.into_iter().map(|w| mark(weapon_entry(w), p)).collect()
+        }
+        Live::WeaponSearch => {
+            let all = g.weapons();
+            let mut list: Vec<_> = all.iter().filter(|w| has(&l.weapon_search, &w.name, &w.model)).collect();
+            list.sort_by(|a, b| a.name.cmp(&b.name));
+            if list.is_empty() {
+                let label = if l.weapon_search.trim().is_empty() { "Nothing typed yet".to_owned() } else { format!("Nothing has \"{}\"", l.weapon_search.trim()) };
+                return vec![entry(label, "Back, then Search: part of a name or of a model.", Shown::Info(String::new()), Run::Nothing)];
+            }
+            list.into_iter().map(|w| mark(weapon_entry(w), p)).collect()
+        }
+        Live::PlayAs => {
+            let all = g.actors();
+            let now = playing(g, f);
+            let mut out = vec![entry(
+                "Playing As",
+                "Who you are now, as the game reads it. A change lasts until you restore it or the game does; it is not saved.",
+                Shown::Info(now),
+                Run::Nothing,
+            )];
+            out.push(entry(
+                "Restore Original Character",
+                "The character you were before the first change, with what they carried. Does nothing if you are that character.",
+                Shown::Info(if f.playing_as_another() { "changed".into() } else { "original".into() }),
+                Run::RestoreCharacter,
+            ));
+            if all.is_empty() {
+                out.push(waiting("No actors listed yet"));
+                return out;
+            }
+            if dog(&all).is_some() {
+                out.push(entry("Play as a Dog", "You become a dog: it runs, sprints and jumps with your controls. Weapons, clothes and vehicles wait until you restore.", Shown::Button, Run::Dog));
+            }
+            let count = |kind: Kind| all.iter().filter(|a| a.kind == kind).count();
+            if count(Kind::Civilian) > 0 {
+                out.push(entry("Random Civilian", "You become a civilian picked by chance.", Shown::Button, Run::Random(Kind::Civilian)));
+            }
+            if all.iter().any(|a| a.kind == Kind::Animal && !a.aquatic()) {
+                out.push(entry("Random Animal", "You become a land animal or a bird picked by chance.", Shown::Button, Run::Random(Kind::Animal)));
+            }
+            let found = all.iter().filter(|a| has(&l.actor_search, &a.name, &a.model)).count();
+            out.push(entry("Search", "Enter, type part of a name (\"dog\") or of a model's own name (\"cs_cal\"), Enter.", Shown::Typed(l.actor_search.clone()), Run::Type(Field::ActorSearch)));
+            out.push(entry(
+                "Results",
+                "The actors whose name or model has what was typed.",
+                Shown::Opens(Live::ActorSearch, if l.actor_search.trim().is_empty() { String::new() } else { found.to_string() }),
+                Run::Open(Live::ActorSearch),
+            ));
+            for (i, kind) in Kind::ALL.into_iter().enumerate() {
+                if count(kind) > 0 {
+                    out.push(entry(kind.title(), "Every model of this kind the running game has.", Shown::Opens(Live::Actors(i as u8), count(kind).to_string()), Run::Open(Live::Actors(i as u8))));
+                }
+            }
+            let favorites = p.favorites.iter().filter(|x| x.kind == FavKind::Actor).count();
+            out.push(entry("Favorites", "The actors you marked with Tab or Y.", Shown::Opens(Live::ActorFavorites, favorites.to_string()), Run::Open(Live::ActorFavorites)));
+            out.push(entry("Recently Used", "The actors you played as or spawned last.", Shown::Opens(Live::ActorRecent, p.recent.len().to_string()), Run::Open(Live::ActorRecent)));
+            out.push(opens(Live::Character, ""));
+            out
+        }
+        Live::Actors(kind) => {
+            let kind = Kind::ALL[usize::from(kind).min(3)];
+            let list = sorted(g.actors().into_iter().filter(|a| a.kind == kind).collect());
+            if list.is_empty() {
+                return vec![waiting("No actors listed yet")];
+            }
+            list.iter().map(|a| actor_entry(a, p)).collect()
+        }
+        Live::ActorSearch => {
+            let list = sorted(g.actors().into_iter().filter(|a| has(&l.actor_search, &a.name, &a.model)).collect());
+            if list.is_empty() {
+                let label = if l.actor_search.trim().is_empty() { "Nothing typed yet".to_owned() } else { format!("Nothing has \"{}\"", l.actor_search.trim()) };
+                return vec![entry(label, "Back, then Search: part of a name, or of a model's own name.", Shown::Info(String::new()), Run::Nothing)];
+            }
+            list.iter().map(|a| actor_entry(a, p)).collect()
+        }
+        Live::ActorRecent | Live::ActorFavorites => {
+            let all = g.actors();
+            let kept: Vec<&Fav> = if page == Live::ActorRecent { p.recent.iter().collect() } else { p.favorites.iter().filter(|x| x.kind == FavKind::Actor).collect() };
+            // Only those the running game has.
+            let list: Vec<Entry> = kept.iter().filter_map(|k| all.iter().find(|a| a.hash64 == k.key)).map(|a| actor_entry(a, p)).collect();
+            if list.is_empty() {
+                let label = if page == Live::ActorRecent { "None used yet" } else { "No favorite actors yet" };
+                return vec![entry(label, "Play As lists the actors; Tab or Y on one marks it.", Shown::Info(String::new()), Run::Nothing)];
+            }
+            list
+        }
+        Live::Actor(hash64) => {
+            let Some(a) = g.actors().into_iter().find(|a| a.hash64 == hash64) else {
+                return vec![entry("Not in this game", "The running game does not have this model.", Shown::Info(String::new()), Run::Nothing)];
+            };
+            let kind = match a.kind {
+                Kind::Animal if a.aquatic() => "Animal (water)",
+                Kind::Animal => "Animal",
+                kind => kind.title(),
+            };
+            let mut play = entry(
+                format!("Play As {}", a.name),
+                if a.kind == Kind::Animal {
+                    "YOU become this animal, with the movement the engine has for it. Weapons, clothes and vehicles wait until you restore."
+                } else {
+                    "YOU become this character: the player's model changes. Restore Original Character undoes it."
+                },
+                Shown::Button,
+                Run::PlayAs(hash64),
+            );
+            play.fav = Some(actor_fav(&a));
+            let mut spawn = entry("Spawn Nearby", "A SEPARATE actor beside you; you stay who you are. Clean Up (World) removes it.", Shown::Button, Run::SpawnActor(hash64));
+            spawn.fav = Some(actor_fav(&a));
+            vec![
+                play,
+                spawn,
+                entry("Model", "The model's own name in the game.", Shown::Info(if a.model.is_empty() { "-".into() } else { a.model.clone() }), Run::Nothing),
+                entry("Kind", "What the game's model says it is.", Shown::Info(kind.into()), Run::Nothing),
+                entry("Restore Original Character", "The character you were before the first change.", Shown::Button, Run::RestoreCharacter),
+            ]
+        }
+        Live::Builds => {
+            if p.builds.is_empty() {
+                return vec![entry("No builds saved", "Vehicles, Save This Build keeps the vehicle you are in.", Shown::Info(String::new()), Run::Nothing)];
+            }
+            p.builds
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    let what = match (b.paint.is_some(), b.maxed) {
+                        (true, true) => "paint, upgrades",
+                        (true, false) => "paint",
+                        (false, true) => "upgrades",
+                        (false, false) => "stock",
+                    };
+                    let mut e = entry(b.name.clone(), "Spawned beside you, you seated, then its paint and upgrades given. Left, twice: delete.", Shown::Info(what.into()), Run::Build(i));
+                    e.key = b.hash64 ^ key_of(&b.name);
+                    e
+                })
+                .collect()
+        }
+        Live::Fun => {
+            let mut out = vec![
+                entry("Low Gravity", "Everything falls slowly. Off: the world's own gravity.", Shown::Toggle(l.gravity == LOW_GRAVITY), Run::LowGravity),
+                entry("Moon Jump", "Super jump with the moon's gravity. Off puts both back.", Shown::Toggle(l.moon), Run::Moon),
+                button("Ragdoll Now", "You go limp where you stand, and get up again.", Cmd::ForcePlayerRagdoll),
+            ];
+            if bound(&["fw_timer_time_scale"]) {
+                out.push(entry("Slow Motion", "The game runs slowly. Off: its own speed.", Shown::Toggle(l.slow), Run::Slow));
+            }
+            out.extend([
+                toggle(g, "Rainbow Cars", "Traffic's paint cycles through colours.", hook::LOOP_RAINBOW_TRAFFIC),
+                toggle(g, "Rainbow Paint", "Your own vehicle's paint cycles.", hook::LOOP_VEH_RAINBOW),
+                toggle(g, "Horn Boost", "Your vehicle surges while you sound the horn.", hook::LOOP_VEH_HORN_BOOST),
+                button("Bounce Cars", "The vehicles around you are thrown up once.", Cmd::LaunchNearbyVehicles { radius: 40.0, upward: 6.0 }),
+                entry("Traffic Randomizer", "Vehicles that drive in are swapped for others by chance. Off: the game's own traffic.", Shown::Toggle(l.randomizer), Run::Randomizer),
+                entry("Reset All Effects", "Every effect of this page off: gravity, jump, speed, paint and traffic as the game has them.", Shown::Button, Run::ResetFun),
+            ]);
+            out
         }
         Live::World => {
             let weathers = eng::weathers();
@@ -879,6 +1344,14 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                 entry("Gravity", "Left and Right change the world's gravity.", Shown::Choice(GRAVITY[l.gravity].0.into()), Run::Step(Stepper::Gravity)),
                 entry("Traffic", "How many vehicles are on the road.", Shown::Choice(DENSITY[l.traffic].0.into()), Run::Step(Stepper::Traffic)),
                 entry("Pedestrians", "How many people are on the street.", Shown::Choice(DENSITY[l.crowd].0.into()), Run::Step(Stepper::Crowd)),
+                entry("Spawn Actor", "People and animals to spawn nearby: each actor has a Spawn Nearby button.", Shown::Opens(Live::PlayAs, String::new()), Run::Open(Live::PlayAs)),
+                button("Spawn Prop", "A small prop picked by chance, where you look.", Cmd::SpawnRandomPropAtCrosshair),
+                entry(
+                    "Clean Up",
+                    "Removes the actors and props this menu spawned, and nothing else of the world.",
+                    Shown::Info(format!("{} spawned", f.actors + f.props)),
+                    Run::Cleanup,
+                ),
             ]
         }
         Live::Teleport => {
@@ -920,7 +1393,7 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             if p.favorites.is_empty() {
                 return vec![entry(
                     "No favorites yet",
-                    "On a vehicle, weapon, place or outfit, Tab (Y on a pad) marks it; the same again takes the mark away.",
+                    "On a vehicle, weapon, place, outfit or actor, Tab (Y on a pad) marks it; the same again takes the mark away.",
                     Shown::Info(String::new()),
                     Run::Nothing,
                 )];
@@ -933,6 +1406,7 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                         FavKind::Weapon => "Enter gives it with full ammo. Tab or Y takes it off this list.",
                         FavKind::Place => "Enter puts you there. Tab or Y takes it off this list.",
                         FavKind::Outfit => "Enter wears it. Tab or Y takes it off this list.",
+                        FavKind::Actor => "Enter opens it: Play As, or Spawn Nearby. Tab or Y takes it off this list.",
                     };
                     let mut e = entry(fav.name.clone(), about, Shown::Info(fav.kind.word().into()), Run::Favorite(fav.clone()));
                     e.key = fav.key ^ key_of(fav.kind.word());
@@ -952,6 +1426,8 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                 info("Ticks", s.ticks.to_string(), "Main-thread ticks the engine has run; it stands still while the game is paused or loading."),
                 info("Vehicles", s.vehicle_count.to_string(), "Vehicles the engine found in the game."),
                 info("Weapons", s.weapon_count.to_string(), "Weapons the engine found in the game."),
+                info("Actors", g.actors().len().to_string(), "Character and animal models the engine found in the game."),
+                info("Play As", if actors_bound() { "bound".into() } else { "unbound".into() }, "Whether the address table has what changing the player's model needs; unbound, the rows are left out."),
                 info("Places", s.location_count.to_string(), "Named places to teleport to."),
                 info("Toggles On", toggles_on(g, l).to_string(), "Toggles that are on."),
             ]
@@ -959,12 +1435,10 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
     }
 }
 
-fn weapon_entry(w: &eng::trainer::WeaponCatalogEntry) -> Entry {
-    let name = if w.name.is_empty() { w.model_name.clone() } else { w.name.clone() };
-    let give = Cmd::GiveWeapon { hash32: w.hash32, award_hash32: w.award_hash32, ammo_award_hash32: w.ammo_award_hash32, equip: true };
-    let mut e = entry(name.clone(), "Given to you with full ammo, and equipped. Tab or Y: favorite.", Shown::Button, Run::Both(give, Cmd::InstantRefillWeaponAmmo));
+fn weapon_entry(w: &Weapon) -> Entry {
+    let mut e = entry(w.name.clone(), "Given to you with full ammo, and equipped. Tab or Y: favorite.", Shown::Button, Run::Weapon(w.hash32));
     e.key = u64::from(w.hash32);
-    e.fav = Some(Fav { kind: FavKind::Weapon, key: u64::from(w.hash32), name });
+    e.fav = Some(Fav { kind: FavKind::Weapon, key: u64::from(w.hash32), name: w.name.clone() });
     e
 }
 
@@ -998,7 +1472,7 @@ fn said(mark: Mark, text: impl Into<String>) -> Done {
 
 /// A command with nothing to read back: sent, and said to be no more.
 fn sent(g: &mut dyn World, cmd: Cmd, label: &str) -> Done {
-    if g.send(cmd) { said(Mark::Working, format!("{label}: sent to the game.")) } else { said(Mark::Unavailable, format!("{label}: the game's queue is full; try again.")) }
+    if g.send(cmd) { said(Mark::Working, format!("{label}: queued for the game.")) } else { said(Mark::Unavailable, format!("{label}: the game's queue is full; try again.")) }
 }
 
 fn step(i: usize, by: i32, n: usize) -> usize {
@@ -1023,7 +1497,93 @@ pub(super) fn run(page: Live, index: usize, key: u64, dir: i32, confirm: bool, c
     };
     let by = if dir != 0 { dir } else { 1 };
     let (label, run) = (e.label.clone(), e.run.clone());
+    // A row asked twice is asked anew once anything else is pressed.
+    let armed = cx.l.armed.take();
+    if let Run::Build(at) = run
+        && dir < 0
+    {
+        let Some(name) = cx.p.builds.get(at).map(|b| b.name.clone()) else { return Done::Quiet };
+        if armed != Some(key) {
+            cx.l.armed = Some(key);
+            return said(Mark::Unavailable, format!("Delete {name}? Left again deletes it; anything else cancels."));
+        }
+        cx.p.builds.remove(at);
+        return said(Mark::Confirmed, format!("{name}: deleted."));
+    }
+    if let Run::Twice(cmd) = run {
+        if !confirm {
+            return Done::Quiet;
+        }
+        if let Some(why) = f.session.why_not() {
+            return said(Mark::Unavailable, why);
+        }
+        if armed != Some(key) {
+            cx.l.armed = Some(key);
+            return said(Mark::Unavailable, format!("{label}? Press Enter again to do it; anything else cancels."));
+        }
+        return sent(cx.g, cmd, &label);
+    }
+    // An animal has no hands for these, and no clothes.
+    if f.animal && confirm_or_step(&run) && human_only(page, &run) {
+        return said(Mark::Unavailable, "Not while you play as an animal. Play As, Restore Original Character first.");
+    }
     do_run(&label, run, &f, by, dir, confirm, cx)
+}
+
+/// Whether a row's run acts on the game (not a page opened or text typed).
+fn confirm_or_step(run: &Run) -> bool {
+    !matches!(run, Run::Nothing | Run::Open(_) | Run::Type(_) | Run::AllOff | Run::EnterAfter | Run::AmmoAmount | Run::DepositAmount)
+}
+
+/// Whether `run` on `page` is for a person: weapons, clothes and vehicles
+/// wait while the player is an animal.
+fn human_only(page: Live, run: &Run) -> bool {
+    matches!(
+        page,
+        Live::Wardrobe | Live::Outfits | Live::Looks | Live::Weapons | Live::WeaponClasses | Live::WeaponsOf(_) | Live::WeaponSearch | Live::Vehicle | Live::VehicleClasses | Live::Vehicles(_) | Live::VehicleSearch | Live::Builds
+    ) || matches!(run, Run::OutfitStep | Run::Outfit(_) | Run::RestoreOutfit | Run::SpawnChosen | Run::Spawn(_) | Run::Duplicate | Run::Weapon(_) | Run::GiveLoadout | Run::Build(_))
+        || matches!(run, Run::Favorite(fav) if matches!(fav.kind, FavKind::Vehicle | FavKind::Weapon | FavKind::Outfit))
+}
+
+/// Puts `actor` first among those used lately.
+fn used(p: &mut Prefs, actor: &Actor) {
+    p.recent.retain(|x| x.key != actor.hash64);
+    p.recent.insert(0, actor_fav(actor));
+    p.recent.truncate(MOST_RECENT);
+}
+
+fn play_as(cx: &mut Ctx, actor: &Actor) -> Done {
+    used(cx.p, actor);
+    Done::Said(cx.a.play_as(cx.g, actor.hash64, &actor.name, actor.kind == Kind::Animal, actor.aquatic()))
+}
+
+fn give(cx: &mut Ctx, w: &Weapon) -> Done {
+    cx.g.send(w.give());
+    cx.l.given.retain(|x| x.key != u64::from(w.hash32));
+    cx.l.given.push(Fav { kind: FavKind::Weapon, key: u64::from(w.hash32), name: w.name.clone() });
+    sent(cx.g, Cmd::InstantRefillWeaponAmmo, &w.name)
+}
+
+/// The effects of Glitches & Fun that are the menu's own, undone; how many were on.
+fn reset_fun(g: &mut dyn World, l: &mut Local) -> usize {
+    let mut n = 0;
+    if l.gravity != NORMAL_GRAVITY {
+        n += 1;
+        l.gravity = NORMAL_GRAVITY;
+        g.send(Cmd::SetWorldGravity(GRAVITY[NORMAL_GRAVITY].1));
+    }
+    if std::mem::take(&mut l.moon) {
+        g.set_flag(Flag::Loop(hook::LOOP_SUPER_JUMP), false);
+    }
+    if std::mem::take(&mut l.slow) {
+        n += 1;
+        g.send(Cmd::SetTimeScale(1.0));
+    }
+    if std::mem::take(&mut l.randomizer) {
+        n += 1;
+        g.send(Cmd::SetRainbomizerTraffic { enabled: false, include_all: false });
+    }
+    n
 }
 
 fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx: &mut Ctx) -> Done {
@@ -1038,6 +1598,8 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             return Done::Type(*field, match field {
                 Field::Amount => cx.p.deposit.to_string(),
                 Field::Search => cx.l.search.clone(),
+                Field::ActorSearch => cx.l.actor_search.clone(),
+                Field::WeaponSearch => cx.l.weapon_search.clone(),
             });
         }
         // The swap keeps its own settings and needs no attached engine.
@@ -1079,6 +1641,26 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             return Done::Quiet;
         }
         Run::Deposit if dir != 0 => return do_run(label, Run::DepositAmount, f, by, dir, false, cx),
+        Run::AmmoAmount => {
+            cx.l.ammo = step(cx.l.ammo, by, AMMO.len());
+            return Done::Quiet;
+        }
+        Run::AddAmmo if dir != 0 => return do_run(label, Run::AmmoAmount, f, by, dir, false, cx),
+        Run::RemovePiece if dir != 0 => {
+            cx.l.piece = step(cx.l.piece, dir, PIECES.len());
+            return Done::Quiet;
+        }
+        Run::SaveLoadout => {
+            if !confirm {
+                return Done::Quiet;
+            }
+            if cx.l.given.is_empty() {
+                return said(Mark::Unavailable, "Give the weapons you want from this menu first; they become the loadout.");
+            }
+            cx.p.loadout = cx.l.given.iter().rev().take(MOST_LOADOUT).rev().cloned().collect();
+            return said(Mark::Confirmed, format!("Loadout saved: {} weapon{}.", cx.p.loadout.len(), if cx.p.loadout.len() == 1 { "" } else { "s" }));
+        }
+        Run::Favorite(fav) if fav.kind == FavKind::Actor => return if confirm { Done::Open(Live::Actor(fav.key)) } else { Done::Quiet },
         Run::EnterAfter => {
             cx.p.enter = !cx.p.enter;
             return Done::Quiet;
@@ -1161,11 +1743,11 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             Err(e) => said(Mark::Failed, format!("Look not saved: {e}.")),
         },
         Run::Look(name) if confirm => match eng::load_and_apply_saved_look(&name, false) {
-            Ok(_) => said(Mark::Working, format!("{name}: sent to the game.")),
+            Ok(_) => said(Mark::Working, format!("{name}: queued for the game.")),
             Err(e) => said(Mark::Unavailable, format!("{name}: {e}.")),
         },
         Run::SpawnChosen if confirm => match cx.p.vehicle.clone() {
-            Some(v) => spawn(cx, v.key, &v.name),
+            Some(v) => Done::Said(cx.a.spawn(cx.g, &v.name, v.key, true)),
             None => Done::Open(Live::VehicleClasses),
         },
         Run::Spawn(hash64) if confirm => {
@@ -1174,8 +1756,7 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
         }
         Run::Duplicate if confirm => {
             let listed = cx.g.vehicles();
-            let enter = cx.p.enter;
-            Done::Said(cx.a.duplicate(cx.g, |model| listed.iter().find(|v| v.hash64 == model).map(|v| v.name.clone()), enter))
+            Done::Said(cx.a.duplicate(cx.g, |model| listed.iter().find(|v| v.hash64 == model).map(|v| v.name.clone()), true))
         }
         Run::ClearWanted if confirm => {
             cx.l.wanted = 0;
@@ -1215,23 +1796,139 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                 cx.l.outfit = Some(fav.key as u32);
                 Done::Said(cx.a.outfit(cx.g, fav.key as u32, &fav.name))
             }
-            FavKind::Weapon => match eng::weapons().iter().find(|w| u64::from(w.hash32) == fav.key) {
-                Some(w) => {
-                    cx.g.send(Cmd::GiveWeapon { hash32: w.hash32, award_hash32: w.award_hash32, ammo_award_hash32: w.ammo_award_hash32, equip: true });
-                    sent(cx.g, Cmd::InstantRefillWeaponAmmo, &fav.name)
-                }
+            FavKind::Weapon => match cx.g.weapons().into_iter().find(|w| u64::from(w.hash32) == fav.key) {
+                Some(w) => give(cx, &w),
                 None => said(Mark::Unavailable, format!("{}: the game does not list this weapon now.", fav.name)),
             },
+            FavKind::Actor => Done::Open(Live::Actor(fav.key)),
             FavKind::Place => match eng::locations().iter().find(|p| place_key(p) == fav.key) {
                 Some(p) => sent(cx.g, Cmd::Teleport([p.x, p.y, p.z]), &fav.name),
                 None => said(Mark::Unavailable, format!("{}: not among the places now.", fav.name)),
             },
         },
-        Run::Do(cmd) if confirm => sent(cx.g, cmd, label),
-        Run::Both(first, then) if confirm => {
-            cx.g.send(first);
-            sent(cx.g, then, label)
+        Run::PlayAs(hash64) if confirm => match cx.g.actors().into_iter().find(|a| a.hash64 == hash64) {
+            Some(actor) => play_as(cx, &actor),
+            None => said(Mark::Unavailable, "The running game does not have this model."),
+        },
+        Run::SpawnActor(hash64) if confirm => match cx.g.actors().into_iter().find(|a| a.hash64 == hash64) {
+            Some(actor) => {
+                used(cx.p, &actor);
+                Done::Said(cx.a.spawn_actor(cx.g, actor.hash64, &actor.name))
+            }
+            None => said(Mark::Unavailable, "The running game does not have this model."),
+        },
+        Run::RestoreCharacter if confirm => Done::Said(cx.a.restore_character(cx.g)),
+        Run::Dog if confirm => match dog(&cx.g.actors()) {
+            Some(actor) => play_as(cx, &actor),
+            None => said(Mark::Unavailable, "The running game lists no dog."),
+        },
+        Run::Random(kind) if confirm => {
+            let list = sorted(cx.g.actors().into_iter().filter(|a| a.kind == kind && !a.aquatic() && a.hash64 != f.model).collect());
+            if list.is_empty() {
+                return said(Mark::Unavailable, "The running game lists none of these.");
+            }
+            cx.l.rolls += 1;
+            let actor = list[pick(f.ticks ^ cx.l.rolls.rotate_left(32), list.len())].clone();
+            play_as(cx, &actor)
         }
+        Run::Weapon(hash32) if confirm => match cx.g.weapons().into_iter().find(|w| w.hash32 == hash32) {
+            Some(w) => give(cx, &w),
+            None => said(Mark::Unavailable, "The game does not list this weapon now."),
+        },
+        Run::GiveLoadout if confirm => {
+            if cx.p.loadout.is_empty() {
+                return said(Mark::Unavailable, "No loadout saved yet: give weapons from this menu, then Save Loadout.");
+            }
+            let all = cx.g.weapons();
+            let have: Vec<Weapon> = cx.p.loadout.iter().filter_map(|x| all.iter().find(|w| u64::from(w.hash32) == x.key).cloned()).collect();
+            if have.is_empty() {
+                return said(Mark::Unavailable, "The game lists none of the loadout's weapons now.");
+            }
+            for w in &have {
+                cx.g.send(w.give());
+            }
+            let missing = cx.p.loadout.len() - have.len();
+            let note = if missing == 0 { String::new() } else { format!(" ({missing} not in this game)") };
+            sent(cx.g, Cmd::RefillAllAmmo, &format!("Loadout of {}{note}", have.len()))
+        }
+        Run::AddAmmo if confirm => {
+            let all = cx.g.weapons();
+            let Some(w) = cx.l.given.last().and_then(|x| all.iter().find(|w| u64::from(w.hash32) == x.key)) else {
+                return said(Mark::Unavailable, "Add Ammo is for a weapon this menu gave: give one first. Refill Equipped Weapon fills any.");
+            };
+            if w.ammo_item == 0 {
+                return said(Mark::Unavailable, format!("{} has no ammo item in this game build; Refill Equipped Weapon fills it.", w.name));
+            }
+            let n = AMMO[cx.l.ammo];
+            sent(cx.g, Cmd::GiveInventoryItem { item_hash32: w.ammo_item, quantity: n }, &format!("{n} ammo for {}", w.name))
+        }
+        Run::RemovePiece if confirm => {
+            cx.a.keep_outfit(f);
+            let (name, group) = PIECES[cx.l.piece];
+            sent(cx.g, Cmd::ClearWardrobeSlotGroup { group, nearest_npc: false }, &format!("{name} off"))
+        }
+        Run::Strip if confirm => {
+            cx.a.keep_outfit(f);
+            sent(cx.g, Cmd::StripPlayerClothes, "All removable clothing off")
+        }
+        Run::SaveBuild if confirm => {
+            if f.vehicle == 0 || f.vehicle_model == 0 {
+                return said(Mark::Unavailable, "Save This Build: get in the vehicle first.");
+            }
+            let Some(v) = cx.g.vehicles().into_iter().find(|v| v.hash64 == f.vehicle_model) else {
+                return said(Mark::Unavailable, "This vehicle's model is not one the game lists for spawning; it is not saved.");
+            };
+            if cx.p.builds.len() >= MOST_BUILDS {
+                return said(Mark::Unavailable, format!("{MOST_BUILDS} builds are kept; delete one first (Tab or Y on it)."));
+            }
+            let custom = cx.a.custom(f.vehicle);
+            let n = cx.p.builds.iter().filter(|b| b.hash64 == v.hash64).count() + 1;
+            let name = format!("{} #{n}", v.name);
+            cx.p.builds.push(Build { name: name.clone(), hash64: v.hash64, paint: custom.paint, maxed: custom.maxed });
+            let note = if custom.paint.is_none() && !custom.maxed { " Stock: paint and upgrades from outside this menu cannot be read." } else { "" };
+            said(Mark::Confirmed, format!("Saved as {name}.{note}"))
+        }
+        Run::Build(at) if confirm => match cx.p.builds.get(at).cloned() {
+            Some(b) if cx.g.vehicles().iter().any(|v| v.hash64 == b.hash64) => Done::Said(cx.a.spawn_build(cx.g, &b.name, b.hash64, Custom { paint: b.paint, maxed: b.maxed })),
+            Some(b) => said(Mark::Unavailable, format!("{}: the game does not list this vehicle now.", b.name)),
+            None => Done::Quiet,
+        },
+        Run::Cleanup if confirm => {
+            cx.g.send(Cmd::SpoonerClearAll);
+            sent(cx.g, Cmd::ClearBodyguards, "Clean Up of what this menu spawned")
+        }
+        Run::LowGravity => {
+            if std::mem::take(&mut cx.l.moon) {
+                cx.g.set_flag(Flag::Loop(hook::LOOP_SUPER_JUMP), false);
+            }
+            cx.l.gravity = if cx.l.gravity == LOW_GRAVITY { NORMAL_GRAVITY } else { LOW_GRAVITY };
+            sent(cx.g, Cmd::SetWorldGravity(GRAVITY[cx.l.gravity].1), if cx.l.gravity == LOW_GRAVITY { "Low gravity on" } else { "Low gravity off" })
+        }
+        Run::Moon => {
+            cx.l.moon = !cx.l.moon;
+            cx.g.set_flag(Flag::Loop(hook::LOOP_SUPER_JUMP), cx.l.moon);
+            cx.l.gravity = if cx.l.moon { MOON_GRAVITY } else { NORMAL_GRAVITY };
+            sent(cx.g, Cmd::SetWorldGravity(GRAVITY[cx.l.gravity].1), if cx.l.moon { "Moon jump on" } else { "Moon jump off" })
+        }
+        Run::Slow => {
+            cx.l.slow = !cx.l.slow;
+            sent(cx.g, Cmd::SetTimeScale(if cx.l.slow { SLOW_MOTION } else { 1.0 }), if cx.l.slow { "Slow motion on" } else { "Slow motion off" })
+        }
+        Run::Randomizer => {
+            cx.l.randomizer = !cx.l.randomizer;
+            sent(cx.g, Cmd::SetRainbomizerTraffic { enabled: cx.l.randomizer, include_all: false }, if cx.l.randomizer { "Traffic randomizer on" } else { "Traffic randomizer off" })
+        }
+        Run::ResetFun if confirm => {
+            let mut n = reset_fun(cx.g, cx.l);
+            for bit in [hook::LOOP_RAINBOW_TRAFFIC, hook::LOOP_VEH_RAINBOW, hook::LOOP_VEH_HORN_BOOST] {
+                if cx.g.flag(Flag::Loop(bit)) {
+                    n += 1;
+                    cx.g.set_flag(Flag::Loop(bit), false);
+                }
+            }
+            said(Mark::Confirmed, if n == 0 { "No effect was on.".to_owned() } else { format!("{n} effect{} reset.", if n == 1 { "" } else { "s" }) })
+        }
+        Run::Do(cmd) if confirm => sent(cx.g, cmd, label),
         Run::Step(s) => match s {
             Stepper::Hour => {
                 cx.l.hour = (cx.l.hour + by).rem_euclid(24);
@@ -1296,6 +1993,14 @@ pub(super) fn typed(field: Field, text: &str, cx: &mut Ctx) -> Done {
             cx.l.search = text.trim().to_owned();
             if cx.l.search.is_empty() { Done::Quiet } else { Done::Open(Live::VehicleSearch) }
         }
+        Field::ActorSearch => {
+            cx.l.actor_search = text.trim().to_owned();
+            if cx.l.actor_search.is_empty() { Done::Quiet } else { Done::Open(Live::ActorSearch) }
+        }
+        Field::WeaponSearch => {
+            cx.l.weapon_search = text.trim().to_owned();
+            if cx.l.weapon_search.is_empty() { Done::Quiet } else { Done::Open(Live::WeaponSearch) }
+        }
     }
 }
 
@@ -1330,7 +2035,7 @@ pub(super) fn all_off(g: &mut dyn World, l: &mut Local) -> usize {
         l.clock_frozen = false;
         g.send(Cmd::SetClockPaused(false));
     }
-    n
+    n + reset_fun(g, l)
 }
 
 #[cfg(test)]
@@ -1345,6 +2050,8 @@ pub(super) mod tests {
         pub flags: Vec<Flag>,
         pub vehicles: Vec<Vehicle>,
         pub outfits: Vec<(u32, String, String)>,
+        pub actors: Vec<Actor>,
+        pub weapons: Vec<Weapon>,
     }
 
     impl Stage {
@@ -1355,6 +2062,23 @@ pub(super) mod tests {
                 flags: Vec::new(),
                 vehicles: vec![v("Bravado Coupe", "bcoupe", "Sports", 0xC0), v("Vapid Truck", "vtruck", "Trucks", 0xC1), v("Dinka Bike", "dbike", "Bikes", 0xC2)],
                 outfits: vec![(7, "Casual".into(), "F".into()), (21, "Beach".into(), "F".into()), (30, "Suit".into(), "M".into()), (40, "Raincoat".into(), "U".into())],
+                actors: {
+                    let a = |name: &str, model: &str, kind, hash64| Actor { name: name.into(), model: model.into(), kind, hash64 };
+                    vec![
+                        a("Lucia", "player_story000_00", Kind::Story, super::super::actions::tests::LUCIA),
+                        a("Cal", "cs_cal", Kind::Story, 0xCA1),
+                        a("Beach Walker", "a_f_beach_01", Kind::Civilian, 0xB01),
+                        a("Jogger", "a_m_jog_01", Kind::Civilian, 0xB02),
+                        a("Patrol Officer", "s_m_cop_01", Kind::Law, 0xC09),
+                        a("Boxer Dog", "crm_dog_boxer_m_00", Kind::Animal, 0xD06),
+                        a("Bald Eagle", "crb_eagle_bald_00", Kind::Animal, 0xEA6),
+                        a("Bull Shark", "crf_shark_bull_00", Kind::Animal, 0x5A4),
+                    ]
+                },
+                weapons: {
+                    let w = |name: &str, model: &str, class: &str, hash32, ammo_item| Weapon { name: name.into(), model: model.into(), class: class.into(), hash32, award: hash32 + 1, ammo_award: hash32 + 2, ammo_item };
+                    vec![w("Pistol", "w_pi_pistol", "Handguns", 0x51, 0xA51), w("Carbine", "w_ar_carbine", "Rifles", 0x52, 0xA52), w("Bat", "w_me_bat", "Melee", 0x53, 0)]
+                },
             }
         }
     }
@@ -1388,6 +2112,14 @@ pub(super) mod tests {
         fn outfits(&self) -> Vec<(u32, String, String)> {
             self.outfits.clone()
         }
+
+        fn actors(&self) -> Vec<Actor> {
+            self.actors.clone()
+        }
+
+        fn weapons(&self) -> Vec<Weapon> {
+            self.weapons.clone()
+        }
     }
 
     struct Bench {
@@ -1400,6 +2132,14 @@ pub(super) mod tests {
     impl Bench {
         fn new() -> Bench {
             Bench { stage: Stage::ready(), l: Local::default(), p: Prefs::default(), a: Actions::default() }
+        }
+
+        fn row(&mut self, page: Live, label: &str) -> Entry {
+            self.rows(page).into_iter().find(|e| e.label == label).unwrap_or_else(|| panic!("no row {label}"))
+        }
+
+        fn labels(&mut self, page: Live) -> Vec<String> {
+            self.rows(page).into_iter().map(|e| e.label).collect()
         }
 
         fn rows(&mut self, page: Live) -> Vec<Entry> {
@@ -1438,7 +2178,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_first_page_has_the_five_actions_then_the_pages() {
+    fn the_first_page_has_the_six_actions_then_the_pages() {
         let mut b = Bench::new();
         let labels: Vec<String> = b.rows(Live::Home).into_iter().map(|e| e.label).collect();
         assert_eq!(
@@ -1446,16 +2186,18 @@ pub(super) mod tests {
             [
                 "Add to BuckMe Bank",
                 "Change Outfit",
-                "Spawn Vehicle",
-                "Duplicate Current Vehicle",
+                "Play As",
+                "Spawn & Enter",
+                "Duplicate & Enter",
                 "Clear Wanted Level",
-                "Player",
+                "Player & Movement",
                 "Money & Banking",
                 "Wardrobe",
                 "Vehicles",
-                "Weapons",
+                "Weapons & Ammo",
                 "Teleport",
                 "World & Weather",
+                "Glitches & Fun",
                 "Favorites",
                 "All Toggles Off",
             ]
@@ -1464,7 +2206,8 @@ pub(super) mod tests {
         assert_eq!(rows[0].show, Shown::Choice("+$100,000".into()));
         assert!(rows[0].about.contains("Bank $1,000; pocket $250."), "{}", rows[0].about);
         assert_eq!(rows[1].show, Shown::Choice("Casual".into()), "the outfit read from the game");
-        assert_eq!(rows[3].show, Shown::Info("on foot".into()));
+        assert_eq!(rows[2].show, Shown::Opens(Live::PlayAs, "Lucia".into()), "who is played");
+        assert_eq!(rows[4].show, Shown::Info("on foot".into()));
     }
 
     #[test]
@@ -1504,7 +2247,7 @@ pub(super) mod tests {
         b.press(Live::Wardrobe, "Outfits Of", 1);
         let names: Vec<String> = b.rows(Live::Outfits).into_iter().map(|e| e.label).collect();
         assert_eq!(names, ["Raincoat", "Suit"], "Jason's");
-        b.press(Live::Wardrobe, "Restore Original", 0);
+        b.press(Live::Wardrobe, "Restore Original Outfit", 0);
         assert!(!b.settle().is_empty());
         // A character the game does not tell: everyone's.
         b.stage.game.facts.lead = None;
@@ -1523,21 +2266,23 @@ pub(super) mod tests {
         assert_eq!(text(b.press(Live::VehicleSearch, "Vapid Truck", 0)), "Vapid Truck: spawning...");
         assert_eq!(b.settle()[0].text, "Vapid Truck: spawned, and you are in it.");
         // The first page spawns the one chosen last; Right steps on.
-        assert_eq!(b.rows(Live::Home)[2].show, Shown::Choice("Vapid Truck".into()));
-        b.press(Live::Home, "Spawn Vehicle", 1);
+        assert_eq!(b.row(Live::Home, "Spawn & Enter").show, Shown::Choice("Vapid Truck".into()));
+        b.press(Live::Home, "Spawn & Enter", 1);
         assert_eq!(b.p.vehicle.as_ref().unwrap().name, "Bravado Coupe");
         // In the truck: it is what is duplicated, and it is named.
         b.stage.game.facts.vehicle_model = 0xC1;
-        assert_eq!(b.rows(Live::Home)[3].show, Shown::Info("Vapid Truck".into()));
+        assert_eq!(b.row(Live::Home, "Duplicate & Enter").show, Shown::Info("Vapid Truck".into()));
         b.press(Live::Vehicle, "Paint", 1);
-        assert_eq!(text(b.press(Live::Home, "Duplicate Current Vehicle", 0)), "Vapid Truck: spawning...");
+        assert_eq!(text(b.press(Live::Home, "Duplicate & Enter", 0)), "Vapid Truck: spawning...");
         let done = b.settle();
         assert!(done[0].text.starts_with("Copy of Vapid Truck: spawned, and you are in it. The paint"), "{}", done[0].text);
-        // Without entering.
+        // The lists can leave you on foot; Spawn & Enter never does.
         b.press(Live::Vehicle, "Enter After Spawning", 0);
         assert!(!b.p.enter);
-        b.press(Live::Home, "Spawn Vehicle", 0);
+        b.press(Live::Vehicles(1), "Bravado Coupe", 0);
         assert_eq!(b.settle()[0].text, "Bravado Coupe: spawned beside you.");
+        b.press(Live::Home, "Spawn & Enter", 0);
+        assert_eq!(b.settle()[0].text, "Bravado Coupe: spawned, and you are in it.");
     }
 
     #[test]
@@ -1547,7 +2292,7 @@ pub(super) mod tests {
         assert_eq!(fav.name, "Bravado Coupe");
         assert_eq!(favorite(&fav, &mut b.p), "Bravado Coupe: a favorite now.");
         assert_eq!(b.rows(Live::Vehicles(1))[0].show, Shown::Info("*".into()));
-        assert_eq!(b.rows(Live::Home)[12].show, Shown::Opens(Live::Favorites, "1".into()));
+        assert_eq!(b.row(Live::Home, "Favorites").show, Shown::Opens(Live::Favorites, "1".into()));
         assert_eq!(text(b.press(Live::Favorites, "Bravado Coupe", 0)), "Bravado Coupe: spawning...");
         b.settle();
         // One the game no longer lists is said to be unavailable.
@@ -1563,7 +2308,7 @@ pub(super) mod tests {
         assert_eq!(text(b.press(Live::Player, "Never Wanted", 0)), "Never Wanted on.");
         assert_eq!(text(b.press(Live::Player, "God Mode", 0)), "God Mode on.");
         b.press(Live::World, "Freeze Clock", 0);
-        assert_eq!(b.rows(Live::Home)[13].show, Shown::Info("3 on".into()));
+        assert_eq!(b.row(Live::Home, "All Toggles Off").show, Shown::Info("3 on".into()));
         assert_eq!(text(b.press(Live::Home, "All Toggles Off", 0)), "3 toggles turned off.");
         assert!(b.stage.flags.is_empty() && !b.l.clock_frozen);
         assert!(b.stage.game.sent.iter().any(|c| matches!(c, Cmd::SetPlayerGodMode(false))));
@@ -1572,7 +2317,7 @@ pub(super) mod tests {
         // Never Wanted is apart from the one-press clear.
         b.stage.game.level = 2;
         b.stage.game.facts.wanted = Some(2);
-        assert_eq!(b.rows(Live::Home)[4].show, Shown::Info("2 stars".into()));
+        assert_eq!(b.row(Live::Home, "Clear Wanted Level").show, Shown::Info("2 stars".into()));
         b.press(Live::Home, "Clear Wanted Level", 0);
         assert_eq!(b.settle()[0].text, "Wanted level cleared (it was 2 stars); the game reads 0.");
         assert!(b.stage.flags.is_empty(), "the clear turns no toggle on");
@@ -1586,9 +2331,17 @@ pub(super) mod tests {
             for (page, label) in [
                 (Live::Home, "Add to BuckMe Bank"),
                 (Live::Home, "Change Outfit"),
-                (Live::Home, "Spawn Vehicle"),
-                (Live::Home, "Duplicate Current Vehicle"),
+                (Live::Home, "Spawn & Enter"),
+                (Live::Home, "Duplicate & Enter"),
                 (Live::Home, "Clear Wanted Level"),
+                (Live::PlayAs, "Play as a Dog"),
+                (Live::PlayAs, "Restore Original Character"),
+                (Live::Actor(0xCA1), "Spawn Nearby"),
+                (Live::Weapons, "Refill All Weapons"),
+                (Live::Weapons, "Remove All Weapons"),
+                (Live::Wardrobe, "Remove All Clothing"),
+                (Live::Fun, "Slow Motion"),
+                (Live::World, "Clean Up"),
                 (Live::Player, "God Mode"),
                 (Live::Player, "Heal"),
                 (Live::Vehicle, "Repair"),
@@ -1600,6 +2353,214 @@ pub(super) mod tests {
             }
             assert!(b.stage.game.sent.is_empty() && b.stage.flags.is_empty(), "{session:?}");
         }
+    }
+
+    #[test]
+    fn play_as_lists_the_games_actors_by_kind_and_search() {
+        let mut b = Bench::new();
+        assert_eq!(
+            b.labels(Live::PlayAs),
+            [
+                "Playing As",
+                "Restore Original Character",
+                "Play as a Dog",
+                "Random Civilian",
+                "Random Animal",
+                "Search",
+                "Results",
+                "Story Characters",
+                "Civilians",
+                "Law Enforcement",
+                "Animals",
+                "Favorites",
+                "Recently Used",
+                "Story Lead Swap",
+            ]
+        );
+        assert_eq!(b.row(Live::PlayAs, "Animals").show, Shown::Opens(Live::Actors(3), "3".into()));
+        assert_eq!(b.labels(Live::Actors(0)), ["Cal", "Lucia"]);
+        assert_eq!(b.labels(Live::Actors(2)), ["Patrol Officer"]);
+        // By the name shown, or by the model's own, however its parts are joined.
+        let cx = &mut Ctx { g: &mut b.stage, l: &mut b.l, p: &mut b.p, a: &mut b.a };
+        assert_eq!(text(typed(Field::ActorSearch, "dog", cx)), "opens ActorSearch");
+        assert_eq!(b.labels(Live::ActorSearch), ["Boxer Dog"]);
+        b.l.actor_search = "cs cal".into();
+        assert_eq!(b.labels(Live::ActorSearch), ["Cal"]);
+        b.l.actor_search = "CRB_".into();
+        assert_eq!(b.labels(Live::ActorSearch), ["Bald Eagle"]);
+        // An actor's page tells the two actions apart.
+        assert_eq!(b.labels(Live::Actor(0xCA1)), ["Play As Cal", "Spawn Nearby", "Model", "Kind", "Restore Original Character"]);
+        assert_eq!(text(b.press(Live::Actors(0), "Cal", 0)), "opens Actor(3233)");
+        // A game that lists no actors, or no dog, offers neither.
+        b.stage.actors.retain(|a| !a.dog());
+        assert!(!b.labels(Live::PlayAs).contains(&"Play as a Dog".to_owned()));
+        b.stage.actors.clear();
+        assert_eq!(b.labels(Live::PlayAs), ["Playing As", "Restore Original Character", "No actors listed yet"]);
+        assert_eq!(b.labels(Live::Actor(0xCA1)), ["Not in this game"]);
+    }
+
+    #[test]
+    fn a_dog_and_back_and_what_waits_meanwhile() {
+        let mut b = Bench::new();
+        assert_eq!(text(b.press(Live::PlayAs, "Restore Original Character", 0)), "You are the original character already; nothing to restore.");
+        assert_eq!(text(b.press(Live::PlayAs, "Play as a Dog", 0)), "Boxer Dog: loading the model...");
+        assert!(b.settle()[0].text.starts_with("You play as Boxer Dog"));
+        assert_eq!(b.row(Live::PlayAs, "Playing As").show, Shown::Info("Boxer Dog".into()));
+        assert_eq!(b.row(Live::PlayAs, "Restore Original Character").show, Shown::Info("changed".into()));
+        assert_eq!(b.p.recent.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Boxer Dog"]);
+        // Weapons, clothes and vehicles wait; the rest does not.
+        let sent = b.stage.game.sent.len();
+        for (page, label) in [
+            (Live::Home, "Change Outfit"),
+            (Live::Home, "Spawn & Enter"),
+            (Live::Home, "Duplicate & Enter"),
+            (Live::Weapons, "Refill All Weapons"),
+            (Live::WeaponsOf(0), "Pistol"),
+            (Live::Wardrobe, "Remove All Clothing"),
+            (Live::Vehicle, "Repair"),
+        ] {
+            assert!(text(b.press(page, label, 0)).starts_with("Not while you play as an animal"), "{label}");
+        }
+        assert_eq!(b.stage.game.sent.len(), sent, "and nothing was sent for them");
+        assert_eq!(text(b.press(Live::Player, "Heal", 0)), "Heal: queued for the game.");
+        assert_eq!(text(b.press(Live::Weapons, "Give Weapon", 0)), "opens WeaponClasses", "a page still opens");
+        // Another character on top: the way back is still the first.
+        b.press(Live::Actor(0xCA1), "Play As Cal", 0);
+        b.settle();
+        assert_eq!(b.p.recent.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Cal", "Boxer Dog"]);
+        assert_eq!(text(b.press(Live::Actor(0xCA1), "Restore Original Character", 0)), "Restoring the original character...");
+        assert_eq!(b.settle()[0].text, "Original character restored (the game reads the model back).");
+        assert_eq!(b.row(Live::PlayAs, "Playing As").show, Shown::Info("Lucia".into()));
+        assert_eq!(text(b.press(Live::Home, "Change Outfit", 0)), "Raincoat: putting it on...", "clothes again");
+    }
+
+    #[test]
+    fn random_picks_are_of_the_kind_and_spawn_nearby_leaves_the_player() {
+        let mut b = Bench::new();
+        for _ in 0..6 {
+            b.press(Live::PlayAs, "Random Animal", 0);
+            b.settle();
+            let model = b.stage.game.facts.model;
+            assert!([0xD06, 0xEA6].contains(&model), "a land animal or a bird, never the shark: {model:#x}");
+        }
+        b.press(Live::PlayAs, "Random Civilian", 0);
+        b.settle();
+        assert!([0xB01, 0xB02].contains(&b.stage.game.facts.model));
+        b.press(Live::PlayAs, "Restore Original Character", 0);
+        b.settle();
+        let who = b.stage.game.facts.model;
+        assert_eq!(text(b.press(Live::Actor(0xC09), "Spawn Nearby", 0)), "Patrol Officer: spawning nearby...");
+        assert!(b.settle()[0].text.starts_with("Patrol Officer: spawned nearby."));
+        assert_eq!((b.stage.game.facts.model, b.stage.game.facts.actors), (who, 1));
+        assert_eq!(b.row(Live::World, "Clean Up").show, Shown::Info("1 spawned".into()));
+        b.press(Live::World, "Clean Up", 0);
+        assert!(matches!(b.stage.game.sent[b.stage.game.sent.len() - 2..], [Cmd::SpoonerClearAll, Cmd::ClearBodyguards]));
+        // An actor marked is a favorite that opens its page.
+        let fav = b.row(Live::Actors(3), "Boxer Dog").fav.expect("an actor can be a favorite");
+        favorite(&fav, &mut b.p);
+        assert_eq!(b.labels(Live::ActorFavorites), ["Boxer Dog"]);
+        assert_eq!(text(b.press(Live::Favorites, "Boxer Dog", 0)), "opens Actor(3334)");
+    }
+
+    #[test]
+    fn weapons_are_searched_given_saved_as_a_loadout_and_cleared_only_when_asked_twice() {
+        let mut b = Bench::new();
+        b.l.weapon_search = "ar carb".into();
+        assert_eq!(b.labels(Live::WeaponSearch), ["Carbine"]);
+        assert!(text(b.press(Live::Weapons, "Add Ammo", 0)).starts_with("Add Ammo is for a weapon this menu gave"));
+        assert!(text(b.press(Live::Weapons, "Save Loadout", 0)).starts_with("Give the weapons you want"));
+        assert_eq!(text(b.press(Live::WeaponSearch, "Carbine", 0)), "Carbine: queued for the game.");
+        assert!(matches!(b.stage.game.sent[..], [Cmd::GiveWeapon { hash32: 0x52, award_hash32: 0x53, ammo_award_hash32: 0x54, equip: true }, Cmd::InstantRefillWeaponAmmo]));
+        b.press(Live::Weapons, "Add Ammo", 1);
+        assert_eq!(b.row(Live::Weapons, "Ammo Amount").show, Shown::Choice("250".into()));
+        assert_eq!(text(b.press(Live::Weapons, "Add Ammo", 0)), "250 ammo for Carbine: queued for the game.");
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::GiveInventoryItem { item_hash32: 0xA52, quantity: 250 })));
+        b.press(Live::WeaponsOf(1), "Bat", 0);
+        assert!(text(b.press(Live::Weapons, "Add Ammo", 0)).starts_with("Bat has no ammo item"));
+        assert_eq!(text(b.press(Live::Weapons, "Save Loadout", 0)), "Loadout saved: 2 weapons.");
+        let before = b.stage.game.sent.len();
+        assert_eq!(text(b.press(Live::Weapons, "Give Saved Loadout", 0)), "Loadout of 2: queued for the game.");
+        assert!(matches!(b.stage.game.sent[before..], [Cmd::GiveWeapon { hash32: 0x52, .. }, Cmd::GiveWeapon { hash32: 0x53, .. }, Cmd::RefillAllAmmo]));
+        // The two toggles are each their own.
+        b.press(Live::Weapons, "Unlimited Ammo", 0);
+        assert_eq!(b.stage.flags, [Flag::Loop(hook::LOOP_INF_AMMO)]);
+        b.press(Live::Weapons, "No Reload", 0);
+        b.press(Live::Weapons, "Unlimited Ammo", 0);
+        assert_eq!(b.stage.flags, [Flag::Loop(hook::LOOP_NO_RELOAD)]);
+        // Clearing everything is asked twice, and anything else between cancels.
+        let before = b.stage.game.sent.len();
+        assert!(text(b.press(Live::Weapons, "Remove All Weapons", 0)).starts_with("Remove All Weapons? Press Enter again"));
+        b.press(Live::Weapons, "Ammo Amount", 1);
+        assert!(text(b.press(Live::Weapons, "Remove All Weapons", 0)).starts_with("Remove All Weapons? Press Enter again"));
+        assert_eq!(b.stage.game.sent.len(), before);
+        assert_eq!(text(b.press(Live::Weapons, "Remove All Weapons", 0)), "Remove All Weapons: queued for the game.");
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::RemoveAllWeapons)));
+    }
+
+    #[test]
+    fn clothes_come_off_and_the_outfit_before_is_the_one_restored() {
+        let mut b = Bench::new();
+        b.press(Live::Wardrobe, "Remove Item", 1);
+        assert_eq!(b.row(Live::Wardrobe, "Remove Item").show, Shown::Choice("Glasses".into()));
+        assert!(b.stage.game.sent.is_empty(), "choosing a piece removes nothing");
+        assert_eq!(text(b.press(Live::Wardrobe, "Remove Item", 0)), "Glasses off: queued for the game.");
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::ClearWardrobeSlotGroup { group: 1, nearest_npc: false })));
+        assert_eq!(text(b.press(Live::Wardrobe, "Remove All Clothing", 0)), "All removable clothing off: queued for the game.");
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::StripPlayerClothes)));
+        // The game reads another outfit meanwhile; the first is what comes back.
+        b.stage.game.facts.outfit = 21;
+        b.press(Live::Wardrobe, "Restore Original Outfit", 0);
+        b.stage.game.facts.outfit = 7;
+        assert_eq!(b.settle()[0].text, "Original outfit restored (the game reads it back).");
+    }
+
+    #[test]
+    fn a_build_is_saved_spawned_and_deleted_only_when_asked_twice() {
+        let mut b = Bench::new();
+        assert!(text(b.press(Live::Vehicle, "Save This Build", 0)).starts_with("Save This Build: get in"));
+        b.press(Live::Vehicles(1), "Bravado Coupe", 0);
+        b.settle();
+        b.stage.game.facts.vehicle_model = 0xC0;
+        b.press(Live::Vehicle, "Paint", 1);
+        b.press(Live::Vehicle, "Max Upgrades", 0);
+        assert_eq!(text(b.press(Live::Vehicle, "Save This Build", 0)), "Saved as Bravado Coupe #1.");
+        assert_eq!(b.p.builds, [Build { name: "Bravado Coupe #1".into(), hash64: 0xC0, paint: Some(PAINTS[1].1), maxed: true }]);
+        assert_eq!(b.row(Live::Builds, "Bravado Coupe #1").show, Shown::Info("paint, upgrades".into()));
+        let first = b.stage.game.facts.vehicle;
+        assert_eq!(text(b.press(Live::Builds, "Bravado Coupe #1", 0)), "Bravado Coupe #1: spawning...");
+        assert_eq!(b.settle()[0].text, "Bravado Coupe #1: spawned, and you are in it. Its saved paint and upgrades were queued.");
+        assert_ne!(b.stage.game.facts.vehicle, first);
+        assert!(text(b.press(Live::Builds, "Bravado Coupe #1", -1)).starts_with("Delete Bravado Coupe #1? Left again"));
+        assert_eq!(b.p.builds.len(), 1);
+        assert_eq!(text(b.press(Live::Builds, "Bravado Coupe #1", -1)), "Bravado Coupe #1: deleted.");
+        assert_eq!(b.labels(Live::Builds), ["No builds saved"]);
+    }
+
+    #[test]
+    fn effects_go_on_and_reset_all_effects_undoes_each() {
+        let mut b = Bench::new();
+        b.press(Live::Fun, "Moon Jump", 0);
+        assert_eq!(b.stage.flags, [Flag::Loop(hook::LOOP_SUPER_JUMP)]);
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::SetWorldGravity(g)) if *g < 0.2));
+        b.press(Live::Fun, "Low Gravity", 0);
+        assert_eq!(b.row(Live::Fun, "Low Gravity").show, Shown::Toggle(true));
+        assert_eq!(b.row(Live::Fun, "Moon Jump").show, Shown::Toggle(false), "one gravity at a time");
+        b.press(Live::Fun, "Slow Motion", 0);
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::SetTimeScale(s)) if *s < 1.0));
+        b.press(Live::Fun, "Traffic Randomizer", 0);
+        b.press(Live::Fun, "Rainbow Cars", 0);
+        b.press(Live::Fun, "Horn Boost", 0);
+        assert_eq!(text(b.press(Live::Fun, "Bounce Cars", 0)), "Bounce Cars: queued for the game.");
+        let before = b.stage.game.sent.len();
+        assert_eq!(text(b.press(Live::Fun, "Reset All Effects", 0)), "5 effects reset.");
+        let undone = &b.stage.game.sent[before..];
+        assert!(matches!(undone, [Cmd::SetWorldGravity(g), Cmd::SetTimeScale(s), Cmd::SetRainbomizerTraffic { enabled: false, .. }] if *g == 1.0 && *s == 1.0), "{undone:?}");
+        assert!(!b.stage.flags.iter().any(|f| matches!(f, Flag::Loop(bit) if [hook::LOOP_RAINBOW_TRAFFIC, hook::LOOP_VEH_HORN_BOOST].contains(bit))));
+        assert_eq!(text(b.press(Live::Fun, "Reset All Effects", 0)), "No effect was on.");
+        // All Toggles Off undoes them as well.
+        b.press(Live::Fun, "Slow Motion", 0);
+        b.press(Live::Home, "All Toggles Off", 0);
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::SetTimeScale(s)) if *s == 1.0));
     }
 
     #[test]

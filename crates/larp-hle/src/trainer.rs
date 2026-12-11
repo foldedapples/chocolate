@@ -38,7 +38,7 @@ pub use menu::{Pad, Taken, input};
 use prefs::Prefs;
 
 /// The menu's version, shown in its footer.
-pub const VERSION: &str = "0.5";
+pub const VERSION: &str = "0.6";
 
 struct State {
     /// Where the menu's files are (beside the layer's settings file).

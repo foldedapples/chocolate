@@ -1,7 +1,8 @@
 # Chocolate Menu
 
 Chocolate Menu is the trainer built into Chocolate for **single-player story mode**: a compact,
-see-through panel at the side of the screen, under a banner picture (Chocolate's own melting
+see-through dark-chocolate panel at the side of the screen, with cream text, tight rows and a
+bright cyan bar on the selected row, under a banner picture (Chocolate's own melting
 chocolate bar, or yours). It is closed until you open it. There is nothing to install beside
 Chocolate: no trainer DLL, no cheat file, no addresses to find.
 
@@ -31,6 +32,10 @@ that is offline, always.
 | Mark or unmark a favorite | Tab | Y |
 | Type an amount or a search | letters and digits, Backspace erases, Enter sets, Esc cancels | |
 
+Holding a direction scrolls: it moves again after a third of a second, then twelve times a
+second, until you let go. Each page remembers the row you left it on, for as long as the game
+runs.
+
 The key and the pad combination can be changed on the **Settings** page: F11, F12, F6 to F1,
 Insert, Home, End or Delete, and RB + Left, LB + RB + Down, View + RS, View + LB, or none.
 F7 to F10 are never offered: the layer uses them (F9 the performance panel, F10 the settings
@@ -50,23 +55,60 @@ ultrawide display. It stands at the right or the left side (Settings > Menu Side
 
 ## The first page
 
-Five actions, each done with one press of Enter (or A), then the pages.
+Six actions, each done with one press of Enter (or A), then the pages.
 
-| Row | Enter | Left / Right | What the menu reads back before it says "confirmed" |
+| Row | Enter | Left / Right | What the menu reads back before it says "applied" |
 |---|---|---|---|
 | **Add to BuckMe Bank** | credits the amount to the playing character's story-mode BuckMe bank balance | the amount: $1,000 to $10,000,000 (Money & Banking has a custom amount) | the bank balance before and after: `BuckMe +$100,000 confirmed: $248,500 to $348,500; pocket cash unchanged.` Pocket cash is a separate row on Money & Banking. |
 | **Change Outfit** | wears the next outfit of the playing character | the outfit before / after | the outfit the game says is worn. An outfit the game will not put on is reported, and the one worn is named. |
-| **Spawn Vehicle** | spawns the chosen vehicle on clear ground beside you and, with Enter After Spawning on, seats you in it | the vehicle, among your favorites (or all of them) | that the game made the vehicle (a new vehicle it reports); you are seated only after that. |
-| **Duplicate Current Vehicle** | spawns a second vehicle of the model you are in, clear of the first | | that the game made it. Paint and Max Upgrades are put on the copy **when they were set from this menu**; the menu has no verified way to read paint or upgrades put on elsewhere, and says so. On foot it says there is no vehicle. |
+| **Play As** | opens the Play As browser (below) | | |
+| **Spawn & Enter** | spawns the chosen vehicle on clear ground beside you and seats you in it | the vehicle, among your favorites (or all of them) | that the game made the vehicle (a new vehicle it reports); you are seated only after that. |
+| **Duplicate & Enter** | spawns a second vehicle of the model you are in, clear of the first, and seats you in the copy; the first is left as it was | | that the game made it. Paint and Max Upgrades are put on the copy **when they were set from this menu**; the menu has no verified way to read paint or upgrades put on elsewhere, and says so. On foot it says there is no vehicle. |
 | **Clear Wanted Level** | sets the wanted level to zero | | the wanted level itself, read after the change. |
 
-**Never Wanted** is a separate switch (Player page): it keeps the level at zero until you turn it
-off. **All Toggles Off** on the first page turns every switch off at once and puts the game
-speed back to 1x.
+**Never Wanted** is a separate switch (Player & Movement): it keeps the level at zero until you
+turn it off. **All Toggles Off** on the first page turns every switch off at once, undoes the
+Glitches & Fun effects and puts the game speed back to 1x.
 
 | | |
 |---|---|
-| ![A deposit confirmed](images/chocolate-menu/deposit.png) | ![Before the game is ready](images/chocolate-menu/standby.png) |
+| ![A deposit applied](images/chocolate-menu/deposit.png) | ![Before the game is ready](images/chocolate-menu/standby.png) |
+
+## Play As
+
+**Play As** changes the model of the character you control. **Spawn Nearby** makes a separate
+actor beside you and leaves you as you are. They are separate rows on each actor's page.
+
+| | |
+|---|---|
+| ![Play As](images/chocolate-menu/play-as.png) | ![Animals](images/chocolate-menu/animals.png) |
+| ![An actor's page](images/chocolate-menu/actor.png) | |
+
+- **The list is the running game's own.** Story Characters, Civilians, Law Enforcement and
+  Animals are read from the game's model registry by the engine, so only models this game build
+  has are listed, each by display name with its internal model name on its page. **Search**
+  finds either (`dog`, `cal`, `crm_dog`; spaces, `-` and `_` do not matter). The engine's name
+  table for build 1.0.2.1 has Cal, two Brians and many dogs; it has **no entry named Mandie**,
+  so that character is listed only if the game's registry gives it under a name you can search.
+- **Favorites** (Tab or Y on an actor) and **Recently Used** (the last twelve) are kept on disk.
+- **Quick rows:** Play as a Dog, Random Civilian, Random Animal, Restore Original Character.
+- **The way back is kept.** The engine notes the original character once, before the first
+  swap, and keeps it through any number of swaps; the menu also notes the outfit worn then.
+  Restore Original Character puts that character back; when it is already the one played, the
+  row says so and sends nothing.
+- **`applied` is said only after a check:** the game's player model must read as the one asked
+  for, in a session that is still in the world and running. A model that does not load in a few
+  seconds is reported as not applied, and you stay as you were.
+- **As an animal** the engine gives the animal its movement (run, sprint, jump; birds and fish
+  have their own). The menu's weapon, wardrobe and vehicle rows wait: they say
+  `Not while you play as an animal. Play As, Restore Original Character first.`
+- **Session-local.** Nothing about a swap is written to the menu's file or sent to the save by
+  the menu, and a swap is refused while you are in a vehicle. If the game itself puts the
+  original back (a death, a cutscene, a mission change), the menu says so once and forgets the
+  swap.
+
+The Play As row and page are shown only when the engine's bindings for creating and swapping
+actors were found in this game build.
 
 ### When an action is refused
 
@@ -80,30 +122,41 @@ menu has checked:
 - the thing acted on is there: no vehicle, no outfit list, or a vehicle that never appeared, is
   said in words.
 
-Green text is a change the game's own state confirmed. Gold is an action still waiting for the
-game. Red is one the game did not carry out. Amber is one that was not tried. Rows that the menu
-cannot read back (Heal, Repair, weapons, weather and the like) say `sent to the game`, not
-"done": look at the game.
+The footer says where the last action stands, from what really happened: `QUEUED` (gold) it was
+handed to the game's thread and no answer has been read yet; `APPLIED` (green) the game's own
+state confirmed it; `UNAVAILABLE` (amber) it was not tried; `FAILED` (red) the game did not
+carry it out. Rows the menu cannot read back (Heal, Repair, weapons, weather and the like) stay
+at `queued for the game`, never "done": look at the game. Menu rows, favorites and the first
+page all go through this one checked path; there are no other shortcuts.
+
+Rows whose binding was not found in the running game build (Play As, Remove All Clothing, Slow
+Motion) are left out of the menu, not shown greyed.
 
 ## Pages
 
 | Page | What is on it |
 |---|---|
-| **Player** | God Mode, Infinite Stamina, Clear Wanted Level, Never Wanted, Wanted Level, Heal, Refill Stamina & Cores, Clear Bounty & Heat, Max All Stats, Clean Up, Super Jump / Run / Swim, No Ragdoll, Seatbelt, Invisible, Ignored by Everyone, Never Drown, and Character (swap between the leads and other characters) |
+| **Player & Movement** | God Mode, Unlimited Stamina, Clear Wanted Level, Never Wanted, Wanted Level, Heal, Refill Stamina & Cores, Clear Bounty & Heat, Max All Stats, Clean Player, Super Jump, Fast Run, Fast Swim, No Ragdoll, Seatbelt, Invisible, Ignored by Everyone, Never Drown |
 | **Money & Banking** | the BuckMe bank and pocket cash balances, the amount (presets, or Custom Amount typed in), Deposit to BuckMe Bank, Add to Pocket Cash, Unlock Cash Caps |
-| **Wardrobe** | Next Outfit, Browse Outfits (those of the playing character; Outfits Of shows another's), Restore Original, Save Current Look and Saved Looks (kept on disk), Random Outfit, the six clothing slots, Clean Clothes |
-| **Vehicles** | Spawn Vehicle (Search by name or model, classes, every vehicle the game lists), Duplicate Current Vehicle, Enter After Spawning, Repair, Paint, Max Upgrades, Vehicle God Mode, Auto Repair, Infinite Fuel, Refill Fuel, Wash, Flip Upright, Rainbow Paint, Into Nearest Vehicle, Delete This Vehicle |
-| **Weapons** | Give Weapon (by kind), Refill Ammo, Infinite Ammo, No Reload, One-Hit Kill, Explosive and Fire Ammo, Explosive Melee, No Weapon Wear, Remove All Weapons |
+| **Wardrobe** | Next Outfit, Browse Outfits (those of the playing character's rig; Outfits Of shows another's), **Restore Original Outfit** (the outfit worn before this menu first changed anything), Save Current Look and Saved Looks (kept on disk), Random Outfit, the clothing slots, **Remove Item** (hat, glasses, mask, jacket, top, bottoms, footwear, bag, watch, gloves, dress), **Remove All Clothing** (outer clothing off; the model's base body layers stay), Clean Clothes |
+| **Vehicles** | Spawn Vehicle (Search by name or model, classes, every vehicle the game lists), Spawn & Enter, Duplicate & Enter, **Save This Build** and **Saved Builds** (model, with the paint and Max Upgrades set from this menu; Left twice deletes one), Repair, Paint, Max Upgrades, Vehicle God Mode, Auto Repair, Infinite Fuel, Refill Fuel, Wash, Flip Upright, Rainbow Paint, Into Nearest Vehicle, Delete This Vehicle |
+| **Weapons & Ammo** | Give Weapon (Search by name or model, or by kind), **Save Loadout** and **Give Saved Loadout** (the weapons this menu gave), Ammo Amount (30 to 999) and Add Ammo, Refill Equipped Weapon, Refill All Weapons, **Unlimited Ammo** and **No Reload** (two separate switches), One-Hit Kill, Explosive and Fire Ammo, Explosive Melee, No Weapon Wear, Remove All Weapons (asked twice) |
 | **Teleport** | To Map Waypoint, named places by area, Save This Place |
-| **World & Weather** | Hour, Freeze Clock, Weather, Next Weather, Lock Weather, Gravity, Traffic, Pedestrians |
-| **Favorites** | the vehicles, outfits, weapons, places and switches you marked with Tab or Y, each used with Enter |
+| **World & Weather** | Hour, Freeze Clock, Weather, Next Weather, Lock Weather, Gravity, Traffic, Pedestrians, Spawn Actor, Spawn Prop, **Clean Up** (removes only the actors and props this menu spawned) |
+| **Glitches & Fun** | Low Gravity, Moon Jump, Ragdoll Now, Slow Motion, Rainbow Cars, Rainbow Paint, Horn Boost, Bounce Cars, Traffic Randomizer, and **Reset All Effects**, which turns each of them off and puts gravity and time back |
+| **Favorites** | the vehicles, outfits, weapons, places, actors and switches you marked with Tab or Y, each used with Enter |
 | **Settings** | Open Key, Pad Combination, Menu Side, Frame-rate cap, Upscaler, Performance Panel, Game Speed, Keep Game Speed at Start, Mods, Runtimes, Engine Status |
+
+Not in the menu, because the engine gives no verified way to do them: weapon attachments,
+previewing a clothing piece before wearing it (a slot is worn at once; Restore Original Outfit
+undoes it), and reading paint or upgrades that were not set from this menu.
 
 | | |
 |---|---|
 | ![Player](images/chocolate-menu/player.png) | ![Money & Banking](images/chocolate-menu/money.png) |
 | ![Wardrobe](images/chocolate-menu/wardrobe.png) | ![Vehicles](images/chocolate-menu/vehicles.png) |
-| ![Spawn Vehicle](images/chocolate-menu/spawn.png) | |
+| ![Spawn Vehicle](images/chocolate-menu/spawn.png) | ![Weapons & Ammo](images/chocolate-menu/weapons.png) |
+| ![Glitches & Fun](images/chocolate-menu/fun.png) | |
 
 The pictures are drawn by the menu's own code over an abstract background (no game picture),
 with example values: `tools/menu-preview`.
@@ -142,7 +195,10 @@ game_speed = 1
 deposit = 100000          # what Add to BuckMe Bank credits
 enter_after_spawn = true
 spawn_vehicle = "vehicle:1A2B3C4D5E6F7A8B:Name"   # the first page's vehicle
-favorites = ["vehicle:1A2B3C4D5E6F7A8B:Name"]
+favorites = ["vehicle:1A2B3C4D5E6F7A8B:Name", "actor:1A2B3C4D5E6F7A8B:Name"]
+recent_actors = ["actor:1A2B3C4D5E6F7A8B:Name"]          # Play As, Recently Used
+vehicle_builds = ["1A2B3C4D5E6F7A8B:FF8000:1:Name"]      # model : paint or - : maxed : name
+loadout = ["weapon:1A2B3C4D:Name"]                       # Give Saved Loadout
 ```
 
 Saved looks and saved places are the engine's files, in the same folder.
@@ -167,24 +223,41 @@ the menu has no placeholder rows, memory search or cash finder any more.
 
 Tested without the game (it is not on the build machine): navigation by keyboard and pad, every
 action's dispatch, refusal and confirmation against a stand-in for the game, the settings file,
-and the drawing at each scale. **Nothing on this page has been run in GTA VI yet**; every live
+hold-to-scroll, Play As (swap, failure to load, the game putting the original back, restore),
+loadouts, builds, the effects and their reset, and the drawing at each scale. **Nothing on this page has been run in GTA VI yet**; every live
 action is unverified until this checklist is done on a PC with the game (build 1.0.2.1, story
 mode, in the world, title line showing a green `LIVE`):
 
-1. **BuckMe deposit.** Note the bank balance in the game's bank screen. F11, Enter on Add to
-   BuckMe Bank. The menu should say `confirmed` with before and after; the bank screen should
-   show the same new balance, and pocket cash unchanged.
-2. **Outfit.** Enter on Change Outfit: the character changes at once and the menu names the
-   outfit. Wardrobe > Restore Original: the first outfit is back.
-3. **Spawn & enter.** Enter on Spawn Vehicle: the vehicle appears beside you on clear ground and
-   you are in the driver's seat, with `confirmed` in the menu.
-4. **Duplicate.** In a car, Vehicles > Paint (pick one) and Max Upgrades, then Duplicate Current
-   Vehicle: a second car of the same model, paint and upgrades appears clear of the first.
-5. **Wanted.** Get two stars, Enter on Clear Wanted Level: the stars go and the menu says
-   `confirmed`. Never Wanted on: no stars return; off: they can again.
-6. **Save and reload.** Save the game, load that save: the deposit is still in the bank, and
-   nothing else about the save is changed.
-7. **Refusals.** Open the menu during a loading screen: rows are grey and say `Not now`.
+1. **Dog and back.** Play As > Play as a Dog. The footer should go `QUEUED` then `APPLIED`, and
+   you are a dog: walk, sprint, jump, turn the camera. Weapons, Wardrobe and Vehicles rows say
+   they wait. Restore Original Character: you are yourself again, with your outfit, weapons and
+   money as before.
+2. **A named character.** Play As > Search, type `cal`, Enter on the result, Play As Cal:
+   `APPLIED`, and you control Cal. Swap to another, then Restore: the first character is back.
+3. **Weapon and ammo.** Weapons & Ammo > Search, give a pistol; Ammo Amount 250, Add Ammo: the
+   weapon is in the wheel with the ammo added.
+4. **Unlimited Ammo.** On: fire a full magazine and reload; the reserve does not fall. No Reload
+   on: the magazine does not empty. Each off: ammo falls again.
+5. **Unlimited Stamina.** On: sprint for a minute without slowing. Off: stamina drains again.
+6. **Remove and restore an outfit.** Wardrobe > Remove Item (top), then Remove All Clothing,
+   then Restore Original Outfit: the outfit worn at the start is back, `APPLIED`.
+7. **BuckMe deposit.** Note the bank balance in the game's bank screen. Enter on Add to BuckMe
+   Bank. The menu should say `confirmed` with before and after; the bank screen should show the
+   same new balance, and pocket cash unchanged.
+8. **Spawn & Enter, Duplicate & Enter.** The vehicle appears on clear ground and you are in the
+   driver's seat. Paint it and Max Upgrades, Duplicate & Enter: a second car with the same
+   model, paint and upgrades, you in it, the first untouched. Save This Build, then spawn it
+   from Saved Builds.
+9. **Wanted.** Get two stars, Enter on Clear Wanted Level: the stars go. Never Wanted on: no
+   stars return; off: they can again.
+10. **Spawn Nearby and Clean Up.** Spawn two actors and a prop, then World & Weather > Clean Up:
+    those go, and nothing else in the world does.
+11. **Glitches & Fun.** Each effect on, then Reset All Effects: gravity, time and traffic are
+    as before.
+12. **Swaps and the save.** While playing as another character: die, start a mission, watch a
+    cutscene. Then save, load that save: you are the story's character, with the same
+    inventory, money and story progress as before the swap.
+13. **Refusals.** Open the menu during a loading screen: rows are grey and say `Not now`.
 
 Also unknown until then: the panel's look in the game (it is blended over the picture where the
 overlay's blend pass is available, and drawn opaque where it is not), and the open key and pad

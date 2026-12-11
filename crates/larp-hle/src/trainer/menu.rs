@@ -37,7 +37,7 @@ const REFRESH: Duration = Duration::from_millis(250);
 const POLL: Duration = Duration::from_millis(100);
 
 const COLUMNS: u16 = 46;
-const VISIBLE: usize = 15;
+const VISIBLE: usize = 17;
 /// The longest value shown on a row.
 const MOST_VALUE: usize = 18;
 /// The most typed into a row.
@@ -50,6 +50,8 @@ const ON: [u8; 3] = [98, 214, 120];
 const OFF: [u8; 3] = [226, 88, 80];
 const AMBER: [u8; 3] = [236, 176, 96];
 const UNUSABLE: [u8; 3] = [112, 96, 84];
+/// Text on the selection bar: dark, on its bright cyan.
+const ON_BAR: [u8; 3] = [18, 10, 6];
 const DOT: &str = "\u{25CF}";
 const OPENS: &str = "\u{25B8}";
 
@@ -243,7 +245,7 @@ pub fn input(keys: &[u8], pads: &[Pad], anything: bool) -> Taken {
     // An action's answer is looked for whether the menu shows or not, so
     // that one sent just before it closed is known when it opens again.
     let mut changed = false;
-    if s.menu.actions.working() && s.menu.polled.is_none_or(|at| now.duration_since(at) >= POLL) {
+    if s.menu.actions.watching() && s.menu.polled.is_none_or(|at| now.duration_since(at) >= POLL) {
         s.menu.polled = Some(now);
         changed = answers(s);
     }
@@ -274,19 +276,7 @@ pub fn input(keys: &[u8], pads: &[Pad], anything: bool) -> Taken {
         return taken;
     }
     taken.all = true;
-    let mut act = pressed;
-    match s.menu.repeat {
-        _ if pressed & DIRECTIONS != 0 => {
-            let d = pressed & DIRECTIONS;
-            s.menu.repeat = Some((d & d.wrapping_neg(), now + REPEAT_AFTER));
-        }
-        Some((d, _)) if held & d == 0 => s.menu.repeat = None,
-        Some((d, at)) if now >= at => {
-            act |= d;
-            s.menu.repeat = Some((d, now + REPEAT_EVERY));
-        }
-        _ => {}
-    }
+    let act = pressed | repeated(&mut s.menu.repeat, pressed, held, now);
     if s.menu.edit.is_some() && !typed.is_empty() {
         changed |= type_keys(s, &typed);
     }
@@ -352,10 +342,31 @@ fn held(keys: &[u8], pads: &[Pad], typing: bool) -> u32 {
     held
 }
 
+/// Hold-to-scroll: a direction held moves again after [`REPEAT_AFTER`],
+/// then every [`REPEAT_EVERY`], until it is let go. What repeats at `now`.
+fn repeated(repeat: &mut Option<(u32, Instant)>, pressed: u32, held: u32, now: Instant) -> u32 {
+    match *repeat {
+        _ if pressed & DIRECTIONS != 0 => {
+            let d = pressed & DIRECTIONS;
+            *repeat = Some((d & d.wrapping_neg(), now + REPEAT_AFTER));
+            0
+        }
+        Some((d, _)) if held & d == 0 => {
+            *repeat = None;
+            0
+        }
+        Some((d, at)) if now >= at => {
+            *repeat = Some((d, now + REPEAT_EVERY));
+            d
+        }
+        _ => 0,
+    }
+}
+
 /// Keys typed into the value being edited; true if it changed.
 fn type_keys(s: &mut State, typed: &[u8]) -> bool {
     let Some(edit) = s.menu.edit.as_mut() else { return false };
-    let text = edit.field == Field::Search;
+    let text = edit.field != Field::Amount;
     let mut changed = false;
     for &vk in typed {
         let c = match vk {
@@ -640,8 +651,8 @@ fn panel(s: &mut State) -> Panel {
             continue;
         };
         let selected = top + slot == at;
-        let label_tone = if it.dim { Tone::Rgb(UNUSABLE) } else if selected { Tone::Heading } else { Tone::Text };
-        let value_tone = if selected { Tone::Heading } else { Tone::Value };
+        let label_tone = if selected { Tone::Rgb(ON_BAR) } else if it.dim { Tone::Rgb(UNUSABLE) } else { Tone::Text };
+        let value_tone = if selected { Tone::Rgb(ON_BAR) } else { Tone::Value };
         let mut spans = vec![span(1, it.label.clone(), label_tone)];
         // A value is typed on the row the cursor is on, which stays there.
         let editing = s.menu.edit.as_ref().filter(|_| selected);
@@ -662,7 +673,7 @@ fn panel(s: &mut State) -> Panel {
             }
             (Show::Text(t, tone), None) => {
                 let t = fit(t);
-                spans.push(span(right(&t), t, if selected && *tone == Tone::Value { Tone::Heading } else { *tone }));
+                spans.push(span(right(&t), t, if selected { Tone::Rgb(ON_BAR) } else { *tone }));
             }
             (Show::Choice(t), None) => {
                 let t = if selected { format!("< {} >", fit(t)) } else { fit(t) };
@@ -674,7 +685,7 @@ fn panel(s: &mut State) -> Panel {
             }
             (Show::Opens(t), None) => {
                 let t = if t.is_empty() { OPENS.to_owned() } else { format!("{t} {OPENS}") };
-                spans.push(span(right(&t), t, if selected { Tone::Heading } else { Tone::Dim }));
+                spans.push(span(right(&t), t, if selected { Tone::Rgb(ON_BAR) } else { Tone::Dim }));
             }
         }
         // The label stops short of the value.
@@ -689,7 +700,7 @@ fn panel(s: &mut State) -> Panel {
         (_, Some(e)) => (
             match e.field {
                 Field::Amount => "Type the dollars; Backspace erases; Enter sets; Esc cancels.".to_owned(),
-                Field::Search => "Type part of a name; Backspace erases; Enter searches; Esc cancels.".to_owned(),
+                Field::Search | Field::ActorSearch | Field::WeaponSearch => "Type part of a name; Backspace erases; Enter searches; Esc cancels.".to_owned(),
             },
             Tone::Dim,
         ),
@@ -713,7 +724,21 @@ fn panel(s: &mut State) -> Panel {
     let count = format!("{}/{}", at + 1, list.len());
     rows.push(row(
         Band::Plain,
-        vec![span(1, format!("Ver {VERSION}"), Tone::Dim), span(11, "Offline", Tone::Text), span(COLUMNS.saturating_sub(count.len() as u16 + 1), count, Tone::Text)],
+        {
+            let mut spans = vec![span(1, format!("Ver {VERSION}"), Tone::Dim), span(11, "Offline", Tone::Text)];
+            // What became of the action last pressed.
+            if let (Some(note), None) = (&s.menu.note, &s.menu.edit) {
+                let (word, colour) = match note.mark {
+                    Mark::Working => ("QUEUED", GOLD),
+                    Mark::Confirmed => ("APPLIED", ON),
+                    Mark::Unavailable => ("UNAVAILABLE", AMBER),
+                    Mark::Failed => ("FAILED", OFF),
+                };
+                spans.push(span(20, word, Tone::Rgb(colour)));
+            }
+            spans.push(span(COLUMNS.saturating_sub(count.len() as u16 + 1), count, Tone::Text));
+            spans
+        },
     ));
     Panel { columns: COLUMNS, rows }
 }
@@ -858,6 +883,14 @@ mod tests {
         fn outfits(&self) -> Vec<(u32, String, String)> {
             self.stage().outfits()
         }
+
+        fn actors(&self) -> Vec<super::super::engine::Actor> {
+            self.stage().actors()
+        }
+
+        fn weapons(&self) -> Vec<super::super::engine::Weapon> {
+            self.stage().weapons()
+        }
     }
 
     /// A menu over a made-up game that is in the world.
@@ -904,28 +937,33 @@ mod tests {
         assert!(matches!(&p.rows[0].band, Band::Image { image, .. } if image.width == 552));
         assert_eq!(t[1], format!("Home|{DOT} LIVE"));
         assert_eq!(
-            t[2..17],
+            t[2..19],
             [
                 "Add to BuckMe Bank|< +$100,000 >",
                 "Change Outfit|Casual",
-                "Spawn Vehicle|Bravado Coupe",
-                "Duplicate Current Vehicle|on foot",
+                &format!("Play As|Lucia {OPENS}"),
+                "Spawn & Enter|Bravado Coupe",
+                "Duplicate & Enter|on foot",
                 "Clear Wanted Level|-",
-                &format!("Player|{OPENS}"),
+                &format!("Player & Movement|{OPENS}"),
                 &format!("Money & Banking|{OPENS}"),
                 &format!("Wardrobe|{OPENS}"),
                 &format!("Vehicles|{OPENS}"),
-                &format!("Weapons|{OPENS}"),
+                &format!("Weapons & Ammo|{OPENS}"),
                 &format!("Teleport|{OPENS}"),
                 &format!("World & Weather|{OPENS}"),
+                &format!("Glitches & Fun|{OPENS}"),
                 &format!("Favorites|0 {OPENS}"),
                 "All Toggles Off|none on",
                 &format!("Settings|{OPENS}"),
             ]
         );
         assert_eq!(p.rows[2].band, Band::Selected);
-        assert!(p.rows[3..17].iter().all(|r| r.band == Band::Lined), "a hairline under each row");
-        assert_eq!(t.last().unwrap(), &format!("Ver {VERSION}|Offline|1/15"));
+        assert!(p.rows[3..19].iter().all(|r| r.band == Band::Lined), "a hairline under each row");
+        assert_eq!(t.last().unwrap(), &format!("Ver {VERSION}|Offline|1/17"));
+        // The bar's text is dark on its cyan; the other rows' is the cream.
+        assert_eq!(p.rows[2].spans[0].tone, Tone::Rgb(ON_BAR));
+        assert_eq!(p.rows[3].spans[0].tone, Tone::Text);
         let f = s.menu.world.facts();
         assert_eq!(items(&s, &f).len(), VISIBLE, "the first page is shown whole");
         // Every span fits the panel, on every page there is.
@@ -933,7 +971,8 @@ mod tests {
         pages.extend(
             [Live::Player, Live::Money, Live::Wardrobe, Live::Outfits, Live::Looks, Live::Vehicle, Live::VehicleClasses, Live::Vehicles(1), Live::VehicleSearch]
                 .into_iter()
-                .chain([Live::Weapons, Live::WeaponClasses, Live::World, Live::Teleport, Live::Character, Live::Favorites, Live::Engine])
+                .chain([Live::Weapons, Live::WeaponClasses, Live::WeaponSearch, Live::World, Live::Teleport, Live::Character, Live::Favorites, Live::Engine])
+                .chain([Live::PlayAs, Live::Actors(1), Live::Actors(3), Live::ActorSearch, Live::ActorRecent, Live::ActorFavorites, Live::Actor(0xD06), Live::Builds, Live::Fun])
                 .map(Page::Live),
         );
         for page in pages {
@@ -950,7 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn each_of_the_five_is_one_press_and_says_what_the_game_read_back() {
+    fn each_first_page_action_is_one_press_and_says_what_the_game_read_back() {
         let (mut s, game) = test_state();
         s.menu.open = true;
         // Add to BuckMe Bank: Enter on the first row.
@@ -966,7 +1005,27 @@ mod tests {
         press(&mut s, CONFIRM);
         settle(&mut s, &game);
         assert_eq!(note(&s), (Mark::Confirmed, "Raincoat: worn (the game reads it back)."));
-        // Spawn Vehicle: spawned, then entered.
+        // Play As opens its browser; a dog from it, and back.
+        press(&mut s, DOWN);
+        press(&mut s, CONFIRM);
+        assert_eq!(s.menu.page(), Page::Live(Live::PlayAs));
+        s.menu.place(Page::Live(Live::PlayAs)).1 = 2;
+        press(&mut s, CONFIRM);
+        assert_eq!(note(&s), (Mark::Working, "Boxer Dog: loading the model..."));
+        let t = texts(&panel(&mut s));
+        assert_eq!(t.last().unwrap(), &format!("Ver {VERSION}|Offline|QUEUED|3/14"));
+        settle(&mut s, &game);
+        assert_eq!(note(&s).0, Mark::Confirmed);
+        let t = texts(&panel(&mut s));
+        assert_eq!(t[2], "Playing As|Boxer Dog");
+        assert_eq!(t.last().unwrap(), &format!("Ver {VERSION}|Offline|APPLIED|3/14"));
+        s.menu.place(Page::Live(Live::PlayAs)).1 = 1;
+        press(&mut s, CONFIRM);
+        settle(&mut s, &game);
+        assert_eq!(note(&s), (Mark::Confirmed, "Original character restored (the game reads the model back)."));
+        press(&mut s, BACK);
+        assert_eq!(s.menu.place(Page::Main).1, 2, "the cursor is where it was left");
+        // Spawn & Enter: spawned, then entered.
         press(&mut s, DOWN);
         press(&mut s, CONFIRM);
         settle(&mut s, &game);
@@ -994,6 +1053,8 @@ mod tests {
                 Cmd::AddStoryCashAccount { amount: 100_000, account: 1 },
                 Cmd::ApplyPedOutfitHandle(40),
                 Cmd::ProbeRefreshDiag { .. },
+                Cmd::BecomeAnimalSkin { hash64: 0xD06, aquatic: false },
+                Cmd::RestoreOriginalPlayerSkin,
                 Cmd::SpawnVehicleHash64 { hash64: 0xC0, keep_prev: false, warp_inside: false, .. },
                 Cmd::WarpIntoLastSpawnedVehicle,
                 Cmd::SpawnVehicleHash64 { hash64: 0xC0, keep_prev: true, warp_inside: false, .. },
@@ -1011,10 +1072,13 @@ mod tests {
         s.menu.open = true;
         let t = texts(&panel(&mut s));
         assert_eq!(t[1], "Home|standby");
-        for _ in 0..5 {
+        // Every action of the first page (the third row opens a page).
+        for row in [0, 1, 3, 4, 5] {
+            s.menu.place(Page::Main).1 = row;
             press(&mut s, CONFIRM);
             assert_eq!(note(&s), (Mark::Unavailable, "Not now: the game is loading or paused. Try again in the world."));
-            press(&mut s, DOWN);
+            let t = texts(&panel(&mut s));
+            assert!(t.last().unwrap().contains("|UNAVAILABLE|"), "{t:?}");
         }
         assert!(game.stage().game.sent.is_empty());
         // A game build the engine does not know: unavailable, and why.
@@ -1023,7 +1087,7 @@ mod tests {
         press(&mut s, CONFIRM);
         assert_eq!(note(&s), (Mark::Unavailable, "Unavailable: no verified bindings for this game build (title image not recognised)."));
         let t = texts(&panel(&mut s));
-        assert_eq!(t[1], "Player|no bindings");
+        assert_eq!(t[1], "Player & Movement|no bindings");
         assert!(game.stage().game.sent.is_empty());
     }
 
@@ -1032,7 +1096,7 @@ mod tests {
         let (mut s, _game) = test_state();
         s.menu.open = true;
         press(&mut s, UP);
-        assert_eq!(s.menu.place(Page::Main).1, 14, "wrapped to the last");
+        assert_eq!(s.menu.place(Page::Main).1, 16, "wrapped to the last");
         press(&mut s, CONFIRM);
         assert_eq!(s.menu.page(), Page::Settings);
         press(&mut s, RIGHT);
@@ -1042,26 +1106,43 @@ mod tests {
         // Page Up to the top, down to Player, in, and its rows.
         press(&mut s, PREV);
         assert_eq!(s.menu.place(Page::Main).1, 0);
-        for _ in 0..5 {
+        for _ in 0..6 {
             press(&mut s, DOWN);
         }
         press(&mut s, CONFIRM);
         assert_eq!(s.menu.page(), Page::Live(Live::Player));
         let t = texts(&panel(&mut s));
-        assert_eq!(t[1], format!("Player|{DOT} LIVE"));
+        assert_eq!(t[1], format!("Player & Movement|{DOT} LIVE"));
         assert_eq!(t[2], "Heal");
         assert!(t.contains(&format!("God Mode|{DOT}")), "{t:?}");
         // More rows than are shown: the list scrolls with the cursor.
         press(&mut s, NEXT);
         press(&mut s, NEXT);
         let (_, cursor, top) = *s.menu.place(Page::Live(Live::Player));
-        assert_eq!((cursor, top), (18, 4));
+        assert_eq!((cursor, top), (17, 1));
         let t = texts(&panel(&mut s));
-        assert!(t.last().unwrap().ends_with("|19/19"), "{t:?}");
+        assert!(t.last().unwrap().ends_with("|18/18"), "{t:?}");
         press(&mut s, BACK);
         press(&mut s, BACK);
         assert!(!s.menu.open, "back from the first page closes the menu");
         assert!(s.menu.swallow);
+    }
+
+    #[test]
+    fn a_direction_held_scrolls_and_stops_when_let_go() {
+        let start = Instant::now();
+        let mut repeat = None;
+        assert_eq!(repeated(&mut repeat, DOWN, DOWN, start), 0, "the press itself moves once, elsewhere");
+        assert_eq!(repeated(&mut repeat, 0, DOWN, start + REPEAT_AFTER / 2), 0, "not yet");
+        assert_eq!(repeated(&mut repeat, 0, DOWN, start + REPEAT_AFTER), DOWN);
+        assert_eq!(repeated(&mut repeat, 0, DOWN, start + REPEAT_AFTER + REPEAT_EVERY / 2), 0);
+        assert_eq!(repeated(&mut repeat, 0, DOWN, start + REPEAT_AFTER + REPEAT_EVERY), DOWN);
+        // Let go: nothing more, however long.
+        assert_eq!(repeated(&mut repeat, 0, 0, start + REPEAT_AFTER * 4), 0);
+        assert_eq!(repeated(&mut repeat, 0, DOWN, start + REPEAT_AFTER * 8), 0, "held again without a press");
+        // Enter held does not repeat.
+        assert_eq!(repeated(&mut repeat, CONFIRM, CONFIRM, start), 0);
+        assert_eq!(repeated(&mut repeat, 0, CONFIRM, start + REPEAT_AFTER * 2), 0);
     }
 
     #[test]
@@ -1150,9 +1231,9 @@ mod tests {
         press(&mut s, CONFIRM);
         settle(&mut s, &game);
         assert_eq!(note(&s), (Mark::Confirmed, "Vapid Truck: spawned, and you are in it."));
-        // The first page's Spawn Vehicle steps through the favorites now.
+        // The first page's Spawn & Enter steps through the favorites now.
         s.menu.stack.clear();
-        s.menu.place(Page::Main).1 = 2;
+        s.menu.place(Page::Main).1 = 3;
         press(&mut s, RIGHT);
         assert_eq!(s.prefs.vehicle.as_ref().unwrap().name, "Vapid Truck");
         // A row that is none of those says what favorites are.
@@ -1175,7 +1256,7 @@ mod tests {
         let t = texts(&panel(&mut s));
         assert!(t.contains(&format!("God Mode|{DOT}")));
         s.menu.stack.clear();
-        s.menu.place(Page::Main).1 = 13;
+        s.menu.place(Page::Main).1 = 15;
         let t = texts(&panel(&mut s));
         assert!(t.contains(&"All Toggles Off|1 on".to_owned()), "{t:?}");
         press(&mut s, CONFIRM);
@@ -1216,6 +1297,7 @@ mod tests {
         let mut pages = vec![Page::Main, Page::Settings];
         pages.extend(Live::PAGES.map(Page::Live));
         pages.extend([Live::Money, Live::Outfits, Live::VehicleClasses, Live::VehicleSearch, Live::Favorites, Live::Engine].map(Page::Live));
+        pages.extend([Live::PlayAs, Live::Actors(3), Live::Actor(0xD06), Live::Actor(0xCA1), Live::Builds, Live::WeaponSearch, Live::Character].map(Page::Live));
         let mut long = Vec::new();
         for page in pages {
             s.menu.stack = if page == Page::Main { Vec::new() } else { vec![page] };
@@ -1236,7 +1318,7 @@ mod tests {
         game.stage().vehicles[0].name = "An Extraordinarily Long Vehicle Name That Goes On".into();
         s.prefs.vehicle = None;
         let t = texts(&panel(&mut s));
-        assert_eq!(t[4], "Spawn Vehicle|An Extraordinaril~");
+        assert_eq!(t[5], "Spawn & Enter|An Extraordinaril~");
         s.menu.stack = vec![Page::Live(Live::Vehicles(1))];
         let p = panel(&mut s);
         assert!(p.rows[2].spans[0].text.chars().count() <= COLUMNS as usize - 1);
@@ -1259,6 +1341,16 @@ mod tests {
             g.game.facts.vehicle = 0x4000;
             g.game.facts.vehicle_model = 0xC0;
             let v = |name: &str, class: &str, hash64| Vehicle { name: name.into(), model: name.to_lowercase().replace(' ', ""), class: class.into(), hash64 };
+            let a = |name: &str, model: &str, kind, hash64| super::super::engine::Actor { name: name.into(), model: model.into(), kind, hash64 };
+            use super::super::engine::Kind;
+            g.actors.extend([
+                a("Brian Heder", "cs_brian_heder", Kind::Story, 0xB21),
+                a("French Bulldog", "crm_dog_bulldogfrench_m_00", Kind::Animal, 0xD07),
+                a("Rottweiler", "crm_dog_rottweiler_m_00", Kind::Animal, 0xD08),
+                a("American Flamingo", "crb_flamingo_american_00", Kind::Animal, 0xF1A),
+                a("Florida Panther", "crm_panther_florida_00", Kind::Animal, 0xFA7),
+                a("Highway Trooper", "s_m_trooper_01", Kind::Law, 0xC0A),
+            ]);
             g.vehicles.extend([v("Grotti Spyder", "Sports", 0xD0), v("Karin Sedan", "Sedans", 0xD1), v("Pegassi Moto", "Bikes", 0xD2), v("Shitzu Jetski", "Boats", 0xD3)]);
         }
         s.menu.open = true;
@@ -1267,7 +1359,7 @@ mod tests {
         settle(&mut s, &game);
         shots.push(("deposit", panel(&mut s)));
         s.menu.note = None;
-        for (name, page, at) in [("player", Live::Player, 2), ("money", Live::Money, 4), ("wardrobe", Live::Wardrobe, 0), ("vehicles", Live::Vehicle, 4), ("spawn", Live::VehicleClasses, 0)] {
+        for (name, page, at) in [("player", Live::Player, 2), ("money", Live::Money, 4), ("wardrobe", Live::Wardrobe, 0), ("vehicles", Live::Vehicle, 6), ("spawn", Live::VehicleClasses, 0), ("play-as", Live::PlayAs, 2), ("animals", Live::Actors(3), 0), ("actor", Live::Actor(0xD06), 0), ("weapons", Live::Weapons, 9), ("fun", Live::Fun, 1)] {
             s.menu.stack = vec![Page::Live(page)];
             s.menu.place(Page::Live(page)).1 = at;
             shots.push((name, panel(&mut s)));

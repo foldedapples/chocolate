@@ -1395,6 +1395,11 @@ fn wake_decoder() {
             .and_then(|v| v.trim().parse::<i32>().ok())
             .map_or(1, |p| p.clamp(-2, 2));
         tracing::info!(priority, "XMA decoder: thread (LARP_XMA_PRIORITY)");
+        // The F9 panel's audio rows read the counts from now on.
+        larp_gpu::overlay::perf::audio_source(|| {
+            let [underruns, _, slow_passes] = underrun_counts();
+            larp_gpu::overlay::perf::AudioCounts { underruns, slow_passes }
+        });
         decoder_thread(std::thread::Builder::new()
             .name("larp XMA decoder".into())
             .spawn(move || {

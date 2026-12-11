@@ -185,6 +185,12 @@ enum Command {
         /// Write the recommended lines to `settings.ini` and the menu's file.
         #[arg(long)]
         apply: bool,
+        /// What to put first: `low-end` (steadiest frame), `balanced` (the
+        /// table, the default), `console` (as the console shows it) or
+        /// `quality` (the most picture the card carries). Settings you
+        /// change in F10 afterwards are your own (custom).
+        #[arg(long, default_value = "balanced")]
+        profile: String,
     },
     /// Show which runtimes are beside chocolate.exe (Direct3D 12 Agility
     /// SDK, SDL3, DLSS, Streamline, FSR, ...): installed, missing, another
@@ -377,13 +383,13 @@ fn main() -> Result<()> {
                 &title_args,
             )
         }
-        Command::Recommend { exe, apply } => {
+        Command::Recommend { exe, apply, profile } => {
             #[cfg(windows)]
             // The effective profile of this chocolate.exe by its full path, as at start (#4313).
             let heap = nvprofile::startup_heap(nvprofile::own_path()).map(|(mb, _)| mb);
             #[cfg(not(windows))]
             let heap = None;
-            recommend::run(exe.as_deref(), apply, heap)
+            recommend::run(exe.as_deref(), apply, heap, &profile)
         }
         Command::Config => show_config(),
         Command::Runtimes { load } => runtimes::command(load),

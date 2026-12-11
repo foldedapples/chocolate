@@ -15,6 +15,19 @@ An option that an environment variable or the command line fixes (`LARP_UPSCALER
 
 Only options you can see in F10 and `settings.ini` are proposed. Everything outside larp (the NVIDIA driver's shader heap, OptiScaler, MFG Unlocker, Lossless Scaling, the Windows page file) is **advice text**, never an action.
 
+## Profiles
+
+`chocolate.exe recommend --profile <name>` turns the table below toward what you put first. Every profile keeps the table's limits (see *Never proposed*): no Series X on 12 GB or less, no stream budget of its own, no ultra performance.
+
+| Profile | What it changes on top of the table |
+|---|---|
+| `balanced` (default) | nothing: the table as it is |
+| `low-end` | Series S on every card, the console's 30 cap, no generated frames, textures a level further down (2 levels on 8 GB or less) |
+| `console` | the console's 30 cap, no generated frames, full textures on 10 GB and more |
+| `quality` | on 16 GB and more: Series X, full textures, the quality mode; below that, the table |
+
+There is no separate "high performance" profile: the reports show the processor is the limit on every card, so the table already picks speed where it can. Anything you change in F10 afterwards is your own custom setup. Frame generation never counts as performance here: generated frames raise the rate shown, not the game's own (`tools\bench\bench.ps1` reports them apart).
+
 ## What is detected
 
 | What | How | Used for |

@@ -43,14 +43,18 @@ fn cpu_line(name: Option<&str>) -> Option<String> {
     (!name.is_empty()).then(|| format!("cpu            {name}"))
 }
 
-pub fn run(exe: Option<&Path>, apply: bool, heap: Option<Option<u32>>) -> Result<()> {
+pub fn run(exe: Option<&Path>, apply: bool, heap: Option<Option<u32>>, profile: &str) -> Result<()> {
+    let Some(aim) = recommend::Aim::parse(profile) else {
+        anyhow::bail!("unknown profile `{profile}`: one of {}", recommend::Aim::NAMES.join(", "));
+    };
     let hw = recommend::hardware();
-    let proposal = recommend::propose(hw, heap);
+    let proposal = recommend::aimed(recommend::propose(hw, heap), aim);
     println!("this PC        {}", recommend::hardware_line(hw));
     if let Some(line) = cpu_line(crate::header::cpu_name().as_deref()) {
         println!("{line}");
     }
     println!("class          {:?}, {:?}", proposal.family, proposal.tier);
+    println!("profile        {aim:?}");
     let settings = settings_file(exe);
     let changes = match &settings {
         Ok(path) => {

@@ -318,6 +318,81 @@ pub fn propose(hw: &Hardware, heap: Option<Option<u32>>) -> Proposal {
     Proposal { family, tier, lines, advice }
 }
 
+/// What a player puts first, on top of the table ([`propose`], which is
+/// [`Aim::Balanced`]): `larp recommend --profile`. Every aim keeps the table's
+/// limits ("Never proposed" in `docs/recommended-settings.md`): no Series X on
+/// 12 GB or less, no stream budget of its own, no ultra performance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aim {
+    /// The steadiest frame on a card or processor at the edge: Series S, the
+    /// console's 30 cap, textures a level further down, no generated frames.
+    LowEnd,
+    /// The table as it is.
+    Balanced,
+    /// As the console shows it: its 30 cap, no generated frames, full
+    /// textures where the card's memory carries them.
+    Console,
+    /// The most picture the card carries: on 16 GB and more Series X, full
+    /// textures and the quality mode; below that, the table.
+    Quality,
+}
+
+impl Aim {
+    pub const NAMES: [&'static str; 4] = ["low-end", "balanced", "console", "quality"];
+
+    pub fn parse(name: &str) -> Option<Aim> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "low-end" | "lowend" | "low" => Some(Aim::LowEnd),
+            "balanced" => Some(Aim::Balanced),
+            "console" | "console-accuracy" => Some(Aim::Console),
+            "quality" | "max-quality" | "maximum-quality" => Some(Aim::Quality),
+            _ => None,
+        }
+    }
+}
+
+/// The table's proposal `p` turned toward `aim`: lines replaced or added by
+/// key, the advice kept. A PC the table gives no settings for (an unsupported
+/// card, a Steam Deck) gets none here either.
+pub fn aimed(mut p: Proposal, aim: Aim) -> Proposal {
+    use Guard::Always;
+    use Place::{Menu, Settings};
+    if p.lines.is_empty() || aim == Aim::Balanced {
+        return p;
+    }
+    let mut set = |l: Line| match p.lines.iter_mut().find(|x| x.key == l.key) {
+        Some(x) => *x = l,
+        None => p.lines.push(l),
+    };
+    const CAP: &str = "docs/recommended-settings.md: the processor is the limit on every card (20 to 30 fps); the console's own cap keeps the frame interval even";
+    const NO_FG: &str = "generated frames are not rendered frames: they raise the shown rate, not the game's, and add latency";
+    match aim {
+        Aim::Balanced => {}
+        Aim::LowEnd => {
+            set(line(Menu, "console", "series-s", Always, "recommend.why.console_s", "settings-by-spec: Series S on 6-12 GB cards; smaller pools and a 1080p frame"));
+            set(line(Settings, "frame_rate", "30", Always, "recommend.why.frame_30", CAP));
+            set(line(Settings, "frame_generation", "off", Always, "recommend.why.fg_off", NO_FG));
+            let tex = if p.tier <= Tier::Gb8 { "2 levels down" } else { "1 level down" };
+            set(line(Settings, "texture_detail", tex, Always, "recommend.why.tex_low_end", "each level down takes about three quarters off the nearest textures' memory on the card"));
+        }
+        Aim::Console => {
+            set(line(Settings, "frame_rate", "30", Always, "recommend.why.frame_30", "the console's own cap"));
+            set(line(Settings, "frame_generation", "off", Always, "recommend.why.fg_off", NO_FG));
+            if p.tier >= Tier::Gb12 {
+                set(line(Settings, "texture_detail", "full", Always, "recommend.why.tex_full", "the textures the title asks for, as on the console"));
+            }
+        }
+        Aim::Quality => {
+            if p.tier >= Tier::Gb16 {
+                set(line(Menu, "console", "series-x", Always, "recommend.why.console_x", "16 GB and more: reports split between S and X; X is the larger frame and pools"));
+                set(line(Settings, "texture_detail", "full", Always, "recommend.why.tex_full", "the textures the title asks for, as on the console"));
+                set(line(Settings, "upscaler_mode", "quality", Always, "recommend.why.mode_quality", "settings-by-spec: 8 reports (RTX 3080, 4070 family, 4090, RX 6700/6700 XT)"));
+            }
+        }
+    }
+    p
+}
+
 /// A line that differs from what is set now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
@@ -767,6 +842,45 @@ mod tests {
         assert_eq!(f("Intel(R) Arc(TM) B580 Graphics", Vendor::Intel), Family::ArcB);
         assert_eq!(f("Intel(R) Arc(TM) A770 Graphics", Vendor::Intel), Family::ArcA);
         assert_eq!(f("Intel(R) UHD Graphics 770", Vendor::Intel), Family::IntelOther);
+    }
+
+    /// Every profile keeps the table's limits: no Series X on 12 GB or less,
+    /// and a card the table gives nothing gets nothing.
+    #[test]
+    fn profiles_turn_the_table_and_keep_its_limits() {
+        assert_eq!(Aim::parse("Console-Accuracy"), Some(Aim::Console));
+        assert_eq!(Aim::parse("max-quality"), Some(Aim::Quality));
+        assert_eq!(Aim::parse("ultra"), None);
+        for name in Aim::NAMES {
+            assert!(Aim::parse(name).is_some(), "{name}");
+        }
+        let small = propose(&pc("NVIDIA GeForce RTX 3070", Vendor::Nvidia, 8192), None);
+        let big = propose(&pc("NVIDIA GeForce RTX 5070 Ti", Vendor::Nvidia, 16303), None);
+        assert_eq!(aimed(small.clone(), Aim::Balanced), small);
+
+        let low = aimed(small.clone(), Aim::LowEnd);
+        assert_eq!(value(&low, "console"), Some("series-s"));
+        assert_eq!(value(&low, "frame_rate"), Some("30"));
+        assert_eq!(value(&low, "frame_generation"), Some("off"));
+        assert_eq!(value(&low, "texture_detail"), Some("2 levels down"));
+        assert_eq!(low.lines.iter().filter(|l| l.key == "console").count(), 1);
+        assert_eq!(value(&aimed(big.clone(), Aim::LowEnd), "console"), Some("series-s"));
+
+        for aim in [Aim::LowEnd, Aim::Balanced, Aim::Console, Aim::Quality] {
+            assert_ne!(value(&aimed(small.clone(), aim), "console"), Some("series-x"), "{aim:?}");
+            assert_ne!(value(&aimed(big.clone(), aim), "upscaler_mode"), Some("ultra performance"), "{aim:?}");
+        }
+        let console = aimed(small.clone(), Aim::Console);
+        assert_eq!(value(&console, "texture_detail"), Some("1 level down"), "8 GB keeps its memory line");
+        assert_eq!(value(&aimed(big.clone(), Aim::Console), "texture_detail"), Some("full"));
+
+        let quality = aimed(big, Aim::Quality);
+        assert_eq!(value(&quality, "console"), Some("series-x"));
+        assert_eq!(value(&quality, "texture_detail"), Some("full"));
+        assert_eq!(aimed(small.clone(), Aim::Quality), small);
+
+        let unsupported = propose(&pc("NVIDIA GeForce GTX 1080", Vendor::Nvidia, 8192), None);
+        assert!(aimed(unsupported, Aim::LowEnd).lines.is_empty());
     }
 
     /// The memory a driver reports for a card of each nominal size.

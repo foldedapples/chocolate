@@ -11,8 +11,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Nothing may write by default; the one job that tags and uploads says so itself.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -22,6 +23,8 @@ jobs:
   release:
     name: Windows FULL zip & prerelease
     runs-on: windows-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       CARGO_TERM_COLOR: always

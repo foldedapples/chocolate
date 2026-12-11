@@ -5,7 +5,7 @@
 changes re-ported from [VODKA](https://github.com/skuza-oss/vodka) v0.5.4 and
 [Darner](https://github.com/tyr0nsur/Darner), and the Chocolate Menu. The program is
 `chocolate.exe`; it keeps its cache and saves in `%LOCALAPPDATA%\chocolate`, apart from
-LarpCity's and CNF's. The window title shows `Chocolate` and the build: the release (`v0.1.0-alpha.7`)
+LarpCity's and CNF's. The window title shows `Chocolate` and the build: the release (`v0.1.0-alpha.8`)
 for a release zip, `dev` for a build of your own (AmericasLauncher's too).
 
 What Chocolate adds on top of LarpCity (details and authors in [NOTICE.md](NOTICE.md)):

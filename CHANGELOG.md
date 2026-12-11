@@ -5,6 +5,24 @@ Windows FULL zip on the [Releases page](https://github.com/foldedapples/chocolat
 section for a version is that release's notes; `docs/agents/releasing.md` says how one is made.
 Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 
+## v0.1.0-alpha.8
+
+**Experimental.** A housekeeping release: the game runner and Chocolate Menu are the same as in v0.1.0-alpha.7. It exists to prove that a release is still built and published after `main` became a protected branch.
+
+### What's new
+
+- **Nothing changes in the game.** The files in the zip differ from alpha.7 only in the version they report.
+- **Project rules:** changes now reach `main` through a pull request with the CI checks green; force-pushes and deleting `main` are blocked. The Release job is the only workflow job that may write to the repository.
+- **Commit hygiene:** commits carry the maintainer's identity only, with no assistant co-author or session lines; `docs/agents/committing.md` has the checklist. A leftover co-author line was removed from the AmericasLauncher patch file.
+
+### Not verified yet
+
+Everything listed under v0.1.0-alpha.7 and v0.1.0-alpha.6 below: nothing has been run in the game, on Windows hardware or with a real pad, and no benchmark has been run.
+
+### Download
+
+`chocolate-v0.1.0-alpha.8-windows-x64-FULL.zip`; its SHA-256 is in the `.sha256` file beside it and at the end of the release's notes.
+
 ## v0.1.0-alpha.7
 
 **Experimental.** Chocolate Menu gets more sandbox effects and community character packs. **None of this has been run in the game**: the build machine has no game files and no Windows PC, so everything below is tested against a stand-in for the game only. No speed change is in this release.

@@ -72,9 +72,13 @@ Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex,
 - **Soak before tagging stable:** Test release candidates on Windows NVIDIA, Windows AMD, and Linux/Proton (pre-release channels) before cutting a stable tag.
 - **Revert first on regressions:** When a merged PR causes a confirmed visual, crash, or performance regression, **revert it first** cleanly instead of stacking speculative band-aid fixes on top of a broken commit.
 
-## 6. Releases & Branches (`foldedapples/chocolate`)
-- **Every completed update ends on `main` as one new alpha:** commit, push, and publish `v0.1.0-alpha.N` (next unused number; never move a tag) with the version, `CHANGELOG.md`, the Windows FULL zip and its SHA-256, as a GitHub prerelease built from that exact commit ([releasing](docs/agents/releasing.md)).
-- **Branches:** `main` is the release source; at most one short-lived branch per task, deleted once it is on `main` with no open PR; historical or unmerged branches stay until their purpose is clear ([releasing](docs/agents/releasing.md#branches)).
+## 6. Releases, Branches & Commits (`foldedapples/chocolate`)
+- **Every finished batch of work ends on `main` as one new alpha:** `v0.1.0-alpha.N` (next unused number; never move a tag) with the version, `CHANGELOG.md`, the Windows FULL zip and its SHA-256, as a GitHub prerelease built by the Release workflow from that exact commit; wait for it and verify the public assets before reporting ([releasing](docs/agents/releasing.md)).
+- **`main` is protected and is the only release source:** changes reach it through a pull request with CI green, from one short-lived branch per task (reused for follow-ups, deleted after merge); no force-push, no history rewrite, no deleting `main` ([releasing](docs/agents/releasing.md#branches)).
+- **Commits carry the maintainer's identity and nothing private:** author and committer are the repo owner's configured GitHub identity; no AI co-author or session trailers, session links, prompts, transcripts, secrets, or private paths in commit messages, PRs, release notes, logs or artifacts; read the staged diff and the final message before every push ([committing](docs/agents/committing.md)).
+- **Credit stays:** never drop a human contributor's authorship or `Co-authored-by`, or an upstream licence notice (`LICENSE`, `NOTICE`, `third_party/`).
+- **Public history is rewritten only with the owner's written approval** of a specific plan ([committing](docs/agents/committing.md#old-history)).
+- **Workflows:** top-level `permissions` read-only; `contents: write` only on a job that publishes; no new secrets without the owner.
 
 ## 7. Instruction Files Stay Lean
 - `AGENTS.md` (and `CLAUDE.md`, which imports it) holds only invariants and one-line rules; agents load it whole on every task. Detail goes in one doc per activity under `docs/agents/` (`coding.md`, `reviewing.md`, `testing.md`; later e.g. `debugging.md`, `issues.md`), read only for that activity. A new rule adds one line here and its explanation in the activity's doc, not a new file.

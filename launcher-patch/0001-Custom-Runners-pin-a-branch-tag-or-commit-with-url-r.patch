@@ -19,8 +19,6 @@ or https://github.com/larpcity/larp#v1.3.0. Without '#' nothing changes.
 
 This lets AmericasLauncher run an exact, reviewable build of each runner
 side by side for benchmarking.
-
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  src/AmericasLauncher/MainWindow.xaml.cs       |  4 +-
  src/AmericasLauncher/Models/RunnerProfile.cs  | 19 +++++

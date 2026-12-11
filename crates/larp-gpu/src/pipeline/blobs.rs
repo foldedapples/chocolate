@@ -452,18 +452,9 @@ fn path_of(dir: &Path, name: &str) -> PathBuf {
     dir.join(&name[..split]).join(&name[split..])
 }
 
-/// An entry's header: [`TAG`], the blob's length (u64, little-endian) and
-/// the first 16 bytes of its blake3 hash; the blob follows.
-const TAG: &[u8; 8] = b"VICBLOB1";
-const HEADER: usize = 8 + 8 + 16;
-
-fn header(blob: &[u8]) -> [u8; HEADER] {
-    let mut header = [0u8; HEADER];
-    header[..8].copy_from_slice(TAG);
-    header[8..16].copy_from_slice(&(blob.len() as u64).to_le_bytes());
-    header[16..].copy_from_slice(&blake3::hash(blob).as_bytes()[..16]);
-    header
-}
+/// An entry's header and its check: `larp_pipeline::blob` (shared with
+/// `chocolate cache validate`).
+use larp_pipeline::blob::{HEADER, header};
 
 thread_local! {
     /// This thread makes a pipeline only for its blob ([`unless_on_disk`]),
@@ -568,11 +559,10 @@ fn read(store: &Store, name: &str) -> Found {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
         Err(_) => Found::Damaged,
         Ok(bytes) => {
-            let whole = bytes.len() > HEADER
-                && &bytes[..8] == TAG
-                && u64::from_le_bytes(bytes[8..16].try_into().unwrap_or_default()) == (bytes.len() - HEADER) as u64
-                && bytes[16..HEADER] == blake3::hash(&bytes[HEADER..]).as_bytes()[..16];
-            if whole { Found::Blob(Arc::from(&bytes[HEADER..])) } else { Found::Damaged }
+            match larp_pipeline::blob::whole(&bytes) {
+                Some(blob) => Found::Blob(Arc::from(blob)),
+                None => Found::Damaged,
+            }
         }
     };
     COUNTS.read.add(began.elapsed());

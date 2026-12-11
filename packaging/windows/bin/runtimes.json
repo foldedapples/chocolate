@@ -97,10 +97,9 @@
       "folder": "dlss",
       "gpu": "nvidia",
       "optional": true,
-      "supported": false,
+      "supported": true,
       "loads": "nvngx_dlssd.dll",
       "signer": "NVIDIA Corporation",
-      "unsupportedReason": "Chocolate's renderer has no Ray Reconstruction backend: the file would be installed and never loaded.",
       "base": "https://raw.githubusercontent.com/NVIDIA/DLSS/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel",
       "files": [
         {
@@ -117,9 +116,8 @@
       "folder": "dlss-int8",
       "gpu": "nvidia",
       "optional": true,
-      "supported": false,
+      "supported": true,
       "loads": "dlssg_sm86.dll",
-      "unsupportedReason": "Chocolate has no loader for the INT8 accelerator (a third-party DLL that stands in for NVIDIA's models).",
       "archive": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
       "archiveSha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860",
       "files": [
@@ -307,10 +305,9 @@
       "folder": "xess",
       "gpu": "any",
       "optional": true,
-      "supported": false,
+      "supported": true,
       "loads": "libxess.dll",
       "signer": "Intel Corporation",
-      "unsupportedReason": "Chocolate's renderer has no XeSS backend: the files would be installed and never loaded.",
       "archive": "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip",
       "archiveSha256": "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990",
       "files": [

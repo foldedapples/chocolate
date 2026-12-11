@@ -19,7 +19,7 @@ pub enum Card {
 pub struct Component {
     pub id: &'static str,
     pub label: &'static str,
-    /// Its folder beside `chocolate.exe` (empty: beside it).
+    /// Its folder beside `chocolate-next.exe` (empty: beside it).
     pub folder: &'static str,
     pub card: Card,
     pub optional: bool,
@@ -85,10 +85,10 @@ pub const COMPONENTS: &[Component] = &[
         folder: "dlss",
         card: Card::Nvidia,
         optional: true,
-        supported: false,
+        supported: true,
         frame_generation: false,
         loads: "nvngx_dlssd.dll",
-        about: "Chocolate's renderer has no Ray Reconstruction backend: the file would be installed and never loaded.",
+        about: "DLSS Ray Reconstruction (VODKA's renderer, `larp-gpu` `rr.rs`).",
         files: &[
             ("nvngx_dlssd.dll", "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee"),
         ],
@@ -99,10 +99,10 @@ pub const COMPONENTS: &[Component] = &[
         folder: "dlss-int8",
         card: Card::Nvidia,
         optional: true,
-        supported: false,
+        supported: true,
         frame_generation: false,
         loads: "dlssg_sm86.dll",
-        about: "Chocolate has no loader for the INT8 accelerator (a third-party DLL that stands in for NVIDIA's models).",
+        about: "The INT8 accelerator for DLSS frame generation (a third-party DLL that stands in for NVIDIA's models; VODKA's `LARP_DLSS_INT8`).",
         files: &[
             ("dlssg_sm86.dll", "898190fe1521027cd6b3a2a881a2558a993be7dbf9c94ec90c6128e36f634a56"),
             ("dlssg_sm86/backend/sm86_backend.dll", "2e73ff16db16cf75bd9aecfdbe918520c112db4595572602bab0be311e472fdb"),
@@ -169,10 +169,10 @@ pub const COMPONENTS: &[Component] = &[
         folder: "xess",
         card: Card::Any,
         optional: true,
-        supported: false,
+        supported: true,
         frame_generation: false,
         loads: "libxess.dll",
-        about: "Chocolate's renderer has no XeSS backend: the files would be installed and never loaded.",
+        about: "Intel XeSS upscaling and frame generation (VODKA's renderer, `larp-gpu` `xess.rs` and `xefg.rs`).",
         files: &[
             ("libxess.dll", "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7"),
             ("libxess_fg.dll", "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27"),
@@ -409,7 +409,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let word = |id: &str| status(&dir).into_iter().find(|r| r.component.id == id).unwrap().state;
         assert_eq!(word("SDL3"), State::Missing);
-        assert_eq!(word("XeSS"), State::Unsupported, "no backend, not installed");
+        assert_eq!(word("XeSS"), State::Missing, "VODKA has a XeSS backend; not installed");
         // A file that is not the pinned one.
         std::fs::write(dir.join("SDL3.dll"), b"not SDL").unwrap();
         match word("SDL3") {

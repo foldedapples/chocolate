@@ -5,6 +5,46 @@ Windows FULL zip on the [Releases page](https://github.com/foldedapples/chocolat
 section for a version is that release's notes; `docs/agents/releasing.md` says how one is made.
 Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 
+## v0.1.0-alpha.12
+
+**Experimental.** Updates keep your shader cache and saves, and the audio decoder stops waiting on locks. The audio changes were measured with synthetic tests (no game); nothing was played yet; see *Not verified yet*.
+
+### Updating
+
+- **An update no longer starts from an empty shader cache or without your saves.** Windows' "Extract All" puts each release's zip in a new folder named after it, and Chocolate keeps `cache\` and `data\` inside its own folder, so a new version extracted that way built every pipeline again and did not see your saves. On its first setup, `configure.cmd` now finds the earlier Chocolate beside it and offers to copy `options.ini`, `data\` and `mods\` (the old version keeps working, so you can go back) and to move `cache\` (instant on the same drive). Extracting over the old folder works as before. See SETUP.txt, *Updating*.
+
+### Audio
+
+- **The XMA decoder no longer waits while a sound bank is allocated.** The audio heap's lock was held while the memory was allocated, zeroed and (with `LARP_AUDIO_LOCK=1`) locked in memory, and the decoder takes that lock for every block. In a synthetic test (8 MiB banks allocated while a decoder takes the lock, Ryzen 5 5600X) the decoder's 99th-percentile wait went from 13-19 µs to 0.2 µs, and with `LARP_AUDIO_LOCK=1` from about 2 ms to 0.1 µs (its longest wait from 3.4-8.1 ms, longer than one 2.7 ms block, to under 0.02 ms).
+- **Opus is decoded with only its own stream locked**, so the game's result polling no longer waits for each decode. In a synthetic test (real 20 ms stereo Opus packets on 8 streams) the polling's 99th-percentile wait went from 143 µs to 0.1 µs, its longest from 1-2.3 ms to under 0.2 ms, and 6-13 % more packets were decoded in the same time.
+- **The decoder sleeps while no voice is playing** instead of waking 500 times a second.
+- **F9 panel:** XMA underruns and slow decoding passes, for the last 10 s and since the start.
+
+### Settings
+
+- 45 and 90 FPS caps in F10's frame-rate setting (with 30, 40, 60, 120 and unlimited). `settings.ini` stores the text, so an earlier file reads the same.
+
+### Chocolate's name
+
+- The F10 settings menu is titled *Chocolate settings* (it said *LarpCity settings*), and its advice names `chocolate.exe`: it told you to run `larp.exe nv-profile` and to set `larp.exe` to High performance, which do not exist in Chocolate. In all eleven languages. Credits to LarpCity are unchanged.
+
+### Tools
+
+- Nightly builds of `main` as a CI artifact with a build provenance attestation, and a weekly RustSec dependency audit ([releasing](docs/agents/releasing.md#channels)).
+- `tools/bench/report.py`: an opt-in community benchmark report from a `bench.ps1` run, with metrics recomputed from the PresentMon captures (rendered and generated frames apart), and a checker that verifies a report against its captures. Never sent anywhere; no names, paths or game files.
+- Synthetic audio contention benchmarks (`heap_lock_wait`, `opus_poll_wait`) that run without the game.
+
+### Not verified yet
+
+- The audio changes in play: the XMA underrun count (F9) and what is heard, while a sound bank loads and during phone calls, against v0.1.0-alpha.11.
+- Carrying an install over on a real update (tested on temporary installs only).
+- The 45 and 90 FPS caps in play.
+- Everything still listed under v0.1.0-alpha.11.
+
+### Download
+
+`chocolate-v0.1.0-alpha.12-windows-x64-FULL.zip`; its SHA-256 is in the `.sha256` file beside it and at the end of the release's notes.
+
 ## v0.1.0-alpha.11
 
 **Experimental.** Stability fixes from LarpCity and Darner, Chocolate Menu fixes, and settings profiles. Nothing here was played or benchmarked yet; see *Not verified yet*.

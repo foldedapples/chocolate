@@ -12,6 +12,7 @@ mod inspect;
 mod mips;
 mod mods;
 mod pcsetup;
+mod record_guard;
 mod pieces;
 mod run;
 mod shader;

@@ -278,6 +278,9 @@ pub fn run(
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
+    // `LARP_RECORD_GUARD=0` (on by default): the title's record sets kept
+    // from passing their 16-bit capacity (`record_guard`, from Chocolate and Darner).
+    crate::record_guard::install(&hash, image.base());
     crate::hooks::turn_limit(&hash, image.base());
     crate::hooks::population(&hash, image.base());
     crate::hooks::aim_vignette(&hash, image.base());

@@ -24,6 +24,7 @@ use m0_trainer_engine::{MainThreadCmd as Cmd, protag_swap};
 use super::actions::{Actions, Facts, Game, Lead, Mark, Outcome, Session, dollars};
 use super::actions::Custom;
 use super::packs::{self, Base, Stopped, Tune};
+use super::pads::Pad;
 use super::prefs::{Build, DEPOSITS, Fav, FavKind, MOST_BUILDS, MOST_FAVORITES, MOST_LOADOUT, MOST_RECENT, Prefs};
 
 /// The engine's address table and names, written beside the menu's files
@@ -386,6 +387,18 @@ pub(super) trait World: Game {
     /// Puts look `outfit` of the pack in `folder` on the player, through
     /// the engine's loader and its game-thread applier: what was queued.
     fn wear_pack(&mut self, folder: &Path, outfit: usize) -> Result<String, String>;
+    /// The pads as the title gets them, for the engine's own reads of the
+    /// pad (Car Jump on RB, Horn Boost on L3, Fast Run, an animal's moves):
+    /// at rest while the menu is open. Every poll of the input.
+    fn pad(&mut self, pad: &Pad);
+}
+
+/// A pad as the engine's bridge takes it (`eng::sync_gamepad`): the button
+/// bits as they are (GameInput's, the engine's `PAD_*` in `hook.rs`), the
+/// triggers 0 to 255, the left stick -1 to 1, up positive.
+pub(super) fn bridge(pad: &Pad) -> (u32, u8, u8, f32, f32) {
+    let trigger = |t: f32| (t.clamp(0.0, 1.0) * 255.0).round() as u8;
+    (pad.buttons, trigger(pad.left_trigger), trigger(pad.right_trigger), pad.left_x, pad.left_y)
 }
 
 /// What a row shows on its right.
@@ -748,6 +761,14 @@ impl World for Real {
         let label = spec.label.clone();
         hook::enqueue_custom_character(spec);
         Ok(label)
+    }
+
+    fn pad(&mut self, pad: &Pad) {
+        // Not started: nothing reads the bridge, and nothing is written.
+        if started().get().is_some_and(Result::is_ok) {
+            let (buttons, lt, rt, lx, ly) = bridge(pad);
+            eng::sync_gamepad(buttons, lt, rt, lx, ly);
+        }
     }
 
     fn actors(&self) -> Vec<Actor> {
@@ -2387,6 +2408,8 @@ pub(super) mod tests {
         pub outfits: Vec<(u32, String, String)>,
         pub actors: Vec<Actor>,
         pub weapons: Vec<Weapon>,
+        /// The pad the menu gave the engine last; none before the first.
+        pub pad: Option<Pad>,
     }
 
     impl Stage {
@@ -2416,6 +2439,7 @@ pub(super) mod tests {
                     let w = |name: &str, model: &str, class: &str, hash32, ammo_item| Weapon { name: name.into(), model: model.into(), class: class.into(), hash32, award: hash32 + 1, ammo_award: hash32 + 2, ammo_item };
                     vec![w("Pistol", "w_pi_pistol", "Handguns", 0x51, 0xA51), w("Carbine", "w_ar_carbine", "Rifles", 0x52, 0xA52), w("Bat", "w_me_bat", "Melee", 0x53, 0)]
                 },
+                pad: None,
             }
         }
     }
@@ -2470,6 +2494,31 @@ pub(super) mod tests {
             self.worn.push((folder.to_owned(), outfit));
             Ok(format!("pack look {outfit}"))
         }
+
+        fn pad(&mut self, pad: &Pad) {
+            self.pad = Some(*pad);
+        }
+    }
+
+    #[test]
+    fn the_bridge_takes_the_engines_bits_and_triggers_as_bytes() {
+        use super::super::prefs::pad::{A, LS, RB, X};
+        // The engine's masks (`hook.rs`: PAD_A 0x4, PAD_X 0x10, PAD_RB 0x800,
+        // PAD_L3 0x1000) are GameInput's, which the menu reads.
+        assert_eq!((A, X, RB, LS), (0x4, 0x10, 0x800, 0x1000));
+        let pad = Pad { buttons: RB | LS, left_trigger: 1.0, right_trigger: 0.2, left_x: -0.5, left_y: 0.9, right_x: 1.0, right_y: 1.0 };
+        assert_eq!(bridge(&pad), (0x1800, 255, 51, -0.5, 0.9));
+        assert_eq!(bridge(&Pad { left_trigger: -1.0, right_trigger: 7.0, ..Pad::default() }), (0, 0, 255, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_pad_is_not_written_to_an_engine_not_started() {
+        // The tests never start the engine: the bridge stays as it was.
+        assert!(started().get().is_none());
+        Real.pad(&Pad { buttons: 0x800, right_trigger: 1.0, left_y: 1.0, ..Pad::default() });
+        let b = &eng::menu::BRIDGE;
+        use std::sync::atomic::Ordering::Relaxed;
+        assert_eq!((b.pad_buttons.load(Relaxed), b.pad_rt_u8.load(Relaxed), b.pad_ly_bits.load(Relaxed)), (0, 0, 0));
     }
 
     struct Bench {

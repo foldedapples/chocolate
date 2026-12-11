@@ -8,6 +8,8 @@ leonida-formats, zlib-rs).
 - Upstream commit: `de9cd0e727aee8f5b57c807b7709e7d2f504ad01` (v1.7.5)
 - Copied unchanged: `trainer-engine/src/` → `src/`, `trainer-engine/Cargo.toml`,
   `assets/trainer/rvas.json` and `assets/trainer/names.json` → `assets/`, `LICENSE`.
+- Changed: the `description` line of `Cargo.toml` names Chocolate Menu instead of the game's
+  title (Chocolate does not ship trademarked titles). Nothing else in the engine is changed.
 - Not copied: M0's own menu, renderer, performance suite, installer and proxy.
 
 Chocolate uses the engine through its public interface only (`init`, `status`, the

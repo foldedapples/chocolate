@@ -55,22 +55,70 @@ Not changed: crate names, the `VODKA-BUILD-ID` marker and `scripts/build-release
 launcher (still starts `vodka.exe`, not a workspace member). `larp-game` tests do not build on a
 Linux host (`prompts/playstation.rs` uses `tracing` without the dependency there); that is VODKA's.
 
-## Chocolate Menu: migration map (not ported)
+## Native build (MSVC) and tests
 
-| Piece (Chocolate `main`) | Lines | What VODKA has in its place | Effort |
-|---|---|---|---|
-| `third_party/m0-trainer-engine` (M0 Mod Menu's engine, vendored, `exclude`d from the workspace) | 24 files, ~92k incl. address tables | nothing; VODKA's own game hooks are `native_actions.rs` (hooks the title's per-frame input update), `mouselook.rs`, `vehicle.rs` | M: copy as is; then check its hooks against VODKA's at the same functions before turning it on |
-| `larp-hle/src/trainer.rs` + `trainer/` (menu, actions, engine glue, prefs, toml, json, pads, rtpage) | ~8,000 | nothing | L: uses `crate::settings::{option, step_option}` and `settings/bridge.rs`, which VODKA's `settings.rs` (another model) lacks |
-| `trainer/clock.rs` (game speed, an HLE module in `modules/mod.rs`) | 301 | nothing | S |
-| `trainer/banner.rs` | 225 | nothing | S once the overlay takes pictures |
-| `trainer/packs.rs`, `docs/packs/`, `chocolate packs check` | 1,050 + docs | nothing | M: packs folder becomes `%LOCALAPPDATA%\chocolate-next\packs` |
-| `larp-gpu/src/overlay.rs` (`Content`, `Image`, `Place`, `put_content`, several panels at once) | 1,682 | `overlay.rs` 957: text `Panel`s in three slots, `show`/`hide` | L: the present paths (`Host::present`, frame generation's presents) draw the overlay; both must take pictures and sides |
-| `overlay/side.rs`, `overlay/lettering.rs`, `overlay/painted*`, `overlay/panels.rs`, `overlay/font.rs` | 430 + 324 + 828 + 157 + 444 | `overlay/font.rs` 175 (bitmap text), `overlay/perf.rs` | L (with the line above) |
-| gameinput: `trainer_input` (F11, pad chord, title input held while open), `is_open` checks in `mapmouse.rs` and `playstation.rs` | ~80 + 1,256 (`mapmouse.rs`) | `gameinput.rs` has the F10 settings share and `last_input()`; map/menu mouse is `gameinput/menumouse.rs` (from Darner) | M: add the trainer's share next to the settings share; the `is_open` checks go into `menumouse.rs` |
-| app glue: `trainer::load` in `run.rs`, `note_mod*` in `mods.rs`, packs CLI in `main.rs` | ~40 | VODKA's `mods.rs` loads `.asi`/`.dll` without telling a menu | S |
+On a Windows PC (MSVC Build Tools 14.44, Rust 1.98.1 from `rust-toolchain.toml`), from a clean
+target folder. Nothing was run on the game: there is no game on that PC.
 
-Order: overlay (pictures, sides) first, then settings bridge, then trainer and gameinput, then
-the engine, then packs. All of it is runtime behaviour: each step needs a run on the game.
+| Tree | Command | Result |
+|---|---|---|
+| `651a767c` (VODKA v0.5.5 + steps a–f) | `cargo build --release -p larp` | passes, 0 warnings, 3 m 42 s; libopus and libdeflate compile for real with MSVC (no stand-in); `chocolate-next.exe --version` prints `chocolate-next 0.1.0-experimental.1 (on VODKA v0.5.5)` |
+| this head | `cargo build --release -p larp` | passes, 0 warnings, 5 m 06 s (the engine compiles in); `--version` as above; `chocolate-next.exe pack-check docs/packs/sample/nova-flare` prints `ok     Nova Flare 1.0.0 by Chocolate (5 abilities)` |
+| this head | `cargo test --workspace --no-fail-fast` | 1 failure, VODKA's: `larp-ultrawide` `patches::output_tests::output_dump` writes `/tmp/out_patch.bin`, a folder Windows does not have (crate untouched here). Every other target passes: app 35 (+1 ignored), `larp-gpu` 300 (+11 ignored, need D3D12), `larp-hle` 191 (+3), `larp-loader` 14, the rest 16, 41 (+2), 70, 146 (+7), 4, 2, 2; `larp-ultrawide` 27 of 28 |
+
+Per crate while porting (debug, `cargo test -p <crate> --lib`): `larp-gpu` overlay tests 9/9,
+`larp-hle` 191 passed / 3 ignored, `larp-loader` 14/14, the app (`cargo test -p larp --bins`)
+35 passed / 1 ignored. The app's `pcsetup::tests::system_wide_changes_need_a_yes` failed on
+`651a767c` (step c changed the text, not its test); fixed in `7f69fadf`.
+
+## Chocolate Menu: what is ported
+
+Taken from Chocolate main `cc25d391`, one commit per piece, each building and with its tests
+passing on Windows. All of it is runtime behaviour that has never run on the game.
+
+| Piece | Status | Commit |
+|---|---|---|
+| overlay: a side place that shows a painted picture; `side.rs` (the menu's panel), `lettering.rs`, `Image`, `perf::shown` | ported; **opaque** (see below) | `a227e0f2` |
+| settings bridge (`option`, `step_option`) | ported unchanged onto VODKA's `settings.rs` | `e37fecda` |
+| M0 trainer engine (vendored, `third-party/m0-trainer-engine`, workspace-excluded) | ported unchanged; hooks checked against VODKA's | `7b28b244` |
+| trainer (menu, actions, engine glue, prefs, toml, json, pads, rtpage), `clock.rs` (game speed, an HLE module), `banner.rs`, `packs.rs`, `docs/packs/` | ported; folders and names adapted to chocolate-next | `edf80f98` |
+| gameinput: F11 / pad shortcut share, the title's input held while open | ported onto VODKA's poll | `810f1499` |
+| app glue: `trainer::load` in `run.rs`, mods noted in `mods.rs`, `pack-check` in `main.rs` | ported | `b430b2d4` |
+
+Not ported, and why:
+
+- **The blend pass.** Chocolate draws the side menu with a pixel shader that lets the game show
+  through it (alpha about 0.9). VODKA copies every panel opaque with `CopyTextureRegion`; the
+  side picture goes through that same copy, its alpha dropped. A blend pass needs a root
+  signature, a PSO per back-buffer format and HDR handling on both present paths, and can only
+  be checked on hardware.
+- **Chocolate's `panels.rs` / `painted/*`** (its small painted performance strip): the menu does
+  not need them; VODKA's own `perf.rs` panel is kept.
+- **Chocolate's `LARP_TRAINER` page for Z-ROX** (`menu_share`): not part of Chocolate Menu.
+- **Chocolate's extra mod folders** (`%LOCALAPPDATA%\chocolate\mods`, `larp`, `victory`): the
+  Mods page lists VODKA's folders (`LARP_MODS_DIR`, `mods` beside the exe).
+
+## Chocolate vs VODKA: which implementation the candidate uses and why
+
+| Subsystem | Used | Why |
+|---|---|---|
+| Overlay drawing (present paths, encode, HDR PQ, palettes) | VODKA's, with Chocolate's side place added | VODKA's draws on both present paths (`Host::present`, DLSS-FG's) through one `record`; the side goes through it, so both paths draw the menu. Chocolate's blend pass not taken (above). |
+| Menu panel picture and lettering | Chocolate's `side.rs`, `lettering.rs` | VODKA has nothing like them; self-contained painters. |
+| Settings model and F10 menu | VODKA's | Same model as Chocolate's (`Opt`, `State`, `change`), so Chocolate's bridge reads and steps VODKA's options through VODKA's own `change`. |
+| Input poll | VODKA's, with Chocolate Menu's share added | VODKA joins the host pads before the menus; the menu sees that one pad in slot 0. One flag (`mnk::MENU_OPEN`) now means "a layer menu has the input", so VODKA's mouse, wheel, cursor, map/menu mouse (`mouselook::ui_mode`), native actions and touchpad block for either menu, in place of Chocolate's separate `trainer::is_open` checks in its `mapmouse.rs`/`playstation.rs`. |
+| Game hooks (native actions, weather, mouse look, vehicle) | VODKA's | Kept. The engine's 119 hook addresses overlap VODKA's at one: `+0x2370f50` (weather `update_dynamic`), whose entry VODKA hooks while the engine rewrites the call to it at `+0xb0c9bd`; different bytes, as on Chocolate where weather.rs hooks the same entry. |
+| Trainer engine | M0's (vendored), as on Chocolate | VODKA has no trainer. |
+| Game speed (title clock imports) | Chocolate's `clock.rs` | No VODKA module answers those imports. |
+| Mod loader | VODKA's `mods.rs`, telling the menu | VODKA's loader is the one that runs; it now reports to the Mods page. |
+| Runtimes page | `larp_core::runtimes` with VODKA's backends marked supported (step d) | XeSS, RR and INT8 exist in VODKA's renderer; the page's test was changed to expect XeSS installable. |
+| Community packs | Chocolate's, in `%LOCALAPPDATA%\chocolate-next\packs` | VODKA has none; separate folder so it never shares with Chocolate. |
+| Performance panel | VODKA's `perf.rs` (+ `shown()`) | Kept; the menu's dot reads it. |
+| Crash handler | VODKA's, with Chocolate's `readable()` checks | Below. |
+| Loader stubs (`after.rs`, `replay.rs`) | VODKA's, with the protect checks | VODKA's have no `FlushInstructionCache` after the protect; left as VODKA has it. |
+
+Known behaviour to check on hardware: F11 is always taken from the title by the menu (VODKA's
+`bindings.ini` parser accepts F11 for its own bindings); the engine attaches only on the game
+build its tables are for, at the menu's first opening; the side panel is opaque.
 
 ## LarpCity fixes Chocolate has and VODKA lacks (sample)
 
@@ -87,14 +135,16 @@ LarpCity (2026-12-05) to `cc25d391`, each checked by grep for its code in VODKA 
 | `3ae839f0` | xmem: overflowing physical map sizes refused (#3944) | partly: allocation uses `checked_mul`, the map path `n * PAGE` (xmem.rs 774) does not | S |
 | `bc1f1dbb` | gpu/memory: pages past the directory's 32-bit offsets left unmapped (#4974) | no | M |
 | `ed1373a7` | dstorage: `record_len` summed in u64 (#3517) | no, but VODKA sums in `usize`, which cannot wrap on x64 | S |
-| `7d241d31` | loader: `VirtualProtect` result checked on stub pages (#3323) | no (after.rs 132, replay.rs 398 ignore it) | S |
+| `7d241d31` | loader: `VirtualProtect` result checked on stub pages (#3323) | no (after.rs 132, replay.rs 398 ignore it); ported `8592c0bd` | S |
 | `d8d21dec` | crash: module path length clamped (#2265) | no (crash.rs 616 slices unchecked) | S |
-| `7b6c3f9f` | loader: malformed relocation offsets checked (#5663) | no (prepare.rs 151 adds unchecked) | S |
-| `a0820f3e` | crash: throw metadata, TLS reads and fault code read only if readable (#5548) | no | M |
+| `7b6c3f9f` | loader: malformed relocation offsets checked (#5663) | no (prepare.rs 151 adds unchecked); ported `4e1915ec` | S |
+| `a0820f3e` | crash: throw metadata, TLS reads and fault code read only if readable (#5548) | no; ported `c1dd0994` | M |
 | `0f50bf7b` | dstorage: stop storing results before the drive fills (#5356) | no | S |
 | `aa24b011` | xgamesave: a torn manifest no longer displaces the last complete save (#5210) | no | M |
 | `f42ed230` | files: overflowing `fread` handed to the CRT (#4945) | partly: `saturating_mul`, no wrap, not handed on | S |
 | `a5d03aaf` | shader: VALU scalar destination codes ≥ 128 refused, not a panic (#4293) | partly: `add_regs` returns an error, but accepts parked codes for every encoding | S, but `Cache: FULL` |
 
-12 of 15 are absent and 3 partly present; none was found whole. The record set guard (Darner,
+12 of 15 were absent and 3 partly present; none was found whole. Three are now ported
+(relocation offsets, `VirtualProtect` results, crash `readable()` checks), each in its own commit
+naming the original; the other twelve are not. The record set guard (Darner,
 via Chocolate) is ported above.

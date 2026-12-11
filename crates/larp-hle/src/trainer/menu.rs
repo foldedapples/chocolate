@@ -1408,16 +1408,26 @@ mod tests {
         assert_eq!(got, Pad::of(RB));
         assert_eq!(game.stage().pad.map(|p| p.buttons), Some(0x800));
         // Two pads: one pad to the engine, the stick from the one pushed.
-        let mut two = [Some(Pad::of(A)), Some(Pad { buttons: RB, left_y: 1.0, right_trigger: 0.5, ..Pad::default() }), None, None];
+        let pushed = Pad {
+            buttons: RB,
+            left_y: 1.0,
+            right_trigger: 0.5,
+            ..Pad::default()
+        };
+        let mut two = [Some(Pad::of(A)), Some(pushed), None, None];
         poll(&mut s, &[], &mut two, Prompts::Xbox, t + ms(8));
-        assert_eq!(game.stage().pad, Some(Pad { buttons: A | RB, left_y: 1.0, right_trigger: 0.5, ..Pad::default() }));
+        let both = Pad {
+            buttons: A | RB,
+            ..pushed
+        };
+        assert_eq!(game.stage().pad, Some(both));
         pad_poll(&mut s, Pad::default(), t + ms(16));
         // Open: RB is the menu's (next page); the engine reads a pad at rest.
         pad_poll(&mut s, Pad::of(VIEW | RS), t + ms(100));
         assert!(s.menu.open);
         assert_eq!(game.stage().pad, Some(Pad::default()));
         pad_poll(&mut s, Pad::default(), t + ms(200));
-        pad_poll(&mut s, Pad { buttons: RB, left_y: 1.0, ..Pad::default() }, t + ms(300));
+        pad_poll(&mut s, pushed, t + ms(300));
         assert!(s.menu.open);
         assert_eq!(game.stage().pad, Some(Pad::default()));
         // Closed with RB still held: kept from the engine until let go.
@@ -1426,10 +1436,12 @@ mod tests {
         assert!(!s.menu.open);
         assert_eq!(game.stage().pad, Some(Pad::default()));
         pad_poll(&mut s, Pad::of(RB), t + ms(600));
-        assert_eq!(game.stage().pad, Some(Pad::default()), "held through the close");
+        let at_rest = Some(Pad::default());
+        assert_eq!(game.stage().pad, at_rest, "held through the close");
         pad_poll(&mut s, Pad::default(), t + ms(700));
         pad_poll(&mut s, Pad::of(RB), t + ms(800));
-        assert_eq!(game.stage().pad.map(|p| p.buttons), Some(0x800), "pressed anew");
+        let buttons = game.stage().pad.map(|p| p.buttons);
+        assert_eq!(buttons, Some(0x800), "pressed anew");
     }
 
     #[test]

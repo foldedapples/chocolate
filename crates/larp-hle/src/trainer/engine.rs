@@ -398,7 +398,13 @@ pub(super) trait World: Game {
 /// triggers 0 to 255, the left stick -1 to 1, up positive.
 pub(super) fn bridge(pad: &Pad) -> (u32, u8, u8, f32, f32) {
     let trigger = |t: f32| (t.clamp(0.0, 1.0) * 255.0).round() as u8;
-    (pad.buttons, trigger(pad.left_trigger), trigger(pad.right_trigger), pad.left_x, pad.left_y)
+    (
+        pad.buttons,
+        trigger(pad.left_trigger),
+        trigger(pad.right_trigger),
+        pad.left_x,
+        pad.left_y,
+    )
 }
 
 /// What a row shows on its right.
@@ -2506,19 +2512,39 @@ pub(super) mod tests {
         // The engine's masks (`hook.rs`: PAD_A 0x4, PAD_X 0x10, PAD_RB 0x800,
         // PAD_L3 0x1000) are GameInput's, which the menu reads.
         assert_eq!((A, X, RB, LS), (0x4, 0x10, 0x800, 0x1000));
-        let pad = Pad { buttons: RB | LS, left_trigger: 1.0, right_trigger: 0.2, left_x: -0.5, left_y: 0.9, right_x: 1.0, right_y: 1.0 };
+        let pad = Pad {
+            buttons: RB | LS,
+            left_trigger: 1.0,
+            right_trigger: 0.2,
+            left_x: -0.5,
+            left_y: 0.9,
+            right_x: 1.0,
+            right_y: 1.0,
+        };
         assert_eq!(bridge(&pad), (0x1800, 255, 51, -0.5, 0.9));
-        assert_eq!(bridge(&Pad { left_trigger: -1.0, right_trigger: 7.0, ..Pad::default() }), (0, 0, 255, 0.0, 0.0));
+        let out_of_range = Pad {
+            left_trigger: -1.0,
+            right_trigger: 7.0,
+            ..Pad::default()
+        };
+        assert_eq!(bridge(&out_of_range), (0, 0, 255, 0.0, 0.0));
     }
 
     #[test]
     fn a_pad_is_not_written_to_an_engine_not_started() {
         // The tests never start the engine: the bridge stays as it was.
         assert!(started().get().is_none());
-        Real.pad(&Pad { buttons: 0x800, right_trigger: 1.0, left_y: 1.0, ..Pad::default() });
+        Real.pad(&Pad {
+            buttons: 0x800,
+            right_trigger: 1.0,
+            left_y: 1.0,
+            ..Pad::default()
+        });
         let b = &eng::menu::BRIDGE;
         use std::sync::atomic::Ordering::Relaxed;
-        assert_eq!((b.pad_buttons.load(Relaxed), b.pad_rt_u8.load(Relaxed), b.pad_ly_bits.load(Relaxed)), (0, 0, 0));
+        assert_eq!(b.pad_buttons.load(Relaxed), 0);
+        assert_eq!(b.pad_rt_u8.load(Relaxed), 0);
+        assert_eq!(b.pad_ly_bits.load(Relaxed), 0);
     }
 
     struct Bench {

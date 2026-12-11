@@ -5,6 +5,37 @@ Windows FULL zip on the [Releases page](https://github.com/foldedapples/chocolat
 section for a version is that release's notes; `docs/agents/releasing.md` says how one is made.
 Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 
+## v0.1.0-alpha.7
+
+**Experimental.** Chocolate Menu gets more sandbox effects and community character packs. **None of this has been run in the game**: the build machine has no game files and no Windows PC, so everything below is tested against a stand-in for the game only. No speed change is in this release.
+
+### What's new
+
+**Chocolate Menu: Glitches & Fun**
+- **Super Speed**, **Car Jump** (Space, or RB on a pad, while driving), **Spawn Random Actor** and **Clean Up Spawned** (removes only what this menu spawned, and shows how many there are) join Low Gravity, Moon Jump, Bounce Cars and Traffic Randomizer. **Reset All Effects** turns the new ones off too.
+- **Engine Status says why.** Settings > Engine Status has a row for Remove All Clothing and one for Restore Outfit: `ready`, or the exact reason the Wardrobe row is missing or grey (engine off, engine not attached to this game build, not in the world, not story mode, playing as an animal, or the build's table lacks the one binding the action needs).
+
+**Community character packs** (Play As > Community Packs)
+- **Packs are folders of data** in `%LOCALAPPDATA%\chocolate\packs`, the same folder for the zip and for AmericasLauncher, and outside the runner's files, so an update keeps them. Put a pack in `packs\import` and choose **Import Packs**; each pack has Play As, Spawn Nearby, Enabled, its looks, its abilities and Restore Original Character.
+- **A pack is a look and abilities:** a look on Lucia or Jason (or one of the game's own models), and up to eight abilities from **flight, hover, super speed, super strength and an energy beam**, each with a key, a pad button pair, a cooldown and tunable numbers. No code, no models, no animations: a pack with anything that could run is refused.
+- **Abilities work with the menu closed** and stop, with the game put back as it was, when you restore the character, die, change session, or press All Toggles Off.
+- **For authors:** `docs/packs/README.md` (guide), `docs/packs/character.schema.json` (schema), `chocolate.exe pack-check <folder>` (the checker the menu itself uses), and a sample original hero, **Nova Flare** (`docs/packs/sample/nova-flare`, CC0).
+- Custom meshes and animations are **not** supported and not promised; that needs a working prototype in the game first.
+
+**Performance: research only**
+- `docs/perf/upstream-diff.md` pins Chocolate, VODKA v0.5.5 and a LarpCity checkpoint, and lists what Chocolate has and lacks of VODKA's deferred lists, descriptor reuse and residency and LarpCity's BCPack decoder and pipeline-wait fix, with a measuring plan. **Nothing was ported**, because nothing could be measured here.
+
+### Not verified yet
+
+- **Everything in the game.** Remove All Clothing and Restore Original Outfit on Lucia and on Jason; the audit of each menu action against the live game; Super Speed, Car Jump, Spawn Random Actor, Clean Up Spawned, Reset All Effects.
+- **Packs in the game:** the look applying and being undone; each of the five powers; stopping on death, load and mission restart; ability keys being kept from the game; pad pairs against the game's own controls; import on Windows; the folder as seen from AmericasLauncher; packs surviving a real update.
+- **Every benchmark:** city driving, repeated aiming, a GPU-heavy scene, the 30-minute low-VRAM soak, startup time, frame generation, and an active power pack, on the RTX 5070 Ti / 9950X3D.
+- Everything listed under v0.1.0-alpha.6 below is still unverified.
+
+### Download
+
+`chocolate-v0.1.0-alpha.7-windows-x64-FULL.zip`; its SHA-256 is in the `.sha256` file beside it and at the end of the release's notes.
+
 ## v0.1.0-alpha.6
 
 **Experimental.** Chocolate is now built on **LarpCity** (v1.3.1-rc.4 plus its `main` up to `c3a4c820`), with speed changes re-ported from **VODKA v0.5.4** and **Darner**. v0.1.0-alpha.5 was never published as a release, so these notes cover everything since v0.1.0-alpha.4. Alpha.4 and earlier were built on stock CNF with about 50 changes and ran at 1–8 fps on 8 GB cards.

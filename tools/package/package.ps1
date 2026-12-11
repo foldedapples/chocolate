@@ -215,7 +215,7 @@ try {
     $said = Get-ExeVersion (Join-Path $bin 'chocolate.exe')
     if ($said -ne $expected) { Fail "chocolate.exe --version says '$said', not '$expected' (a stale or foreign exe)" }
     # Only the layout's files: no game files, saves, logs, caches, symbols or settings.
-    $allowedExtra = '^bin\\(SDL3\.dll|D3D12\\((D3D12Core|d3d12SDKLayers)\.dll|LICENSE-Microsoft-D3D12\.txt)|shader-replace\\[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views))$'
+    $allowedExtra = '^bin\\(SDL3\.dll|D3D12\\((D3D12Core|d3d12SDKLayers)\.dll|LICENSE-Microsoft-D3D12\.txt)|shader-replace\\((nvidia-od|rt-counts)\\)?(heap-2097152\\)?[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views))$'
     $files = @(Get-ChildItem -Recurse -File $stage)
     foreach ($file in $files) {
         $rel = $file.FullName.Substring($stage.Length + 1)

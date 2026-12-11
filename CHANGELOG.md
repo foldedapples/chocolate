@@ -7,7 +7,7 @@ Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 
 ## v0.1.0-alpha.9
 
-**Experimental.** A tidy-up of the repository: the game runner and Chocolate Menu are the same as in v0.1.0-alpha.8.
+**Experimental.** A tidy-up of the repository. v0.1.0-alpha.7 and v0.1.0-alpha.8 were never published (their builds stopped at the zip's file check), so this is the first release since v0.1.0-alpha.4 and carries everything listed under alpha.6, alpha.7 and alpha.8 below.
 
 ### What's new
 

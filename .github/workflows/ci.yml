@@ -74,6 +74,9 @@ jobs:
           fi
           echo "No forbidden binaries found in PR diff."
 
+      - name: Bench report tool tests (synthetic captures)
+        run: python3 -m unittest discover -s tools/bench -p 'test_*.py' -v
+
       - name: Supply-chain and Trojan-Source security guard
         run: |
           python3 - <<'PY'

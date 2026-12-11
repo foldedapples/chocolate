@@ -302,6 +302,7 @@ dependencies = [
  "larp-opus",
  "larp-pe",
  "larp-tracy",
+ "m0-trainer-engine",
  "opus-pure",
  "tracing",
  "windows",
@@ -416,6 +417,14 @@ dependencies = [
  "scoped-tls",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "m0-trainer-engine"
+version = "1.7.5"
+dependencies = [
+ "windows",
+ "windows-sys",
 ]
 
 [[package]]

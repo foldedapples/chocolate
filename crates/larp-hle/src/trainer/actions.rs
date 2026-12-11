@@ -1,0 +1,1037 @@
+//! The menu's checked actions: each is sent to the game through the
+//! engine's queue (run on the game's own main thread), and reported as
+//! done only when what is read back from the game says so.
+//!
+//! Nothing here touches the game: a [`Game`] reads it ([`Facts`]) and
+//! queues commands. The engine's is `engine::Real`; the tests' is a game
+//! made up here, so that the whole of this runs without one.
+//!
+//! An action is refused unless the session is ready ([`Session::Ready`]):
+//! the engine attached to the story build it knows, the player's character
+//! in the world, and the game's main tick running (it stands still while
+//! the game loads or is paused).
+
+use m0_trainer_engine::MainThreadCmd as Cmd;
+
+/// Where the game is, for an action.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) enum Session {
+    /// A story-mode session with the player in the world.
+    Ready,
+    /// The engine is switched off (`LARP_NO_MENU_ENGINE=1`).
+    Off,
+    /// It did not start: why.
+    NotStarted(String),
+    /// It has not found the game build it knows: what it says.
+    Searching(String),
+    /// Attached, but no character in the world yet, or the game's tick
+    /// stands still (loading, paused).
+    #[default]
+    Loading,
+}
+
+impl Session {
+    /// Why an action cannot run now; none when it can.
+    pub(super) fn why_not(&self) -> Option<String> {
+        Some(match self {
+            Session::Ready => return None,
+            Session::Off => "Unavailable: the menu's engine is switched off (LARP_NO_MENU_ENGINE=1).".into(),
+            Session::NotStarted(e) => format!("Unavailable: the menu's engine did not start ({e})."),
+            Session::Searching(note) => {
+                let note = if note.is_empty() { "looking for the game".to_owned() } else { note.clone() };
+                format!("Unavailable: no verified bindings for this game build ({note}).")
+            }
+            Session::Loading => "Not now: the game is loading or paused. Try again in the world.".into(),
+        })
+    }
+
+    /// A word for the footer and the title's badge.
+    pub(super) fn word(&self) -> &'static str {
+        match self {
+            Session::Ready => "LIVE",
+            Session::Off => "engine off",
+            Session::NotStarted(_) => "not started",
+            Session::Searching(_) => "no bindings",
+            Session::Loading => "standby",
+        }
+    }
+}
+
+/// One of the story's two leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lead {
+    Lucia,
+    Jason,
+}
+
+impl Lead {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Lead::Lucia => "Lucia",
+            Lead::Jason => "Jason",
+        }
+    }
+
+    /// Whether an outfit of `gender` ("F", "M" or "U", the catalog's) is
+    /// this lead's.
+    pub(super) fn wears(self, gender: &str) -> bool {
+        match gender {
+            "F" => self == Lead::Lucia,
+            "M" => self == Lead::Jason,
+            _ => true,
+        }
+    }
+}
+
+/// What is read from the game for the actions. A value the game does not
+/// give yet is none (or zero for a pointer or a count).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct Facts {
+    pub session: Session,
+    /// The game's main ticks the engine has run.
+    pub ticks: u64,
+    /// The BuckMe bank balance (the wallet and bank slots of the
+    /// character's cash), and the pocket cash, as the game's inventory
+    /// gives them.
+    pub bank: i64,
+    pub pocket: i64,
+    /// The wanted level the game's wanted component holds.
+    pub wanted: Option<i32>,
+    /// The vehicle the player is in, and its model.
+    pub vehicle: u64,
+    pub vehicle_model: u64,
+    /// The vehicle spawned last, and how many spawns have succeeded.
+    pub spawned: u64,
+    pub spawns: u64,
+    /// A spawn is still waiting for its model.
+    pub spawn_pending: bool,
+    /// The outfit the character wears, as the game gives it.
+    pub outfit: u32,
+    pub lead: Option<Lead>,
+    /// The model the player is (its 64-bit hash), and the one the engine
+    /// kept as the original when it was first changed (zero before that).
+    pub model: u64,
+    pub original: u64,
+    /// The player is an animal the engine steers.
+    pub animal: bool,
+    /// How many actors, and props, the engine has spawned.
+    pub actors: u64,
+    pub props: u64,
+    /// The character has no health left.
+    pub dead: bool,
+}
+
+impl Facts {
+    /// The player is not the character the story has.
+    pub(super) fn playing_as_another(&self) -> bool {
+        self.original != 0 && self.model != 0 && self.model != self.original
+    }
+}
+
+pub(super) trait Game {
+    fn facts(&mut self) -> Facts;
+    /// Queues `cmd` for the game's main thread; false if the queue is full.
+    fn send(&mut self, cmd: Cmd) -> bool;
+}
+
+/// How an action stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mark {
+    /// Sent; the game's answer is awaited.
+    Working,
+    /// The game's state says it happened.
+    Confirmed,
+    /// Sent, and the game's state does not say it happened.
+    Failed,
+    /// Not sent: it cannot be done now, or here.
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Outcome {
+    pub mark: Mark,
+    pub text: String,
+}
+
+fn outcome(mark: Mark, text: impl Into<String>) -> Outcome {
+    Outcome { mark, text: text.into() }
+}
+
+/// What this menu did to a vehicle: all that is known of its looks (the
+/// engine has no verified reader of a vehicle's paint or upgrades).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Custom {
+    pub paint: Option<[u8; 3]>,
+    pub maxed: bool,
+}
+
+impl Custom {
+    fn any(self) -> bool {
+        self.paint.is_some() || self.maxed
+    }
+}
+
+/// Ticks after a command before its effect is looked for (it runs on the
+/// next tick).
+const SETTLE: u64 = 2;
+/// Ticks after which an effect not seen is given up on.
+const GIVE_UP: u64 = 900;
+/// The most a deposit can be.
+pub(super) const MOST_DEPOSIT: i64 = 2_000_000_000;
+
+#[derive(Debug, Clone, PartialEq)]
+enum Pending {
+    /// `before`: the bank and pocket read before the deposit was sent.
+    Deposit { amount: i64, before: Option<(i64, i64)>, since: u64 },
+    Wanted { was: Option<i32>, since: u64 },
+    Outfit { handle: u32, name: String, since: u64 },
+    Restore { to: Option<u32>, was: u32, since: u64 },
+    Spawn {
+        name: String,
+        spawns: u64,
+        enter: bool,
+        /// Since when the player is being seated.
+        seating: Option<u64>,
+        /// What to give the new vehicle once the player is in it.
+        custom: Custom,
+        copy: bool,
+        since: u64,
+    },
+    /// The player's model is being changed to `hash64`.
+    Model { hash64: u64, name: String, was: u64, since: u64 },
+    /// The original character is being put back.
+    Unswap { to: u64, since: u64 },
+    Actor { name: String, actors: u64, since: u64 },
+}
+
+/// The actions under way and what the menu knows of the session.
+#[derive(Debug, Default)]
+pub(super) struct Actions {
+    pending: Vec<Pending>,
+    /// The outfit worn before this menu first changed it.
+    original_outfit: Option<u32>,
+    /// What this menu did to vehicles, by vehicle.
+    customs: Vec<(u64, Custom)>,
+    /// This menu changed who the player is, and has not seen it undone.
+    swapped: bool,
+}
+
+pub(super) fn dollars(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::from(if n < 0 { "-$" } else { "$" });
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn stars(n: i32) -> String {
+    format!("{n} star{}", if n == 1 { "" } else { "s" })
+}
+
+impl Actions {
+    /// The session's facts, or why nothing can be done.
+    fn ready(g: &mut (impl Game + ?Sized)) -> Result<Facts, Outcome> {
+        let f = g.facts();
+        match f.session.why_not() {
+            Some(why) => Err(outcome(Mark::Unavailable, why)),
+            None => Ok(f),
+        }
+    }
+
+    fn busy(&self, with: impl Fn(&Pending) -> bool) -> bool {
+        self.pending.iter().any(with)
+    }
+
+    /// Whether anything awaits the game's answer.
+    pub(super) fn working(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Whether the game is to be looked at: an action awaits its answer,
+    /// or the player is someone the game may change back itself.
+    pub(super) fn watching(&self) -> bool {
+        self.working() || self.swapped
+    }
+
+    fn sent(g: &mut (impl Game + ?Sized), cmd: Cmd) -> Result<(), Outcome> {
+        if g.send(cmd) { Ok(()) } else { Err(outcome(Mark::Unavailable, "Not sent: the game's queue is full. Try again.")) }
+    }
+
+    /// Credits `amount` to the BuckMe bank account. The balance is read
+    /// first, and the deposit confirmed by reading it again.
+    pub(super) fn deposit(&mut self, g: &mut (impl Game + ?Sized), amount: i64) -> Outcome {
+        if let Err(o) = Self::ready(g).and_then(|f| {
+            if !(1..=MOST_DEPOSIT).contains(&amount) {
+                return Err(outcome(Mark::Unavailable, format!("An amount from $1 to {}.", dollars(MOST_DEPOSIT))));
+            }
+            if self.busy(|p| matches!(p, Pending::Deposit { .. })) {
+                return Err(outcome(Mark::Working, "A deposit is still being confirmed."));
+            }
+            Self::sent(g, Cmd::RefreshCashBalances)?;
+            self.pending.push(Pending::Deposit { amount, before: None, since: f.ticks });
+            Ok(())
+        }) {
+            return o;
+        }
+        outcome(Mark::Working, format!("BuckMe: depositing {}...", dollars(amount)))
+    }
+
+    /// Sets the wanted level to zero, if it is not.
+    pub(super) fn clear_wanted(&mut self, g: &mut (impl Game + ?Sized)) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if self.busy(|p| matches!(p, Pending::Wanted { .. })) {
+            return outcome(Mark::Working, "The wanted level is still being confirmed.");
+        }
+        // The engine reads the level on the game's thread and clears it only
+        // if there is one (clearing at zero resets the world's prompts).
+        if let Err(o) = Self::sent(g, Cmd::ClearWantedIfActive).and_then(|()| Self::sent(g, Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })) {
+            return o;
+        }
+        self.pending.push(Pending::Wanted { was: f.wanted, since: f.ticks });
+        outcome(Mark::Working, "Clearing the wanted level...")
+    }
+
+    /// Dresses the character in the outfit `handle`.
+    pub(super) fn outfit(&mut self, g: &mut (impl Game + ?Sized), handle: u32, name: &str) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if handle == 0 {
+            return outcome(Mark::Unavailable, format!("{name}: not an outfit of this game build."));
+        }
+        if f.outfit == handle {
+            return outcome(Mark::Confirmed, format!("{name}: already worn."));
+        }
+        self.keep_outfit(&f);
+        if let Err(o) = Self::sent(g, Cmd::ApplyPedOutfitHandle(handle)).and_then(|()| Self::sent(g, Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })) {
+            return o;
+        }
+        // The newest choice is the one confirmed.
+        self.pending.retain(|p| !matches!(p, Pending::Outfit { .. } | Pending::Restore { .. }));
+        self.pending.push(Pending::Outfit { handle, name: name.to_owned(), since: f.ticks });
+        outcome(Mark::Working, format!("{name}: putting it on..."))
+    }
+
+    /// The character's own outfit again.
+    pub(super) fn restore_outfit(&mut self, g: &mut (impl Game + ?Sized)) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if let Err(o) = Self::sent(g, Cmd::RestoreDefaultOutfit).and_then(|()| Self::sent(g, Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })) {
+            return o;
+        }
+        self.pending.retain(|p| !matches!(p, Pending::Outfit { .. } | Pending::Restore { .. }));
+        self.pending.push(Pending::Restore { to: self.original_outfit, was: f.outfit, since: f.ticks });
+        outcome(Mark::Working, "Restoring the original outfit...")
+    }
+
+    /// Notes the outfit worn as the one to restore, before the first change.
+    pub(super) fn keep_outfit(&mut self, f: &Facts) {
+        if self.original_outfit.is_none() && f.outfit != 0 {
+            self.original_outfit = Some(f.outfit);
+        }
+    }
+
+    /// Makes the player the model `hash64` (an animal with `animal`). The
+    /// engine keeps the character played before the first change, and the
+    /// change is confirmed by the model the player is read to be after.
+    pub(super) fn play_as(&mut self, g: &mut (impl Game + ?Sized), hash64: u64, name: &str, animal: bool, aquatic: bool) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if hash64 == 0 {
+            return outcome(Mark::Unavailable, format!("{name}: not a model of this game build."));
+        }
+        if f.model == 0 {
+            return outcome(Mark::Unavailable, "Who you play as could not be read; nothing is changed.");
+        }
+        if f.model == hash64 {
+            return outcome(Mark::Confirmed, format!("You already play as {name}."));
+        }
+        if f.vehicle != 0 {
+            return outcome(Mark::Unavailable, "Leave the vehicle first: a character is changed on foot.");
+        }
+        if self.busy(|p| matches!(p, Pending::Model { .. } | Pending::Unswap { .. })) {
+            return outcome(Mark::Working, "A character is still being loaded.");
+        }
+        let cmd = if animal { Cmd::BecomeAnimalSkin { hash64, aquatic } } else { Cmd::SetPlayerSkinHash64(hash64) };
+        if let Err(o) = Self::sent(g, cmd) {
+            return o;
+        }
+        self.pending.push(Pending::Model { hash64, name: name.to_owned(), was: f.model, since: f.ticks });
+        outcome(Mark::Working, format!("{name}: loading the model..."))
+    }
+
+    /// The character the story has again. Nothing is sent when the player
+    /// already is that character.
+    pub(super) fn restore_character(&mut self, g: &mut (impl Game + ?Sized)) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if !f.playing_as_another() {
+            self.swapped = false;
+            return outcome(Mark::Confirmed, "You are the original character already; nothing to restore.");
+        }
+        if self.busy(|p| matches!(p, Pending::Model { .. } | Pending::Unswap { .. })) {
+            return outcome(Mark::Working, "A character is still being loaded.");
+        }
+        if let Err(o) = Self::sent(g, Cmd::RestoreOriginalPlayerSkin) {
+            return o;
+        }
+        self.pending.push(Pending::Unswap { to: f.original, since: f.ticks });
+        outcome(Mark::Working, "Restoring the original character...")
+    }
+
+    /// Spawns the actor `hash64` near the player, apart from the player:
+    /// kept on the engine's list of what it made, for Clean Up.
+    pub(super) fn spawn_actor(&mut self, g: &mut (impl Game + ?Sized), hash64: u64, name: &str) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if hash64 == 0 {
+            return outcome(Mark::Unavailable, format!("{name}: not a model of this game build."));
+        }
+        if self.busy(|p| matches!(p, Pending::Actor { .. })) {
+            return outcome(Mark::Working, "An actor is still being spawned.");
+        }
+        if let Err(o) = Self::sent(g, Cmd::SpawnPedEx { hash64, role: 0, weapon_hash32: 0, invincible: false, add_to_spooner: true }) {
+            return o;
+        }
+        self.pending.push(Pending::Actor { name: name.to_owned(), actors: f.actors, since: f.ticks });
+        outcome(Mark::Working, format!("{name}: spawning nearby..."))
+    }
+
+    /// Spawns a vehicle saved with what this menu gave it, and seats the
+    /// player in it; the paint and upgrades are given once the player is.
+    pub(super) fn spawn_build(&mut self, g: &mut (impl Game + ?Sized), name: &str, hash64: u64, custom: Custom) -> Outcome {
+        self.spawn_as(g, name, hash64, true, custom, false)
+    }
+
+    /// What this menu gave the vehicle `vehicle`.
+    pub(super) fn custom(&self, vehicle: u64) -> Custom {
+        self.custom_of(vehicle)
+    }
+
+    /// Spawns the vehicle `hash64` near the player; with `enter`, seats
+    /// the player in it once the game has made it.
+    pub(super) fn spawn(&mut self, g: &mut (impl Game + ?Sized), name: &str, hash64: u64, enter: bool) -> Outcome {
+        self.spawn_as(g, name, hash64, enter, Custom::default(), false)
+    }
+
+    fn spawn_as(&mut self, g: &mut (impl Game + ?Sized), name: &str, hash64: u64, enter: bool, custom: Custom, copy: bool) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if hash64 == 0 {
+            return outcome(Mark::Unavailable, format!("{name}: not a vehicle of this game build."));
+        }
+        if f.spawn_pending || self.busy(|p| matches!(p, Pending::Spawn { .. })) {
+            return outcome(Mark::Working, "A vehicle is still being spawned.");
+        }
+        // A copy leaves the vehicle it is of where it is. The engine sets a
+        // spawned vehicle down on clear ground in front of the player; the
+        // player is seated here, once it is seen to be there.
+        let cmd = Cmd::SpawnVehicleHash64 { hash64, keep_prev: copy, warp_inside: false, disable_alarm: true };
+        if let Err(o) = Self::sent(g, cmd) {
+            return o;
+        }
+        self.pending.push(Pending::Spawn { name: name.to_owned(), spawns: f.spawns, enter, seating: None, custom, copy, since: f.ticks });
+        outcome(Mark::Working, format!("{name}: spawning..."))
+    }
+
+    /// Spawns another of the vehicle the player is in (`name_of` names a
+    /// model the game lists), with what this menu gave the first.
+    pub(super) fn duplicate(&mut self, g: &mut (impl Game + ?Sized), name_of: impl Fn(u64) -> Option<String>, enter: bool) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if f.vehicle == 0 {
+            return outcome(Mark::Unavailable, "No vehicle to duplicate: get in one first.");
+        }
+        if f.vehicle_model == 0 {
+            return outcome(Mark::Unavailable, "This vehicle's model could not be read; it is not duplicated.");
+        }
+        let Some(name) = name_of(f.vehicle_model) else {
+            return outcome(Mark::Unavailable, "This vehicle's model is not one the game lists for spawning; it is not duplicated.");
+        };
+        let custom = self.custom_of(f.vehicle);
+        self.spawn_as(g, &name, f.vehicle_model, enter, custom, true)
+    }
+
+    fn custom_of(&self, vehicle: u64) -> Custom {
+        self.customs.iter().find(|c| c.0 == vehicle).map(|c| c.1).unwrap_or_default()
+    }
+
+    /// Notes what the menu did to the vehicle the player is in.
+    pub(super) fn note_custom(&mut self, vehicle: u64, change: impl FnOnce(&mut Custom)) {
+        if vehicle == 0 {
+            return;
+        }
+        match self.customs.iter_mut().find(|c| c.0 == vehicle) {
+            Some(c) => change(&mut c.1),
+            None => {
+                let mut c = Custom::default();
+                change(&mut c);
+                self.customs.push((vehicle, c));
+                // Vehicles come and go: the newest few are kept.
+                if self.customs.len() > 32 {
+                    self.customs.remove(0);
+                }
+            }
+        }
+    }
+
+    /// Looks at the game for the actions under way; what was settled.
+    pub(super) fn poll(&mut self, g: &mut (impl Game + ?Sized)) -> Vec<Outcome> {
+        if self.pending.is_empty() && !self.swapped {
+            return Vec::new();
+        }
+        let f = g.facts();
+        let mut done = Vec::new();
+        // The game puts the story's character back itself at times (a
+        // death, a cutscene, a mission's start): that is said, once.
+        if self.swapped && f.session == Session::Ready && f.model != 0 && !f.playing_as_another() && !self.busy(|p| matches!(p, Pending::Model { .. } | Pending::Unswap { .. })) {
+            self.swapped = false;
+            done.push(outcome(Mark::Unavailable, "The game put the original character back (a death, cutscene or mission does)."));
+        }
+        let mut keep = Vec::new();
+        for mut p in std::mem::take(&mut self.pending) {
+            match self.step(g, &f, &mut p) {
+                Some(o) => done.push(o),
+                None => keep.push(p),
+            }
+        }
+        self.pending = keep;
+        done
+    }
+
+    fn step(&mut self, g: &mut (impl Game + ?Sized), f: &Facts, p: &mut Pending) -> Option<Outcome> {
+        let settled = |since: u64| f.ticks >= since + SETTLE;
+        let late = |since: u64| f.ticks >= since + GIVE_UP;
+        match p {
+            Pending::Deposit { amount, before, since } => {
+                let Some((bank, pocket)) = *before else {
+                    if settled(*since) {
+                        if !g.send(Cmd::AddStoryCashAccount { amount: *amount, account: 1 }) {
+                            return Some(outcome(Mark::Unavailable, "Not sent: the game's queue is full. Try again."));
+                        }
+                        *before = Some((f.bank, f.pocket));
+                        *since = f.ticks;
+                    }
+                    return None;
+                };
+                if !settled(*since) {
+                    return None;
+                }
+                let gained = f.bank - bank;
+                let pocket_note = if f.pocket == pocket { "pocket cash unchanged".to_owned() } else { format!("pocket cash now {}", dollars(f.pocket)) };
+                if gained >= *amount {
+                    Some(outcome(Mark::Confirmed, format!("BuckMe +{} confirmed: {} to {}; {pocket_note}.", dollars(gained), dollars(bank), dollars(f.bank))))
+                } else if gained > 0 {
+                    Some(outcome(
+                        Mark::Confirmed,
+                        format!("BuckMe took {} of {} (the account's limit): {} to {}; {pocket_note}.", dollars(gained), dollars(*amount), dollars(bank), dollars(f.bank)),
+                    ))
+                } else if late(*since) {
+                    Some(outcome(Mark::Failed, format!("BuckMe deposit not confirmed: the balance still reads {}.", dollars(f.bank))))
+                } else {
+                    None
+                }
+            }
+            Pending::Wanted { was, since } => {
+                if !settled(*since) {
+                    return None;
+                }
+                match (f.wanted, *was) {
+                    (Some(0), Some(n)) if n > 0 => Some(outcome(Mark::Confirmed, format!("Wanted level cleared (it was {}); the game reads 0.", stars(n)))),
+                    (Some(0), _) => Some(outcome(Mark::Confirmed, "Wanted level is clear: the game reads 0.")),
+                    (Some(n), _) if late(*since) => Some(outcome(Mark::Failed, format!("Wanted level not cleared: the game still reads {}.", stars(n)))),
+                    (None, _) if late(*since) => Some(outcome(Mark::Failed, "Wanted level not confirmed: the game gave no wanted state to read.")),
+                    _ => None,
+                }
+            }
+            Pending::Outfit { handle, name, since } => {
+                if !settled(*since) {
+                    return None;
+                }
+                if f.outfit == *handle {
+                    Some(outcome(Mark::Confirmed, format!("{name}: worn (the game reads it back).")))
+                } else if late(*since) {
+                    Some(outcome(Mark::Unavailable, format!("{name}: the game did not take it for this character; the outfit worn is kept.")))
+                } else {
+                    None
+                }
+            }
+            Pending::Restore { to, was, since } => {
+                if !settled(*since) {
+                    return None;
+                }
+                match *to {
+                    Some(original) if f.outfit == original => Some(outcome(Mark::Confirmed, "Original outfit restored (the game reads it back).")),
+                    None if f.outfit != 0 && f.outfit != *was => Some(outcome(Mark::Confirmed, "The character's own outfit is worn (the game reads a different outfit than before).")),
+                    None if late(*since) => {
+                        Some(outcome(Mark::Unavailable, "Restore sent. Nothing to compare with: this menu had not changed the outfit, and the game reads the same one."))
+                    }
+                    Some(_) if late(*since) => Some(outcome(Mark::Failed, "Original outfit not confirmed: the game reads another outfit.")),
+                    _ => None,
+                }
+            }
+            Pending::Spawn { name, spawns, enter, seating, custom, copy, since } => {
+                let what = if *copy { format!("Copy of {name}") } else { name.clone() };
+                if let Some(seated_since) = *seating {
+                    if f.spawned != 0 && f.vehicle == f.spawned {
+                        let mut text = format!("{what}: spawned, and you are in it.");
+                        if !*copy && custom.any() {
+                            if let Some(rgb) = custom.paint {
+                                g.send(Cmd::SetVehicleCustomRgb(rgb));
+                            }
+                            if custom.maxed {
+                                g.send(Cmd::MaxUpgradeVehicle);
+                            }
+                            let c = *custom;
+                            self.note_custom(f.vehicle, |to| *to = c);
+                            text.push_str(" Its saved paint and upgrades were queued.");
+                        }
+                        if *copy {
+                            if custom.any() {
+                                if let Some(rgb) = custom.paint {
+                                    g.send(Cmd::SetVehicleCustomRgb(rgb));
+                                }
+                                if custom.maxed {
+                                    g.send(Cmd::MaxUpgradeVehicle);
+                                }
+                                let c = *custom;
+                                self.note_custom(f.vehicle, |to| *to = c);
+                                text.push_str(" The paint and upgrades this menu gave the first were given to it.");
+                            } else {
+                                text.push_str(" Same model; paint and upgrades set outside this menu cannot be read, and are not copied.");
+                            }
+                        }
+                        return Some(outcome(Mark::Confirmed, text));
+                    }
+                    if f.ticks >= seated_since + GIVE_UP {
+                        return Some(outcome(Mark::Failed, format!("{what}: spawned, but you were not seated in it.")));
+                    }
+                    return None;
+                }
+                if f.spawns > *spawns && f.spawned != 0 {
+                    if !*enter {
+                        let note = if *copy && custom.any() { " Enter it from this menu to copy the paint and upgrades." } else { "" };
+                        return Some(outcome(Mark::Confirmed, format!("{what}: spawned beside you.{note}")));
+                    }
+                    if !g.send(Cmd::WarpIntoLastSpawnedVehicle) {
+                        return Some(outcome(Mark::Failed, format!("{what}: spawned, but the game's queue is full; get in yourself.")));
+                    }
+                    *seating = Some(f.ticks);
+                    return None;
+                }
+                // A model still loading is waited for.
+                if late(*since) && !f.spawn_pending {
+                    return Some(outcome(Mark::Failed, format!("{what}: the game did not spawn it (no clear ground, or the model did not load).")));
+                }
+                None
+            }
+            Pending::Model { hash64, name, was, since } => {
+                if !settled(*since) {
+                    return None;
+                }
+                // The model read is the one asked for, and the player is in
+                // the world with it (the session is ready).
+                if f.model == *hash64 && f.session == Session::Ready {
+                    self.swapped = true;
+                    return Some(outcome(Mark::Confirmed, format!("You play as {name} (the game reads the model back). Restore Original Character undoes it.")));
+                }
+                if late(*since) {
+                    let still = if f.model == *was { "you are who you were" } else { "the game reads another model" };
+                    return Some(outcome(Mark::Failed, format!("{name}: the game did not load the model; {still}.")));
+                }
+                None
+            }
+            Pending::Unswap { to, since } => {
+                if !settled(*since) {
+                    return None;
+                }
+                if f.model == *to && !f.animal && f.session == Session::Ready {
+                    self.swapped = false;
+                    return Some(outcome(Mark::Confirmed, "Original character restored (the game reads the model back)."));
+                }
+                late(*since).then(|| outcome(Mark::Failed, "The original character was not restored: the game reads another model. Try Restore again."))
+            }
+            Pending::Actor { name, actors, since } => {
+                if f.actors > *actors {
+                    return Some(outcome(Mark::Confirmed, format!("{name}: spawned nearby. Clean Up removes what this menu spawned.")));
+                }
+                late(*since).then(|| outcome(Mark::Failed, format!("{name}: the game did not spawn it (the model did not load).")))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    /// A game made up: commands change its state a tick after they are
+    /// sent, as the engine's queue does.
+    #[derive(Debug, Default)]
+    pub(in super::super) struct Fake {
+        pub facts: Facts,
+        pub sent: Vec<Cmd>,
+        queue: Vec<Cmd>,
+        /// What the made-up game refuses.
+        pub bank_limit: Option<i64>,
+        pub no_spawn: bool,
+        pub no_seat: bool,
+        pub refuses_outfit: Option<u32>,
+        pub full: bool,
+        pub default_outfit: u32,
+        pub level: i32,
+        /// A model the made-up game cannot load.
+        pub no_model: Option<u64>,
+    }
+
+    /// The model the made-up game's player starts as.
+    pub(in super::super) const LUCIA: u64 = 0x1C1A;
+
+    impl Fake {
+        pub(in super::super) fn ready() -> Fake {
+            Fake {
+                facts: Facts { session: Session::Ready, bank: 1_000, pocket: 250, outfit: 7, lead: Some(Lead::Lucia), model: LUCIA, ..Facts::default() },
+                default_outfit: 7,
+                ..Fake::default()
+            }
+        }
+
+        /// One tick of the game: what was queued runs.
+        pub(in super::super) fn tick(&mut self) {
+            self.facts.ticks += 1;
+            for cmd in std::mem::take(&mut self.queue) {
+                match cmd {
+                    Cmd::AddStoryCashAccount { amount, account: 1 } => {
+                        let room = self.bank_limit.map_or(amount, |limit| (limit - self.facts.bank).clamp(0, amount));
+                        self.facts.bank += room;
+                    }
+                    Cmd::AddStoryCashAccount { amount, account: 0 } => self.facts.pocket += amount,
+                    Cmd::ClearWantedIfActive => self.level = 0,
+                    Cmd::SetWantedLevel(n) => self.level = n,
+                    Cmd::ProbeRefreshDiag { .. } => self.facts.wanted = Some(self.level),
+                    Cmd::ApplyPedOutfitHandle(h) if self.refuses_outfit != Some(h) => self.facts.outfit = h,
+                    Cmd::RestoreDefaultOutfit => self.facts.outfit = self.default_outfit,
+                    Cmd::SpawnVehicleHash64 { .. } if !self.no_spawn => {
+                        self.facts.spawns += 1;
+                        self.facts.spawned = 0x5000_0000 + self.facts.spawns * 0x100;
+                    }
+                    Cmd::WarpIntoLastSpawnedVehicle if !self.no_seat => self.facts.vehicle = self.facts.spawned,
+                    Cmd::SetPlayerSkinHash64(h) | Cmd::BecomeAnimalSkin { hash64: h, .. } if self.no_model != Some(h) => {
+                        if self.facts.original == 0 {
+                            self.facts.original = self.facts.model;
+                        }
+                        self.facts.model = h;
+                        self.facts.animal = matches!(cmd, Cmd::BecomeAnimalSkin { .. });
+                        self.facts.lead = None;
+                    }
+                    Cmd::RestoreOriginalPlayerSkin if self.facts.original != 0 => {
+                        self.facts.model = self.facts.original;
+                        self.facts.animal = false;
+                        self.facts.lead = Some(Lead::Lucia);
+                    }
+                    Cmd::SpawnPedEx { hash64, .. } if self.no_model != Some(hash64) => self.facts.actors += 1,
+                    _ => {}
+                }
+            }
+        }
+
+    }
+
+    impl Game for Fake {
+        fn facts(&mut self) -> Facts {
+            self.facts.clone()
+        }
+
+        fn send(&mut self, cmd: Cmd) -> bool {
+            if self.full {
+                return false;
+            }
+            self.sent.push(cmd);
+            self.queue.push(cmd);
+            true
+        }
+    }
+
+    /// Runs the game until the actions under way are settled.
+    fn settle(a: &mut Actions, g: &mut Fake) -> Vec<Outcome> {
+        let mut out = Vec::new();
+        for _ in 0..(3 * GIVE_UP) {
+            g.tick();
+            out.extend(a.poll(g));
+            if !a.working() {
+                break;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_deposit_is_confirmed_by_the_balance_read_back() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        assert_eq!(a.deposit(&mut g, 100_000).mark, Mark::Working);
+        // The balance is read before anything is added.
+        assert!(matches!(g.sent[..], [Cmd::RefreshCashBalances]));
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].mark, Mark::Confirmed);
+        assert_eq!(done[0].text, "BuckMe +$100,000 confirmed: $1,000 to $101,000; pocket cash unchanged.");
+        assert!(matches!(g.sent[..], [Cmd::RefreshCashBalances, Cmd::AddStoryCashAccount { amount: 100_000, account: 1 }]));
+        assert_eq!((g.facts.bank, g.facts.pocket), (101_000, 250));
+    }
+
+    #[test]
+    fn a_deposit_the_game_does_not_take_is_not_called_done() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        g.bank_limit = Some(1_000);
+        a.deposit(&mut g, 5_000);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done[0].mark, Mark::Failed);
+        assert!(done[0].text.contains("still reads $1,000"), "{}", done[0].text);
+        // A limit part of the way is said as it is.
+        g.bank_limit = Some(3_000);
+        a.deposit(&mut g, 5_000);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done[0].mark, Mark::Confirmed);
+        assert!(done[0].text.starts_with("BuckMe took $2,000 of $5,000"), "{}", done[0].text);
+    }
+
+    #[test]
+    fn nothing_is_sent_unless_the_session_is_ready() {
+        for session in [Session::Off, Session::NotStarted("no folder".into()), Session::Searching(String::new()), Session::Loading] {
+            let (mut a, mut g) = (Actions::default(), Fake::ready());
+            g.facts.session = session.clone();
+            g.facts.vehicle = 0x4000;
+            g.facts.vehicle_model = 9;
+            for o in [
+                a.deposit(&mut g, 100),
+                a.clear_wanted(&mut g),
+                a.outfit(&mut g, 9, "Suit"),
+                a.restore_outfit(&mut g),
+                a.spawn(&mut g, "Car", 9, true),
+                a.duplicate(&mut g, |_| Some("Car".into()), true),
+            ] {
+                assert_eq!(o.mark, Mark::Unavailable, "{session:?}: {}", o.text);
+            }
+            assert!(g.sent.is_empty(), "{session:?}");
+            assert!(!a.working());
+        }
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        assert_eq!(a.deposit(&mut g, 0).mark, Mark::Unavailable);
+        assert_eq!(a.deposit(&mut g, MOST_DEPOSIT + 1).mark, Mark::Unavailable);
+        g.full = true;
+        assert_eq!(a.deposit(&mut g, 100).mark, Mark::Unavailable);
+        assert!(g.sent.is_empty() && !a.working());
+    }
+
+    #[test]
+    fn wanted_is_cleared_and_read_back() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        g.level = 3;
+        g.facts.wanted = Some(3);
+        assert_eq!(a.clear_wanted(&mut g).mark, Mark::Working);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done[0].mark, Mark::Confirmed);
+        assert_eq!(done[0].text, "Wanted level cleared (it was 3 stars); the game reads 0.");
+        // At zero already it is read, and said to be clear.
+        let done = {
+            a.clear_wanted(&mut g);
+            settle(&mut a, &mut g)
+        };
+        assert_eq!(done[0].text, "Wanted level is clear: the game reads 0.");
+    }
+
+    #[test]
+    fn an_outfit_is_worn_only_if_the_game_reads_it_back() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        a.outfit(&mut g, 21, "Beach");
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Confirmed);
+        assert_eq!(a.outfit(&mut g, 21, "Beach").text, "Beach: already worn.");
+        // One the game refuses for this character.
+        g.refuses_outfit = Some(33);
+        a.outfit(&mut g, 33, "Uniform");
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done[0].mark, Mark::Unavailable);
+        assert_eq!(g.facts.outfit, 21, "the outfit worn is kept");
+        // Back to the one worn before the menu changed anything.
+        a.restore_outfit(&mut g);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done[0].text, "Original outfit restored (the game reads it back).");
+        assert_eq!(g.facts.outfit, 7);
+        assert_eq!(a.outfit(&mut g, 0, "Nothing").mark, Mark::Unavailable);
+    }
+
+    #[test]
+    fn a_vehicle_is_entered_only_once_it_is_there() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        assert_eq!(a.spawn(&mut g, "Coupe", 0xC0, true).mark, Mark::Working);
+        // Not seated by the spawn itself.
+        assert!(matches!(g.sent[..], [Cmd::SpawnVehicleHash64 { hash64: 0xC0, keep_prev: false, warp_inside: false, .. }]));
+        assert_eq!(a.spawn(&mut g, "Other", 0xC1, true).mark, Mark::Working, "one at a time");
+        assert_eq!(g.sent.len(), 1);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done[0].text, "Coupe: spawned, and you are in it.");
+        assert!(matches!(g.sent[..], [Cmd::SpawnVehicleHash64 { .. }, Cmd::WarpIntoLastSpawnedVehicle]));
+        assert_eq!(g.facts.vehicle, g.facts.spawned);
+
+        // No spawn: nothing is entered, and it is not called spawned.
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        g.no_spawn = true;
+        a.spawn(&mut g, "Coupe", 0xC0, true);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done[0].mark, Mark::Failed);
+        assert_eq!(g.sent.len(), 1, "no seating without a vehicle");
+
+        // Spawned, not seated.
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        g.no_seat = true;
+        a.spawn(&mut g, "Coupe", 0xC0, true);
+        let done = settle(&mut a, &mut g);
+        assert_eq!((done[0].mark, done[0].text.as_str()), (Mark::Failed, "Coupe: spawned, but you were not seated in it."));
+
+        // Without entering.
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        a.spawn(&mut g, "Coupe", 0xC0, false);
+        assert_eq!(settle(&mut a, &mut g)[0].text, "Coupe: spawned beside you.");
+        assert_eq!(g.facts.vehicle, 0);
+        assert_eq!(a.spawn(&mut g, "Ghost", 0, true).mark, Mark::Unavailable);
+    }
+
+    #[test]
+    fn a_duplicate_keeps_the_first_and_carries_what_the_menu_gave_it() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        let name_of = |h: u64| (h == 0xC0).then(|| "Coupe".to_owned());
+        assert_eq!(a.duplicate(&mut g, name_of, true).text, "No vehicle to duplicate: get in one first.");
+        g.facts.vehicle = 0x4000;
+        assert_eq!(a.duplicate(&mut g, name_of, true).mark, Mark::Unavailable, "a model not read");
+        g.facts.vehicle_model = 0xEE;
+        assert_eq!(a.duplicate(&mut g, name_of, true).mark, Mark::Unavailable, "a model not listed");
+        assert!(g.sent.is_empty());
+
+        g.facts.vehicle_model = 0xC0;
+        a.note_custom(0x4000, |c| c.paint = Some([200, 30, 30]));
+        a.note_custom(0x4000, |c| c.maxed = true);
+        assert_eq!(a.duplicate(&mut g, name_of, true).mark, Mark::Working);
+        assert!(matches!(g.sent[..], [Cmd::SpawnVehicleHash64 { hash64: 0xC0, keep_prev: true, warp_inside: false, .. }]));
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done[0].mark, Mark::Confirmed);
+        assert!(done[0].text.starts_with("Copy of Coupe: spawned, and you are in it."), "{}", done[0].text);
+        assert!(matches!(g.sent[2..], [Cmd::SetVehicleCustomRgb([200, 30, 30]), Cmd::MaxUpgradeVehicle]));
+        assert_ne!(g.facts.vehicle, 0x4000);
+        // The copy has them now, for a copy of the copy.
+        assert_eq!(a.custom_of(g.facts.vehicle), Custom { paint: Some([200, 30, 30]), maxed: true });
+
+        // A vehicle this menu gave nothing: the model only, and it says so.
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        g.facts.vehicle = 0x4000;
+        g.facts.vehicle_model = 0xC0;
+        a.duplicate(&mut g, name_of, true);
+        let done = settle(&mut a, &mut g);
+        assert!(done[0].text.ends_with("are not copied."), "{}", done[0].text);
+        assert_eq!(g.sent.len(), 2);
+    }
+
+    #[test]
+    fn playing_as_another_is_confirmed_by_the_model_and_keeps_the_way_back() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        const DOG: u64 = 0xD06;
+        const CAL: u64 = 0xCA1;
+        assert_eq!(a.restore_character(&mut g).mark, Mark::Confirmed, "nothing to restore");
+        assert!(g.sent.is_empty(), "and nothing sent for it");
+        assert_eq!(a.play_as(&mut g, DOG, "Boxer Dog", true, false).mark, Mark::Working);
+        assert_eq!(a.play_as(&mut g, CAL, "Cal", false, false).mark, Mark::Working, "one at a time");
+        let said = settle(&mut a, &mut g);
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].mark, Mark::Confirmed, "{}", said[0].text);
+        assert!(matches!(g.sent[..], [Cmd::BecomeAnimalSkin { hash64: DOG, aquatic: false }]));
+        assert!(g.facts.animal && g.facts.playing_as_another());
+        // A second change keeps the first character as the one to go back to.
+        a.play_as(&mut g, CAL, "Cal", false, false);
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Confirmed);
+        assert_eq!((g.facts.model, g.facts.original), (CAL, LUCIA));
+        assert_eq!(a.play_as(&mut g, CAL, "Cal", false, false).text, "You already play as Cal.");
+        assert_eq!(a.restore_character(&mut g).mark, Mark::Working);
+        let said = settle(&mut a, &mut g);
+        assert_eq!(said[0].mark, Mark::Confirmed, "{}", said[0].text);
+        assert_eq!(g.facts.model, LUCIA);
+        assert!(!g.facts.animal);
+        assert!(matches!(g.sent.last(), Some(Cmd::RestoreOriginalPlayerSkin)));
+        let before = g.sent.len();
+        assert_eq!(a.restore_character(&mut g).mark, Mark::Confirmed, "pressed again");
+        assert_eq!(g.sent.len(), before);
+    }
+
+    #[test]
+    fn a_model_that_does_not_load_and_a_character_the_game_puts_back_are_said() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        g.no_model = Some(0xBAD);
+        a.play_as(&mut g, 0xBAD, "Ghost", false, false);
+        let said = settle(&mut a, &mut g);
+        assert_eq!(said[0].mark, Mark::Failed, "{}", said[0].text);
+        assert_eq!(g.facts.model, LUCIA);
+        g.facts.vehicle = 0x4000;
+        assert_eq!(a.play_as(&mut g, 0xD06, "Boxer Dog", true, false).mark, Mark::Unavailable, "not in a vehicle");
+        g.facts.vehicle = 0;
+        g.facts.session = Session::Loading;
+        assert_eq!(a.play_as(&mut g, 0xD06, "Boxer Dog", true, false).mark, Mark::Unavailable, "not while loading");
+        g.facts.session = Session::Ready;
+        a.play_as(&mut g, 0xD06, "Boxer Dog", true, false);
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Confirmed);
+        // The game itself puts the story's character back (a death).
+        g.facts.model = LUCIA;
+        g.facts.animal = false;
+        let said = a.poll(&mut g);
+        assert_eq!(said.len(), 1);
+        assert!(said[0].text.starts_with("The game put the original character back"), "{}", said[0].text);
+        assert!(a.poll(&mut g).is_empty(), "said once");
+    }
+
+    #[test]
+    fn an_actor_spawned_nearby_is_apart_from_the_player() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        assert_eq!(a.spawn_actor(&mut g, 0xD06, "Boxer Dog").mark, Mark::Working);
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Confirmed);
+        assert!(matches!(g.sent[..], [Cmd::SpawnPedEx { hash64: 0xD06, role: 0, weapon_hash32: 0, invincible: false, add_to_spooner: true }]));
+        assert_eq!((g.facts.model, g.facts.actors), (LUCIA, 1), "the player is who they were");
+        g.no_model = Some(0xBAD);
+        a.spawn_actor(&mut g, 0xBAD, "Ghost");
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Failed);
+    }
+
+    #[test]
+    fn a_saved_build_is_given_its_paint_and_upgrades_once_the_player_is_in_it() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        a.spawn_build(&mut g, "Coupe: mine", 0xC0, Custom { paint: Some([1, 2, 3]), maxed: true });
+        let said = settle(&mut a, &mut g);
+        assert_eq!(said[0].mark, Mark::Confirmed, "{}", said[0].text);
+        assert!(matches!(g.sent[g.sent.len() - 2..], [Cmd::SetVehicleCustomRgb([1, 2, 3]), Cmd::MaxUpgradeVehicle]));
+        assert_eq!(a.custom(g.facts.vehicle), Custom { paint: Some([1, 2, 3]), maxed: true });
+    }
+
+    #[test]
+    fn amounts_read_as_dollars() {
+        assert_eq!(dollars(0), "$0");
+        assert_eq!(dollars(1_000), "$1,000");
+        assert_eq!(dollars(10_000_000), "$10,000,000");
+        assert_eq!(dollars(-1_250), "-$1,250");
+    }
+}

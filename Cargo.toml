@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*"]
+# The vendored Chocolate Menu engine is a path dependency of larp-hle, not a
+# member: its tests and lints stay its own (third-party/m0-trainer-engine/ORIGIN.md).
+exclude = ["third-party"]
 
 [workspace.package]
 version = "0.1.0"

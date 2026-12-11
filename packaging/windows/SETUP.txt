@@ -1,0 +1,31 @@
+chocolate-next: an EXPERIMENTAL Chocolate build on VODKA's tree (not a Chocolate release).
+It has never been run on the game before this test. CANDIDATE.md says what is on it,
+and its "Testing on hardware" section what to check.
+
+This package holds no game files, saves, caches or proprietary runtimes.
+
+1. Extract into a folder of its own (not into a Chocolate or VODKA install).
+2. runtimes.cmd -Action All
+   Downloads the Direct3D 12 Agility runtime (required), DLSS, Streamline and the
+   others this PC can use from their publishers into bin\, each file's SHA-256
+   checked against bin\runtimes.json.
+3. series-x.cmd "D:\Games\Title\game_scarlett_master.exe"
+   (or series-s.cmd). The exe is remembered in game-path.txt; next time run
+   series-x.cmd alone.
+4. zip-logs.cmd after a run you want to report.
+
+Folders (all of them chocolate-next's own; Chocolate uses its install's data\ or
+%LOCALAPPDATA%\chocolate, VODKA and LarpCity %LOCALAPPDATA%\larp):
+  %LOCALAPPDATA%\chocolate-next\data\    saves (<title id>\storage), settings.ini, crashes.log
+  %LOCALAPPDATA%\chocolate-next\cache\   pipelines and translated shaders
+  %LOCALAPPDATA%\chocolate-next\logs\    one log per run (series-*.cmd)
+  %LOCALAPPDATA%\chocolate-next\packs\   community packs
+series-*.cmd sets LARP_DATA_DIR and LARP_CACHE_DIR to these for the run, whatever
+is set outside, so a Chocolate install's saves are never opened.
+
+To play from a Chocolate save, COPY (never move) its storage folder:
+  robocopy "<Chocolate install>\data\<title id>\storage" "%LOCALAPPDATA%\chocolate-next\data\<title id>\storage" /E
+<title id> is the 8-digit folder name in data\. A Chocolate started without
+series-*.cmd keeps it under %LOCALAPPDATA%\chocolate\data instead.
+
+Licences: LICENSE (GPL-3.0-or-later) and licenses\.

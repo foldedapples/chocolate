@@ -20,6 +20,13 @@ First setup
 Each script window shows the settings it used and where each came from,
 then the runner's own lines. "exit N" at the end is the game's exit code.
 
+Check this PC
+-------------
+bin\chocolate.exe pc-setup says what needs fixing and what is in force:
+game files, card and driver, memory, free space, runtimes, shader
+replacements, frame generation, NVIDIA's shader heap. It changes nothing;
+"pc-setup --apply <check>" makes one fix after you type yes.
+
 Runtimes (DLSS, FSR, Streamline)
 --------------------------------
 The zip carries the Direct3D 12 runtime and SDL3. The upscalers are NVIDIA's

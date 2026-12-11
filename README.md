@@ -6,7 +6,7 @@ built-in story-mode trainer, **Chocolate Menu**. It is built on [LarpCity](https
 and [Darner](https://github.com/tyr0nsur/Darner).
 
 > **Experimental.** Releases are alpha prereleases. The window title shows `Chocolate` and the
-> build: the release (`v0.1.0-alpha.9`) for a release zip, `dev` for a build of your own.
+> build: the release (`v0.1.0-alpha.10`) for a release zip, `dev` for a build of your own.
 
 **This repository contains no game files, code or assets.** You need your own copy of the game.
 Chocolate is not affiliated with or endorsed by the game's developer or publisher, nor by the

@@ -187,6 +187,56 @@ fn card() -> Option<(String, Vendor, u64, Option<Display>)> {
     Some((name, Vendor::of(desc.VendorId), (desc.DedicatedVideoMemory as u64) >> 20, display))
 }
 
+/// The user-mode driver version of the card [`detect`] takes (`a.b.c.d` in
+/// four 16-bit parts, high to low), and how many hardware cards there are
+/// (a laptop's processor graphics counts). `(None, 0)` when not known.
+#[cfg(windows)]
+pub fn driver_and_cards() -> (Option<u64>, usize) {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_REMOTE, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+        IDXGIAdapter1, IDXGIDevice, IDXGIFactory1, IDXGIFactory6,
+    };
+    use windows::core::Interface;
+    let skip = (DXGI_ADAPTER_FLAG_SOFTWARE.0 | DXGI_ADAPTER_FLAG_REMOTE.0) as u32;
+    // SAFETY: a DXGI factory made and asked for its adapters, as in `card`.
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else { return (None, 0) };
+    let Ok(six) = factory.cast::<IDXGIFactory6>() else { return (None, 0) };
+    let mut cards = Vec::new();
+    for i in 0..32 {
+        // SAFETY: indices in order on a live factory.
+        let Ok(a) = (unsafe { six.EnumAdapterByGpuPreference::<IDXGIAdapter1>(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) }) else { break };
+        // SAFETY: a live adapter.
+        if let Ok(d) = unsafe { a.GetDesc1() }
+            && d.Flags & skip == 0
+            && (d.DedicatedVideoMemory > 0 || matches!(d.VendorId, 0x10DE | 0x1002 | 0x8086))
+        {
+            cards.push(a);
+        }
+    }
+    // SAFETY: a live adapter; the call only reads the driver's version.
+    let umd = cards.first().and_then(|a| unsafe { a.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok()).map(|v| v as u64);
+    (umd, cards.len())
+}
+
+#[cfg(not(windows))]
+pub fn driver_and_cards() -> (Option<u64>, usize) {
+    (None, 0)
+}
+
+/// NVIDIA's own driver number (`572.16`) from the user-mode driver version
+/// (`32.0.15.7216`): the last digit of the third part and the fourth.
+pub const fn nvidia_driver(umd: u64) -> (u32, u32) {
+    let c = ((umd >> 16) & 0xffff) as u32;
+    let d = (umd & 0xffff) as u32;
+    let joined = (c % 10) * 10000 + d;
+    (joined / 100, joined % 100)
+}
+
+/// The driver version as Windows shows it, `a.b.c.d`.
+pub fn driver_text(umd: u64) -> String {
+    format!("{}.{}.{}.{}", umd >> 48, (umd >> 32) & 0xffff, (umd >> 16) & 0xffff, umd & 0xffff)
+}
+
 /// The primary display's mode: width, height and refresh rate (0 when not
 /// known; 1 is Windows' "the hardware's default").
 #[cfg(windows)]
@@ -235,6 +285,15 @@ pub fn detect() -> Hardware {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nvidia_numbers_its_driver_from_the_last_five_digits() {
+        // 32.0.15.7216 is NVIDIA 572.16; 32.0.15.6094 is 560.94.
+        let umd = |a: u64, b: u64, c: u64, d: u64| (a << 48) | (b << 32) | (c << 16) | d;
+        assert_eq!(nvidia_driver(umd(32, 0, 15, 7216)), (572, 16));
+        assert_eq!(nvidia_driver(umd(32, 0, 15, 6094)), (560, 94));
+        assert_eq!(driver_text(umd(32, 0, 15, 7216)), "32.0.15.7216");
+    }
 
     #[test]
     fn vendors_are_told_by_their_pci_id() {

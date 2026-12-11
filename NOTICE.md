@@ -37,6 +37,7 @@ is from or endorsed by Microsoft.
 | Release builds with fat LTO, one codegen unit | skuza-oss/vodka `scripts/build-release.ps1` | skuza-oss |
 | RT replacement shaders: counters only in diagnostics, procedural primitives skipped | skuza-oss/vodka `d582f18`, `c446437` | skuza-oss |
 | Power-throttling opt-outs as separate calls (EcoQoS off on Windows 10) | skuza-oss/vodka `crates/larp-hle/src/runtime.rs` | skuza-oss |
+| `chocolate pc-setup`: its checks and thresholds (game files, NVIDIA driver floor 572.16, NVIDIA driver number from the user-mode version, GPU preference, hardware scheduling, remappers, overlays, free space, RAM) | skuza-oss/vodka `launcher/src-tauri/src/pcsetup.rs` at `8c65543` (v0.5.5); reworked: no file is deleted, system changes need a typed yes | skuza-oss |
 | Top-level RT structures built for fast trace (`LARP_RT_FAST_TRACE=0` turns it off) | skuza-oss/vodka `crates/larp-gpu/src/rt.rs` `fast_trace_flags` | skuza-oss |
 
 The internal crate names (`larp-core`, `larp-gpu`, ...) and the `LARP_*` environment variables

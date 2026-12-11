@@ -19,6 +19,7 @@ mod mips;
 mod mods;
 #[cfg(windows)]
 mod nvprofile;
+mod pcsetup;
 mod pieces;
 mod recommend;
 mod run;
@@ -218,6 +219,28 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         log: Option<PathBuf>,
     },
+    /// Check this PC for the game: its files, the card and driver, memory
+    /// and free space, the runtimes, the shader replacements in force and any
+    /// that are not this build's, frame generation, NVIDIA's shader heap,
+    /// the card Windows picks, and programs that fight the game. Says what
+    /// needs fixing and what is in force; changes nothing without --apply.
+    #[cfg(windows)]
+    PcSetup {
+        /// The game's executable or folder (default: options.ini's game_exe,
+        /// else LARP_GAME_DIR).
+        #[arg(long, value_name = "EXE")]
+        game: Option<PathBuf>,
+        /// Make the fix of one check (its id is shown beside it). A change
+        /// outside Chocolate's folder asks you to type yes first.
+        #[arg(long, value_name = "CHECK")]
+        apply: Option<String>,
+        /// Say yes to that change in advance (for a launcher that asked you).
+        #[arg(long, requires = "apply")]
+        approve: bool,
+        /// The checks as JSON, for a launcher.
+        #[arg(long, conflicts_with = "apply")]
+        json: bool,
+    },
     /// Inspect or set NVIDIA's shader heap (driver setting `0x001ABC0F`) to
     /// 1024 or 2048 MiB to prevent `0x887A0005` Device Lost crashes.
     #[cfg(windows)]
@@ -368,6 +391,8 @@ fn main() -> Result<()> {
         Command::Saves { backup } => saves::command(backup),
         Command::PackCheck { folder } => pack_check(folder),
         Command::StartupReport { log } => startup_report::run(log),
+        #[cfg(windows)]
+        Command::PcSetup { game, apply, approve, json } => pcsetup::command(game, apply, approve, json),
         #[cfg(windows)]
         Command::NvProfile { mb, remove, exes } => {
             if remove {

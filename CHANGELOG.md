@@ -5,6 +5,24 @@ Windows FULL zip on the [Releases page](https://github.com/foldedapples/chocolat
 section for a version is that release's notes; `docs/agents/releasing.md` says how one is made.
 Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 
+## v0.1.0-alpha.10
+
+**Experimental.** Adds a PC check. The renderer and Chocolate Menu are the same as in v0.1.0-alpha.9.
+
+### What's new
+
+- **`chocolate.exe pc-setup`** checks this PC and splits the answer into what needs fixing and what is in force: the game's files (including a cut-short texture database), the card and driver (NVIDIA 572.16 or newer), memory for Series S or X, free space for the caches, the required and optional runtimes, the shader replacements in force (an override folder, or files that are not this build's), DLSS frame generation (RTX 40/50, Streamline, hardware scheduling; off unless you turn it on), NVIDIA's shader heap, the card Windows runs the game on, and remappers or overlays that are running. `--json` gives the same for a launcher. Checks follow VODKA's launcher.
+- **Fixes only with your yes:** `pc-setup --apply nvprofile|gpupref|hags` shows the exact Windows or driver change and makes it after you type `yes`. Nothing is ever deleted: a shader pack that is not this build's is reported, not removed.
+
+### Not verified yet
+
+- `pc-setup` on a real PC: every check's reading (driver number, shader heap, scheduling, GPU preference, free space, running programs) and each `--apply` change, on the RTX 5070 Ti PC and on a 6-8 GB card. Tested here against made-up PCs only.
+- Everything listed under v0.1.0-alpha.9 and earlier below.
+
+### Download
+
+`chocolate-v0.1.0-alpha.10-windows-x64-FULL.zip`; its SHA-256 is in the `.sha256` file beside it and at the end of the release's notes.
+
 ## v0.1.0-alpha.9
 
 **Experimental.** A tidy-up of the repository. v0.1.0-alpha.7 and v0.1.0-alpha.8 were never published (their builds stopped at the zip's file check), so this is the first release since v0.1.0-alpha.4 and carries everything listed under alpha.6, alpha.7 and alpha.8 below.

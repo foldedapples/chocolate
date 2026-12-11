@@ -88,7 +88,28 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:d3d12.dll");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
+    shipped_list();
     replacements();
+}
+
+/// `shipped_shaders.rs` in `OUT_DIR`: the replacement programs this build
+/// ships (`<16 hex>.<stage>`, sorted), for `chocolate pc-setup` to tell the
+/// build's own files from others in the folder (`src/pcsetup.rs`).
+fn shipped_list() {
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+    let mut names: Vec<String> = std::fs::read_dir(&sources)
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| e.file_name().to_str()?.strip_suffix(".hlsl").map(str::to_owned))
+                .filter(|n| profile(n).is_some())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let list: String = names.iter().map(|n| format!("    \"{n}\",\n")).collect();
+    std::fs::write(out.join("shipped_shaders.rs"), format!("pub const SHIPPED: &[&str] = &[\n{list}];\n"))
+        .expect("OUT_DIR is writable");
 }
 
 /// A replacement's stage names and dxc's target profiles.

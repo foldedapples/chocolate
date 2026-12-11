@@ -202,8 +202,9 @@ try {
     Step 'Checking the staged package'
     if (-not $NoAgility -and -not (Test-Path (Join-Path $bin 'D3D12\D3D12Core.dll'))) { Fail 'missing bin\D3D12\D3D12Core.dll' }
     if (-not $NoAgility -and -not (Test-Path (Join-Path $bin 'D3D12\LICENSE-Microsoft-D3D12.txt'))) { Fail 'missing bin\D3D12\LICENSE-Microsoft-D3D12.txt' }
-    foreach ($f in 'configure.cmd', 'series-s.cmd', 'series-x.cmd', 'runtimes.cmd', 'bin\runtimes.ps1', 'bin\runtimes.json', 'SETUP.txt', 'BUILD.txt', 'LICENSE', 'NOTICE.md',
-                   'bin\chocolate.exe', 'bin\configure.ps1', 'bin\launch.ps1', 'bin\options.ps1', 'bin\options.default.ini') {
+    $requiredFiles = @('configure.cmd', 'series-s.cmd', 'series-x.cmd', 'runtimes.cmd', 'bin\runtimes.ps1', 'bin\runtimes.json', 'SETUP.txt', 'BUILD.txt', 'LICENSE', 'NOTICE.md',
+                       'bin\chocolate.exe', 'bin\configure.ps1', 'bin\launch.ps1', 'bin\options.ps1', 'bin\options.default.ini')
+    foreach ($f in $requiredFiles) {
         if (-not (Test-Path (Join-Path $stage $f))) { Fail "missing $f" }
     }
     $dxil = @(Get-ChildItem (Join-Path $bin 'shader-replace') -Filter *.dxil).Count
@@ -214,11 +215,11 @@ try {
     $said = Get-ExeVersion (Join-Path $bin 'chocolate.exe')
     if ($said -ne $expected) { Fail "chocolate.exe --version says '$said', not '$expected' (a stale or foreign exe)" }
     # Only the layout's files: no game files, saves, logs, caches, symbols or settings.
-    $allowed = '^(configure\.cmd|series-[sx]\.cmd|SETUP\.txt|BUILD\.txt|LICENSE|NOTICE\.md|bin\\(chocolate\.exe|configure\.ps1|launch\.ps1|options\.ps1|options\.default\.ini|SDL3\.dll|D3D12\\((D3D12Core|d3d12SDKLayers)\.dll|LICENSE-Microsoft-D3D12\.txt)|shader-replace\\[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views)))$'
+    $allowedExtra = '^bin\\(SDL3\.dll|D3D12\\((D3D12Core|d3d12SDKLayers)\.dll|LICENSE-Microsoft-D3D12\.txt)|shader-replace\\[0-9a-f]{16}\.(vertex|pixel|compute|mesh)\.(dxil|interface|views))$'
     $files = @(Get-ChildItem -Recurse -File $stage)
     foreach ($file in $files) {
         $rel = $file.FullName.Substring($stage.Length + 1)
-        if ($rel -notmatch $allowed) { Fail "unexpected file $rel" }
+        if ($rel -notin $requiredFiles -and $rel -notmatch $allowedExtra) { Fail "unexpected file $rel" }
     }
     foreach ($script in Get-ChildItem $bin -Filter *.ps1) {
         $errors = $null

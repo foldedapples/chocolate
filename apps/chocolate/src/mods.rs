@@ -6,7 +6,8 @@
 //!   Streamline initializes when present (picking Streamline automatically if external proxy +
 //!   Streamline files exist on RTX 30/20-series GPUs via `fg_choice`).
 //! - Built-in `mods\` loader: loads every `.dll` / `.asi` in `<larp-root>\mods`, `<exe-dir>\mods`,
-//!   and `%LOCALAPPDATA%\larp\mods` (deduplicated by filename). Set `LARP_NO_MODS=1` to disable.
+//!   `%LOCALAPPDATA%\chocolate\mods`, `%LOCALAPPDATA%\larp\mods` and AmericasLauncher's
+//!   `%LOCALAPPDATA%\victory\mods` (deduplicated by filename). Set `LARP_NO_MODS=1` to disable.
 //!   The `.asi` files beside `ViceHook.dll` are left to ViceHook, which loads them itself,
 //!   once it has loaded; if it fails to load, larp loads them as without it.
 //! - A `winmm.dll` proxy beside `chocolate.exe`: `winmm.dll` is delay-loaded (`build.rs`), so it is
@@ -109,6 +110,8 @@ fn mfg_candidates() -> Vec<PathBuf> {
         dirs.push(local.join("darner").join("mfg"));
         // Darner's packaged layout uses `mfg-unlocker\` (not only `mfg\`).
         dirs.push(local.join("darner").join("mfg-unlocker"));
+        // AmericasLauncher's Mods page puts MFGUnlocker.dll for Custom Runners here.
+        dirs.push(local.join("victory").join("mods"));
     }
     let mut candidates: Vec<PathBuf> = dirs
         .into_iter()
@@ -436,8 +439,9 @@ fn load_folders(
     }
 }
 
-/// Loads `.dll` and `.asi` mods from `<larp-root>\mods`, `<exe-dir>\mods`, and
-/// `%LOCALAPPDATA%\larp\mods` ([`load_folders`]).
+/// Loads `.dll` and `.asi` mods from `<larp-root>\mods`, `<exe-dir>\mods`,
+/// `%LOCALAPPDATA%\chocolate\mods`, `%LOCALAPPDATA%\larp\mods` and
+/// AmericasLauncher's `%LOCALAPPDATA%\victory\mods` ([`load_folders`]).
 pub fn load_mods() {
     if std::env::var("LARP_NO_MODS").is_ok_and(|v| v.trim() == "1") {
         return;
@@ -454,6 +458,10 @@ pub fn load_mods() {
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
         dirs.push(local.join("chocolate").join("mods"));
         dirs.push(local.join("larp").join("mods"));
+        // AmericasLauncher's mods folder for its Custom Runners ("VIctory
+        // based runners"): its Mods page installs World Smith Trainer VI
+        // and MFG Unlocker there.
+        dirs.push(local.join("victory").join("mods"));
     }
 
     let folders: Vec<Vec<PathBuf>> = dirs

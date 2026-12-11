@@ -19,6 +19,12 @@ What Chocolate adds on top of LarpCity (details and authors in [NOTICE.md](NOTIC
 - **Release builds** with fat LTO and one codegen unit (VODKA).
 - **Windows 10 power throttling** opted out of call by call, so it works there too (VODKA).
 - **Chocolate Menu** (F11): a story-mode trainer, see [docs/CHOCOLATE-MENU.md](docs/CHOCOLATE-MENU.md).
+- **Auto-optimize:** on a game's first start on a graphics card, the recommended settings for
+  that PC (LarpCity's, from players' reports) are applied without a prompt and listed in the log.
+  It runs once per card, so your own F10 changes stay. `CHOCOLATE_AUTO_OPTIMIZE=0` turns it off;
+  delete `chocolate-auto-optimize.txt` beside `settings.ini` to run it again.
+- **AmericasLauncher's mods:** mods its Mods page installs for Custom Runners (World Smith
+  Trainer VI, in `%LOCALAPPDATA%\victory\mods`) are loaded too.
 
 Build: `cargo build --release -p chocolate` gives `target\release\chocolate.exe`. Run:
 `chocolate.exe run "<game exe>" --execute`. See [docs/BUILD-AND-LAUNCH.md](docs/BUILD-AND-LAUNCH.md),

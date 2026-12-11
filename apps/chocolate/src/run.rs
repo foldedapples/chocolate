@@ -231,6 +231,11 @@ pub fn run(
     let _pad_release = PadReleaseGuard;
     // Which processors title threads run on, before anything starts one.
     larp_hle::modules::placement::start();
+    // Chocolate's auto-optimize: on a game's first start on this card, the
+    // recommended settings for this PC are written before the file is read.
+    if execute {
+        crate::autoopt::run(&larp_hle::runtime::title().settings_file());
+    }
     // The settings file before the hooks that read it.
     larp_hle::settings::load(larp_hle::runtime::title().settings_file());
     // A new install: the recommended settings for this PC are offered once

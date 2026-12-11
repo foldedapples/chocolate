@@ -5,6 +5,7 @@
 
 mod advisor;
 mod agility;
+mod autoopt;
 mod census;
 mod copyback;
 mod fgtools;

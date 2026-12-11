@@ -27,6 +27,11 @@ cap (30, 40 or 60), the streaming and card memory budgets, and the cache and
 data folders. Leave a value empty for the default. A LARP_* environment
 variable set outside the scripts wins over options.ini, and the script says so.
 
+Auto-optimize: the first start on a graphics card sets the recommended
+settings for this PC and lists them in the window. It runs once per card, so
+your own F10 changes stay. Set CHOCOLATE_AUTO_OPTIMIZE=0 to turn it off, or
+delete data\<title>\chocolate-auto-optimize.txt to run it again.
+
 Anything typed after series-x.cmd or series-s.cmd is passed to the game
 unchanged, after the runner's own options.
 

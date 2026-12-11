@@ -33,3 +33,11 @@ Jobs triggered by `workflow_run` or `pull_request_target` run with the base
 repository's permissions. They must never check out PR code or read artifacts
 from a PR's run; reading the PR's metadata through the API (files, labels,
 line counts) is safe.
+
+## Labels
+
+A reviewed PR gets `cache:*`, `size:*`, a `goal:*` and its area labels. `reviewed-ready` means a
+full review against `AGENTS.md` found nothing open on the current head; it is not an approval and
+an agent never stands in for the human approval a protected branch requires.
+`needs-hardware-testing` and `needs-gameplay-testing` stay until that run is reported in the PR.
+Queues: `CONTRIBUTING.md` § Labels and queues.

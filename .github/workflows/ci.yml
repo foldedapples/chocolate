@@ -77,6 +77,9 @@ jobs:
       - name: Bench report tool tests (synthetic captures)
         run: python3 -m unittest discover -s tools/bench -p 'test_*.py' -v
 
+      - name: Changed-lines lint gate tests
+        run: python3 -m unittest discover -s tools/ci -p 'test_*.py' -v
+
       - name: Supply-chain and Trojan-Source security guard
         run: |
           python3 - <<'PY'
@@ -230,6 +233,42 @@ jobs:
           path: target/release/chocolate.exe
           retention-days: 7
           if-no-files-found: error
+
+  # Formatting and clippy, blocking only findings on the lines a PR adds or
+  # changes: main is not yet rustfmt- or clippy-clean, and a functional PR
+  # must not reformat code it does not touch (AGENTS.md, Rust formatting).
+  # Findings already on main are counted in the log, not blocking.
+  lint-changed-lines:
+    name: Format & Clippy (changed lines)
+    if: github.event_name == 'pull_request'
+    needs: hygiene
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install the pinned Rust toolchain (rustfmt, clippy)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: lint
+
+      - name: Clippy (JSON messages)
+        shell: bash
+        run: cargo clippy --workspace --all-targets --features diagnostics --message-format=json > clippy.json || true
+
+      - name: rustfmt check
+        shell: bash
+        run: cargo fmt --all -- --check --color never > fmt.txt || true
+
+      - name: Findings on changed lines
+        shell: bash
+        run: python tools/ci/changed_lines.py --base "${{ github.event.pull_request.base.sha }}" --clippy clippy.json --fmt fmt.txt
 
   # Builds the workspace's Windows test binaries on Linux (cargo-xwin) and runs
   # them under Wine. Runs beside the Windows job, not after it (no `needs:`).

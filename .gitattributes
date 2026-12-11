@@ -6,6 +6,8 @@ crates/larp-gpu/src/shader_cache.rs text eol=lf
 linux/*.sh text eol=lf
 linux/tests/*.sh text eol=lf
 linux/*.env text eol=lf
+# Any other shell script, wherever it lives.
+*.sh text eol=lf
 docs/linux.md text eol=lf
 # Chocolate's packaging: the launcher patch byte-exact, and cmd.exe needs CRLF.
 launcher-patch/*.patch -text

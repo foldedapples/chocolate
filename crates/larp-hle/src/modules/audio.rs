@@ -1009,16 +1009,18 @@ impl Xma {
     }
 
     /// Fill enabled contexts one block per round, releasing the voice's
-    /// lock between blocks. Reuse the worker's list between passes.
-    fn pump(&self, busy: &mut Vec<u32>) {
+    /// lock between blocks. Reuse the worker's list between passes. True if
+    /// any voice was enabled (active or drained) when the pass began.
+    fn pump(&self, busy: &mut Vec<u32>) -> bool {
         if self.array == 0 {
-            return;
+            return false;
         }
         let start = Instant::now();
         busy.clear();
         busy.extend((0..self.slots.len() as u32).filter(|&i| {
             self.slots[i as usize].state.load(Ordering::Acquire) != SLOT_INACTIVE
         }));
+        let any_enabled = !busy.is_empty();
         let mut active = 0;
         let mut first = true;
         while !busy.is_empty() {
@@ -1060,7 +1062,18 @@ impl Xma {
             tracing::debug!(active, ms = took.as_millis(), "slow XMA decoding pass");
         }
         report_underruns();
+        any_enabled
     }
+}
+
+/// How long the decoder thread sleeps after a pass with nothing left to do
+/// at once: `None` (until woken) when no voice was enabled, since enabling
+/// one, a command and the title's reads all wake it; 2 ms while any voice
+/// is enabled, because a title may make a drained voice's input valid again
+/// by writing its context words, with no command that would wake us. A
+/// 256-byte output block lasts 2.7 ms at 48 kHz mono.
+fn decoder_park_timeout(any_enabled: bool) -> Option<std::time::Duration> {
+    any_enabled.then_some(std::time::Duration::from_millis(2))
 }
 
 /// Times the mixer read blocks the decoder had not filled while the voice
@@ -1409,14 +1422,18 @@ fn wake_decoder() {
                     DIRTY.store(false, Ordering::SeqCst);
                     #[cfg(feature = "diagnostics")]
                     voice_log(&xma());
-                    xma().pump(&mut busy);
+                    let any_enabled = xma().pump(&mut busy);
                     if DIRTY.load(Ordering::Acquire) {
                         continue;
                     }
                     PARKED.store(true, Ordering::SeqCst);
                     if !DIRTY.load(Ordering::SeqCst) {
-                        // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
-                        std::thread::park_timeout(std::time::Duration::from_millis(2));
+                        // With no voice enabled, sleep until `wake_decoder`
+                        // instead of waking 500 times a second for nothing.
+                        match decoder_park_timeout(any_enabled) {
+                            Some(timeout) => std::thread::park_timeout(timeout),
+                            None => std::thread::park(),
+                        }
                     }
                     PARKED.store(false, Ordering::Release);
                 }
@@ -1762,6 +1779,35 @@ mod tests {
     }
 
     use super::*;
+
+    /// The decoder sleeps until woken only when no voice is enabled; an
+    /// active or drained voice keeps the 2 ms poll.
+    #[test]
+    fn decoder_parks_without_timeout_only_when_idle() {
+        assert_eq!(decoder_park_timeout(false), None);
+        assert_eq!(decoder_park_timeout(true), Some(std::time::Duration::from_millis(2)));
+    }
+
+    /// `pump` reports whether any voice was enabled, which decides the park:
+    /// none for no context array or only disabled voices; a drained voice
+    /// with no valid input counts, since the title may revalidate it.
+    #[test]
+    fn pump_reports_whether_a_voice_is_enabled() {
+        assert!(!Xma::EMPTY.pump(&mut Vec::new()));
+        let mut words = [0u32; 64];
+        let array = words.as_mut_ptr() as usize;
+        let with_state = |state| Xma {
+            array,
+            slots: vec![Slot {
+                voice: Mutex::new(None),
+                ring: Mutex::new(Taken::default()),
+                state: AtomicU8::new(state),
+            }],
+        };
+        assert!(!with_state(SLOT_INACTIVE).pump(&mut Vec::new()));
+        assert!(with_state(SLOT_DRAINED).pump(&mut Vec::new()));
+        assert!(with_state(SLOT_ACTIVE).pump(&mut Vec::new()));
+    }
 
     #[test]
     fn heap_range_check_rejects_overflow_and_out_of_bounds() {

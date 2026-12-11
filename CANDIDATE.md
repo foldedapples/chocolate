@@ -10,7 +10,7 @@ has been run on hardware; nothing here claims it performs better than Chocolate.
 |---|---|
 | Base tree | VODKA (skuza-oss/vodka) tag `v0.5.5`, commit `8c65543e1b02bdb7c3c84e28a6f285f5685c7121` |
 | Compared with | Chocolate (foldedapples/chocolate) `main` at `cc25d39152e448c56a2a91650430b24a85b84cf0` |
-| History | VODKA's own history up to `8c65543`, authors unchanged; Chocolate's changes are separate commits on top |
+| History | VODKA's own history up to `8c65543`, authors, dates and code unchanged; Chocolate's changes are separate commits on top. Two things were filtered out of that history before it was published here, so its commit IDs differ from VODKA's: `.github/assets/jason-reflection-hair-only.png` (a screenshot of the game; this repo carries no game imagery) and AI co-author trailer lines in commit messages. The tree at the `v0.5.5` commit is otherwise byte-identical to VODKA's. |
 | Licence | GPL-3.0-or-later (both trees); VODKA's `LICENSE` and the notices under `third-party/` and `crates/larp-gpu/d3d12ma/` are kept as they are |
 
 When the branch was made, `v0.5.5` was VODKA's newest tag and `main` of VODKA was at the same commit.

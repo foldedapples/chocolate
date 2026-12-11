@@ -27,8 +27,8 @@ All commands run in PowerShell from a short-path checkout (for example `C:\src\c
    whose tag is on another commit is spent, use the next one.
 
    ```powershell
-   git tag -a v0.1.0-alpha.11 -m "Chocolate v0.1.0-alpha.11" <commit>
-   git push github main v0.1.0-alpha.11
+   git tag -a v0.1.0-alpha.12 -m "Chocolate v0.1.0-alpha.12" <commit>
+   git push github main v0.1.0-alpha.12
    ```
 
 4. Publish a prerelease with the GitHub CLI (`winget install GitHub.cli`, then `gh auth login`),
@@ -36,10 +36,10 @@ All commands run in PowerShell from a short-path checkout (for example `C:\src\c
    the "latest" release, so link the Releases page or the tag, not `/releases/latest`.
 
    ```powershell
-   gh release create v0.1.0-alpha.11 --prerelease --title "Chocolate v0.1.0-alpha.11 (experimental)" `
+   gh release create v0.1.0-alpha.12 --prerelease --title "Chocolate v0.1.0-alpha.12 (experimental)" `
      --notes-file notes.md `
-     dist\chocolate-v0.1.0-alpha.11-windows-x64-FULL.zip dist\chocolate-v0.1.0-alpha.11-windows-x64-FULL.zip.sha256
+     dist\chocolate-v0.1.0-alpha.12-windows-x64-FULL.zip dist\chocolate-v0.1.0-alpha.12-windows-x64-FULL.zip.sha256
    ```
 
 The direct download URL is then
-`https://github.com/foldedapples/chocolate/releases/download/v0.1.0-alpha.11/chocolate-v0.1.0-alpha.11-windows-x64-FULL.zip`.
+`https://github.com/foldedapples/chocolate/releases/download/v0.1.0-alpha.12/chocolate-v0.1.0-alpha.12-windows-x64-FULL.zip`.

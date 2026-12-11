@@ -128,6 +128,37 @@ Launcher vs direct: start the same runner from AmericasLauncher, then attach.
 Compare `run*-attached-cmdline.txt` and Chocolate's startup `environment` lines with the direct run.
 Any difference is a launcher override; resolve it before you compare FPS.
 
+## Sharing a result (community reports, opt-in)
+
+`bench.ps1` keeps everything on your PC. To share a run, make a community report from its results
+folder:
+
+```
+python tools\bench\report.py make tools\bench\results\chocolate\city-drive\<stamp>
+```
+
+It writes `community-report.json` (schema `chocolate-bench/1`) and `community-report.md` into that
+folder. It recomputes every number from the run's PresentMon CSVs and records each CSV's SHA-256.
+It copies only the CPU, GPU and driver names, RAM and VRAM sizes, OS build, display mode, the
+runner's exe hash, route, preset and `LARP_*` settings. It leaves out the computer and user name,
+every path (the exe, the game, a cache folder), the command line, the power plan and the page
+file. Read both files before you share them; nothing is uploaded for you.
+
+To share, attach both files, and the `runN.csv` files if you are willing, to a GitHub issue or
+discussion. Anyone can check a report:
+
+```
+python tools/bench/report.py check community-report.json [--csv <folder with runN.csv>]
+```
+
+- **verified**: the CSVs match their hashes and give the report's numbers.
+- **self-reported**: the report is consistent with itself, but no CSVs were given.
+- **rejected**: a number, hash or field fails a check; the reasons are printed.
+
+"Verified" means the numbers follow from those captures. It does not prove the captures are genuine.
+Tables in this repo mark which kind each row is. A result needs at least 3 runs to be compared
+(`summary.comparable`).
+
 ## Finding the cause of slow frames
 
 F9 cycles the performance panel (small, medium, off); `LARP_PERF_OVERLAY=1` shows it from the
@@ -161,7 +192,7 @@ No switch: compare against LarpCity v1.3.1-rc.4 built the same way. CPU busy (Pr
 `CPUBusy`) should be lower or equal; on a laptop, check the clock does not drop while the game
 is in the background.
 
-### Frame cap (30, 40, 60, 120 FPS, unlimited)
+### Frame cap (30, 40, 45, 60, 90, 120 FPS, unlimited)
 
 What sets the cap, the Unlimited choice and the commands to compare capped and uncapped builds
 are in [FRAME-CAP.md](FRAME-CAP.md).

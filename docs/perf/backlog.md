@@ -26,6 +26,32 @@ before they land (AGENTS.md). "Done" items are in the [changelog](../../CHANGELO
 - XMA underrun and slow-pass counters (`XMA audio:` line).
 - `pc-setup`, `recommend --profile`, the compatibility matrix and its playability ladder.
 
+## Done in v0.1.0-alpha.12
+
+- APU heap lock released during allocation (#11), Opus decoded under its stream's lock only
+  (#13), decoder asleep with no voice (#12), F9 audio rows (#14). #11 and #13 measured with the
+  synthetic `heap_lock_wait` and `opus_poll_wait` tests (numbers in the changelog); not yet in
+  play.
+- Why updates rebuilt every pipeline: release zips extract to a new, versioned folder and the
+  launcher keeps `cache\` in the install's folder. `configure.cmd` now carries the earlier
+  install's cache, saves, mods and options over.
+
+## Pipeline cache across updates: what still invalidates
+
+From the source, for a player whose cache did carry over:
+
+| What changed in the update | What is redone at the first start |
+|---|---|
+| Nothing under `larp_shader::sources()`, `shader_cache.rs` or the translation settings | The warm manifest only: its identity hashes `chocolate.exe` (`pipeline/manifest.rs` `exe_hash`), so every pipeline is described again (translations come from the cache; driver blobs are found on disk). "A minute or more" in the log's words; not measured. |
+| A translator source (`Cache: FULL`, e.g. #6, #7) | Every translation, so every host description and blob name: the driver compiles everything again (1,700-2,100 s for 84k pipelines on 12 threads, `make.rs`) |
+| The NVIDIA driver | Every blob (the blob folder is per adapter and driver, PR #376) |
+
+Next step for the first row: measure the re-description on a warm cache (log timestamps from
+`pipeline warm manifest: made under another build` to the last `listed` pipeline), then decide
+whether the manifest's identity can hash the pieces a blob's name follows from instead of the
+whole executable. The second row is the cost of a translator fix; batch them (AGENTS.md
+`Cache: FULL` milestone).
+
 ## P0: crashes, corruption, broken rendering
 
 | Item | Source | Effort | Risk | Validation |
@@ -41,11 +67,9 @@ before they land (AGENTS.md). "Done" items are in the [changelog](../../CHANGELO
 | Item | Source | Effort | Risk | Validation |
 |---|---|---|---|---|
 | No same-frame full wait for a pipeline still compiling (hitches) | LarpCity `ebd92b72` (6 prerequisites, conflicts with Chocolate's `make.rs`) | L | high | p99 and spikes over 50 ms, cold and warm cache |
-| The XMA heap's lock is held across zero-filling and page locking; the decoder waits on it per block | `crates/larp-hle/src/modules/audio.rs` `heap_alloc` | S | low-medium | the new underrun count while a sound bank loads |
 | XMA decode-ahead and an immediate refill on read | VODKA `audio.rs` (`fill_block`, `advance_read`) | M | medium (phone-audio carry) | underrun count before/after |
 | XMA decoder priority (HIGHEST and MMCSS "Pro Audio") | VODKA `raise_for_audio` | S | low-medium on 4-6 cores | underrun count under load |
-| Opus decode under the APU connection lock blocks result polling | `crates/larp-hle/src/modules/apu.rs` `XApuEnqueueCommand` | M | medium | phone calls; underruns |
-| Title fence wait may sleep the full 25 ms when a list's write moves the fence | `apps/chocolate/src/hooks.rs` fence detour (`TIMEOUT_HITS` already logged) | S to check | — | read `TIMEOUT_HITS` in a log first |
+| Title fence wait may sleep the full 25 ms when a list's write moves the fence | `apps/chocolate/src/hooks.rs` fence detour (`TIMEOUT_HITS` already logged) | S to check | â€” | read `TIMEOUT_HITS` in a log first |
 | Title thread priorities (streaming pager starved) | Darner `title_priority`, `host/priority.rs` | M | medium (inversion) | load times; p99 |
 | Relay and lander thread priority | VODKA `boost_mmcss_games` | S | low-medium | p99 under background load |
 | Frame wait overshoot: sleep then spin the last 1.5 ms | VODKA and Darner `sleep_then_spin` | S | low (a core's 1.5 ms) | frame-time spread with a cap |
@@ -60,9 +84,8 @@ before they land (AGENTS.md). "Done" items are in the [changelog](../../CHANGELO
 | libdeflate before zlib-rs for DirectStorage | Darner `inflate_fast.rs` (new C dependency) | M | low-medium |
 | AVX2 BCPack decoder | LarpCity `79781057` | L | low |
 | Allocation per submission and per present (`lists`/`firsts`, barrier vectors) | `crates/larp-gpu/src/host.rs`, `barriers.rs` | S | low |
-| Decoder thread wakes every 2 ms with nothing to do | `audio.rs` decoder loop | S | low |
 | `LARP_SL_BUFFERS` default 4 vs VODKA's 2 (DLSS-G pacing) | VODKA v0.5.2 | XS | low, measure first |
-| Remaining LarpCity commits (about 85, most clean) | [audit table](#larpcity-commits-not-yet-in-chocolate) | — | per commit |
+| Remaining LarpCity commits (about 85, most clean) | [audit table](#larpcity-commits-not-yet-in-chocolate) | â€” | per commit |
 
 ## P3: menu, tools, polish
 
@@ -74,7 +97,6 @@ before they land (AGENTS.md). "Done" items are in the [changelog](../../CHANGELO
 | Menu: page keys repeat and speed up while held | `trainer/menu.rs` | S |
 | Menu: `catch_unwind` around input and painting | `trainer.rs`, `overlay/side.rs` | S |
 | Per-frame CSV of where each frame's time went | Darner `bench.rs`, `frame_log.rs` | L |
-| Audio rows in the F9 panel (underruns, slow passes) | `overlay/perf.rs` + `audio::underrun_counts` | S |
 | Runner PR for AmericasLauncher (install, update, save isolation, presets, runtimes, Play/Stop) | AL `d835199` VODKA runner | M, in AL's repo |
 
 ## LarpCity commits not yet in Chocolate

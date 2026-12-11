@@ -1817,9 +1817,15 @@ mod tests {
         assert_eq!(from_env("frame_rate", VAR, "1000"), Some(1000.0));
         assert_eq!(from_env("frame_rate", VAR, "1001"), None);
         let def = SETTINGS.iter().find(|s| s.key == "frame_rate").unwrap();
-        assert_eq!(parse(def, "unlimited"), Some(Some(4)));
-        assert_eq!(parse(def, "60"), Some(Some(2)), "the numbers keep their places");
-        assert_eq!(def.choices[4].value as u32, larp_gpu::frame::UNLIMITED);
+        assert_eq!(parse(def, "unlimited"), Some(Some(6)));
+        assert_eq!(parse(def, "60"), Some(Some(3)), "the numbers keep their places");
+        assert_eq!(def.choices[6].value as u32, larp_gpu::frame::UNLIMITED);
+        // The menu's caps, in order: settings.ini stores the text, so a
+        // file written before 45 and 90 were added reads the same.
+        let caps: Vec<&str> = def.choices.iter().map(|c| c.text).collect();
+        assert_eq!(caps, ["30", "40", "45", "60", "90", "120", "unlimited"]);
+        assert_eq!(parse(def, "45"), Some(Some(2)));
+        assert_eq!(parse(def, "90"), Some(Some(4)));
         // The log's line names the value and where it came from.
         let cap_line = super::cap_line;
         let line = cap_line(1000, "LARP_FRAME_RATE=unlimited", "p");

@@ -23,3 +23,6 @@ linux.env
 .direnv/
 devenv.local.nix
 devenv.local.yaml
+
+# Object files a compiler probe can leave in a crate's folder (never sources).
+*.obj

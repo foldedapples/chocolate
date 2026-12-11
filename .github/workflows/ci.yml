@@ -74,6 +74,9 @@ jobs:
           fi
           echo "No forbidden binaries found in PR diff."
 
+      - name: Bench report tool tests (synthetic captures)
+        run: python3 -m unittest discover -s tools/bench -p 'test_*.py' -v
+
       - name: Supply-chain and Trojan-Source security guard
         run: |
           python3 - <<'PY'
@@ -198,6 +201,10 @@ jobs:
       - name: Run workspace unit tests
         if: steps.filter.outputs.code_changed == 'true'
         run: cargo test --workspace
+
+      - name: Test the Windows package scripts (options.ini, carrying an install over)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/package/test-options.ps1
 
       - name: Verify PR #376 Windows PSO blob scoping test
         if: steps.filter.outputs.code_changed == 'true'

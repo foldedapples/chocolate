@@ -4,7 +4,8 @@
 //! thousandth of the last minute's frames and for its longest frame, how busy the card is and what
 //! a frame copies, the process's and the card's memory (the card's as use / the limit of the kept
 //! textures / budget), what of the card's memory each of the layer's pools holds
-//! (`crate::hostmem`), and the host pipelines made and being made. F9 (`larp_hle`'s gameinput)
+//! (`crate::hostmem`), the XMA decoder's underruns and slow passes once it runs ([`audio_source`]),
+//! and the host pipelines made and being made. F9 (`larp_hle`'s gameinput)
 //! goes through its sizes: small (one line painted by [`super::painted`]: the rate, the frame time
 //! and the 1 % low), medium (this panel, as text) and off. Shown from the start with
 //! `LARP_PERF_OVERLAY` (`mini`, or `1` or `medium`). The settings menu, in the middle, shows
@@ -184,6 +185,26 @@ pub(crate) fn second(busy_percent: Option<f64>, copied_mb: f64) {
 
 pub(crate) use sampler::frame;
 
+/// The audio counts' source: `larp_hle`'s XMA decoder, which this crate
+/// cannot name, gives its reader once it starts.
+static AUDIO: std::sync::OnceLock<fn() -> AudioCounts> = std::sync::OnceLock::new();
+
+/// The XMA decoder's counts since the start: times the mixer read blocks not
+/// decoded yet (heard as crackle or a dropout), and decoding passes of 4 ms
+/// or more.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct AudioCounts {
+    pub underruns: u64,
+    pub slow_passes: u64,
+}
+
+/// Gives the panel the reader of the audio counts, read at each of its
+/// refreshes (a few atomic loads); the panel has audio rows from then on.
+/// The first reader given stays.
+pub fn audio_source(read: fn() -> AudioCounts) {
+    let _ = AUDIO.set(read);
+}
+
 /// Frame times (ms) for the 1% low, 0.1% low, and longest frame. Both F9
 /// panels use the mean duration of the slowest fraction of title frames.
 pub(super) fn frame_lows(times: impl ExactSizeIterator<Item = f32>) -> Option<[f32; 3]> {
@@ -224,7 +245,7 @@ mod sampler {
 
     use super::super::{Band, Panel, Row, Span, Tone};
     use crate::hostmem::{Place, Pool};
-    use super::{BUSY, COPIED, Ordering, PRESENTS, Size, TOGGLES, session, toggles};
+    use super::{AUDIO, AudioCounts, BUSY, COPIED, Ordering, PRESENTS, Size, TOGGLES, session, toggles};
 
     /// The panel's width in characters with English labels: its values are
     /// laid against it, and [`Panel::fit`] widens the panel when a
@@ -244,6 +265,8 @@ mod sampler {
     /// The samples of the presents' count the presented rate is over (the
     /// last second's, at [`REFRESH`]).
     const PRESENT_SAMPLES: usize = 5;
+    /// The time the audio rows' recent counts are of.
+    const AUDIO_OVER: Duration = Duration::from_secs(10);
 
     /// What the panel is made from, kept while it shows.
     pub(super) struct Sampler {
@@ -259,6 +282,10 @@ mod sampler {
         refreshed: Option<Instant>,
         /// The presents' count at the last refreshes, oldest first.
         presents: VecDeque<(Instant, u64)>,
+        /// The audio counts at the refreshes of the last [`AUDIO_OVER`],
+        /// oldest first, and what came in that time and in all.
+        audio: VecDeque<(Instant, AudioCounts)>,
+        audio_now: Option<[AudioCounts; 2]>,
         /// The widest the panel was made while it shows: it does not
         /// narrow again as a row comes and goes or a figure loses a digit,
         /// which would move every value at the refresh.
@@ -299,6 +326,8 @@ mod sampler {
                 minute_ms: 0.0,
                 refreshed: None,
                 presents: VecDeque::with_capacity(PRESENT_SAMPLES + 1),
+                audio: VecDeque::new(),
+                audio_now: None,
                 columns: COLUMNS,
             });
         }
@@ -324,9 +353,38 @@ mod sampler {
         if s.presents.len() > PRESENT_SAMPLES {
             s.presents.pop_front();
         }
+        s.audio_now = AUDIO.get().map(|read| audio_window(&mut s.audio, now, read()));
         let panel = s.panel().fit(s.columns);
         s.columns = panel.columns;
         super::super::show_in_corner(panel);
+    }
+
+    /// Files the audio `counts` read at `now` and gives what came in the
+    /// last [`AUDIO_OVER`] (since the oldest sample kept, while the panel
+    /// has shown for less) and the counts in all. The oldest sample kept is
+    /// the newest at least that old.
+    fn audio_window(
+        samples: &mut VecDeque<(Instant, AudioCounts)>,
+        now: Instant,
+        counts: AudioCounts,
+    ) -> [AudioCounts; 2] {
+        samples.push_back((now, counts));
+        while samples.len() > 1 && now.duration_since(samples[1].0) >= AUDIO_OVER {
+            samples.pop_front();
+        }
+        let base = samples.front().map_or(counts, |&(_, c)| c);
+        let recent = AudioCounts {
+            underruns: counts.underruns.saturating_sub(base.underruns),
+            slow_passes: counts.slow_passes.saturating_sub(base.slow_passes),
+        };
+        [recent, counts]
+    }
+
+    /// An audio row's value: the count of the last [`AUDIO_OVER`], then in
+    /// all; marked while the recent one is not 0.
+    fn audio_value(recent: u64, total: u64) -> (String, Tone) {
+        let tone = if recent > 0 { Tone::Fixed } else { Tone::Value };
+        (format!("{recent} /{}s  {total}", AUDIO_OVER.as_secs()), tone)
     }
 
     fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
@@ -584,6 +642,18 @@ mod sampler {
                     ));
                 }
             }
+            // The XMA decoder (`larp_hle`'s audio), once it runs: the mixer
+            // reading blocks not decoded yet, and slow decoding passes, in
+            // the last seconds and in all.
+            if let Some([recent, total]) = self.audio_now {
+                for (label, recent, total) in [
+                    ("XMA underruns", recent.underruns, total.underruns),
+                    ("XMA slow", recent.slow_passes, total.slow_passes),
+                ] {
+                    let (value, tone) = audio_value(recent, total);
+                    rows.push(line(label, value, tone));
+                }
+            }
             // Host pipelines made and loaded so far; and, while any is being
             // made, those being made now and those queued behind them (the
             // queue's count holds both).
@@ -603,7 +673,46 @@ mod sampler {
 
     #[cfg(test)]
     mod tests {
-        use super::{memory_usage_text, physical_memory};
+        use super::{
+            AUDIO_OVER, AudioCounts, Duration, Instant, Tone, VecDeque, audio_value, audio_window,
+            memory_usage_text, physical_memory,
+        };
+
+        fn counts(underruns: u64, slow_passes: u64) -> AudioCounts {
+            AudioCounts { underruns, slow_passes }
+        }
+
+        /// The recent audio counts are of the last ten seconds (of less
+        /// while the panel has shown for less); the totals are as read.
+        #[test]
+        fn audio_rows_count_the_last_seconds_and_all() {
+            let start = Instant::now();
+            let at = |ms: u64| start + Duration::from_millis(ms);
+            let mut samples = VecDeque::new();
+            assert_eq!(audio_window(&mut samples, at(0), counts(5, 1)), [counts(0, 0), counts(5, 1)]);
+            assert_eq!(audio_window(&mut samples, at(250), counts(7, 1)), [counts(2, 0), counts(7, 1)]);
+            // Every 250 ms for 12 s, one underrun at 4 s.
+            let mut last = [AudioCounts::default(); 2];
+            for ms in (500..=12_000).step_by(250) {
+                let underruns = if ms >= 4_000 { 8 } else { 7 };
+                last = audio_window(&mut samples, at(ms), counts(underruns, 1));
+            }
+            // At 12 s the window starts at 2 s: the one at 4 s is in it.
+            assert_eq!(last, [counts(1, 0), counts(8, 1)]);
+            assert_eq!(samples.front().map(|s| s.0), Some(at(12_000) - AUDIO_OVER));
+            for ms in (12_250..=14_000).step_by(250) {
+                last = audio_window(&mut samples, at(ms), counts(8, 1));
+            }
+            // At 14 s it starts at 4 s, which counted the underrun already.
+            assert_eq!(last, [counts(0, 0), counts(8, 1)]);
+            assert!(samples.len() <= 42);
+        }
+
+        #[test]
+        fn audio_values_are_marked_while_recent() {
+            assert!(matches!(audio_value(0, 12), (ref v, Tone::Value) if v == "0 /10s  12"));
+            assert!(matches!(audio_value(3, 12), (ref v, Tone::Fixed) if v == "3 /10s  12"));
+        }
 
         #[test]
         fn memory_usage_text_shows_used_and_total_in_gib() {

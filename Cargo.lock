@@ -104,7 +104,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "chocolate"
-version = "0.1.0-alpha.11"
+version = "0.1.0-alpha.12"
 dependencies = [
  "anyhow",
  "blake3",
@@ -116,6 +116,7 @@ dependencies = [
  "larp-hle",
  "larp-loader",
  "larp-pe",
+ "larp-pipeline",
  "larp-shader",
  "larp-tracy",
  "memchr",

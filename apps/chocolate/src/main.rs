@@ -6,6 +6,7 @@
 mod advisor;
 mod agility;
 mod autoopt;
+mod cachecmd;
 mod census;
 mod copyback;
 mod fgtools;
@@ -203,6 +204,14 @@ enum Command {
         #[arg(long)]
         load: bool,
     },
+    /// The cache folder: what is in it (`info`), whether its shaders and
+    /// pipeline blobs are whole (`validate`), and clearing parts of it so
+    /// the next start rebuilds them (`clear`, which moves them aside;
+    /// `purge` deletes what was moved aside). Close the game first.
+    Cache {
+        #[command(subcommand)]
+        action: Option<cachecmd::Action>,
+    },
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
     /// Show where the game's save is, the folder to put a save in to use it
@@ -394,6 +403,7 @@ fn main() -> Result<()> {
         }
         Command::Config => show_config(),
         Command::Runtimes { load } => runtimes::command(load),
+        Command::Cache { action } => cachecmd::command(action),
         Command::ZipLogs => ziplogs::run(),
         Command::Saves { backup } => saves::command(backup),
         Command::PackCheck { folder } => pack_check(folder),

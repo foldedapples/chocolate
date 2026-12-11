@@ -100,6 +100,19 @@ struct Heap {
     /// The cached and non-cached sizes `ApuCreateHeap` was given (0 for a
     /// heap made by the first allocation).
     sizes: [u32; 2],
+    /// Running totals of the cached and non-cached blocks, kept by
+    /// `insert` and `remove` so `ApuHeapGetState` need not walk them.
+    totals: [HeapTotals; 2],
+}
+
+/// What is allocated from one part of the heap.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct HeapTotals {
+    allocations: u32,
+    /// Bytes the title asked for.
+    requested: u64,
+    /// Bytes given, rounded up to the blocks' layouts.
+    used: u64,
 }
 
 static HEAP: Mutex<Heap> = Mutex::new(Heap {
@@ -108,6 +121,11 @@ static HEAP: Mutex<Heap> = Mutex::new(Heap {
     free: BTreeMap::new(),
     created: false,
     sizes: [0; 2],
+    totals: [HeapTotals {
+        allocations: 0,
+        requested: 0,
+        used: 0,
+    }; 2],
 });
 
 /// Device addresses start above 0, which means "none" to titles.
@@ -132,6 +150,29 @@ impl Heap {
             self.free.insert(apu + size, end);
         }
         Some(apu)
+    }
+
+    /// Records a block whose device range `take` reserved.
+    fn insert(&mut self, block: Block) {
+        let host = block.backing.ptr as usize;
+        let totals = &mut self.totals[usize::from(block.non_cached)];
+        totals.allocations += 1;
+        totals.requested += block.size as u64;
+        totals.used += block.backing.layout.size() as u64;
+        self.by_apu.insert(block.apu, host);
+        self.blocks.insert(host, block);
+    }
+
+    /// Forgets the block at a host address and frees its device range.
+    fn remove(&mut self, host: usize) -> Option<Block> {
+        let block = self.blocks.remove(&host)?;
+        self.by_apu.remove(&block.apu);
+        let totals = &mut self.totals[usize::from(block.non_cached)];
+        totals.allocations -= 1;
+        totals.requested -= block.size as u64;
+        totals.used -= block.backing.layout.size() as u64;
+        self.give_back(block.apu, block.apu + block.backing.layout.size() as u32);
+        Some(block)
     }
 
     fn give_back(&mut self, mut start: u32, mut end: u32) {
@@ -177,12 +218,18 @@ impl HeapRefusal {
 }
 
 /// Zeroed host memory and its device address.
+///
+/// `HEAP` is held only to reserve the device range and to record the block:
+/// the host allocation, its zeroing and `LARP_AUDIO_LOCK`'s working-set calls
+/// run with no lock held, so a big sound bank being allocated does not stall
+/// the XMA decoder, which takes `HEAP` for every block it reads or writes.
+/// Nothing else can be given the reserved range in between: it is out of the
+/// free list, and no block maps to it until it is recorded.
 fn heap_alloc(size: usize, align: usize, non_cached: bool) -> Result<(*mut u8, u32), HeapRefusal> {
-    let mut heap = lock(&HEAP);
     let fit = Layout::from_size_align(size.max(1), align.max(16))
         .ok()
         .and_then(|layout| {
-            let apu = heap.take(u32::try_from(layout.size()).ok()?, align as u32)?;
+            let apu = lock(&HEAP).take(u32::try_from(layout.size()).ok()?, align as u32)?;
             Some((layout, apu))
         });
     let Some((layout, apu)) = fit else {
@@ -191,22 +238,18 @@ fn heap_alloc(size: usize, align: usize, non_cached: bool) -> Result<(*mut u8, u
     // SAFETY: non-zero size.
     let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
     if ptr.is_null() {
-        heap.give_back(apu, apu + layout.size() as u32);
+        lock(&HEAP).give_back(apu, apu + layout.size() as u32);
         return Err(HeapRefusal::HostAllocator {
             len_bytes: layout.size(),
         });
     }
     let locked = lock_audio_pages(ptr, layout.size());
-    heap.blocks.insert(
-        ptr as usize,
-        Block {
-            size,
-            apu,
-            backing: Arc::new(Backing { ptr, layout, locked }),
-            non_cached,
-        },
-    );
-    heap.by_apu.insert(apu, ptr as usize);
+    lock(&HEAP).insert(Block {
+        size,
+        apu,
+        backing: Arc::new(Backing { ptr, layout, locked }),
+        non_cached,
+    });
     // The big ones are named in the log: they are the title's audio memory
     // given out of our allocator, which the memory line counts as ours.
     if size >= 32 << 20 {
@@ -216,14 +259,8 @@ fn heap_alloc(size: usize, align: usize, non_cached: bool) -> Result<(*mut u8, u
 }
 
 fn heap_free(ptr: *mut u8) {
-    let block = {
-        let mut heap = lock(&HEAP);
-        let Some(block) = heap.blocks.remove(&(ptr as usize)) else {
-            return;
-        };
-        heap.by_apu.remove(&block.apu);
-        heap.give_back(block.apu, block.apu + block.backing.layout.size() as u32);
-        block
+    let Some(block) = lock(&HEAP).remove(ptr as usize) else {
+        return;
     };
     // Dropped outside `HEAP`; deallocation runs only once all retained
     // `HeapSlice` accesses finish.
@@ -495,19 +532,23 @@ pub extern "system" fn ApuHeapGetState(state: *mut ApuHeapState, flags: u32) -> 
     if !heap.created {
         return NOT_ALLOCATED;
     }
-    let mut s = ApuHeapState::default();
-    let mut used = 0u64;
-    for block in heap.blocks.values().filter(|b| b.non_cached == non_cached) {
-        s.allocations += 1;
-        s.bytes_allocated = s.bytes_allocated.saturating_add(block.size as u32);
-        s.bytes_lost = s.bytes_lost.saturating_add((block.backing.layout.size() - block.size) as u32);
-        used += block.backing.layout.size() as u64;
-    }
-    s.bytes_free = u64::from(heap.sizes[usize::from(non_cached)]).saturating_sub(used) as u32;
-    s.largest_free_block = s.bytes_free;
+    let s = heap_state(heap.totals[usize::from(non_cached)], heap.sizes[usize::from(non_cached)]);
     // SAFETY: checked non-null.
     unsafe { state.write(s) };
     S_OK
+}
+
+/// The state of a heap part from its totals and the size it was created with.
+fn heap_state(totals: HeapTotals, created_size: u32) -> ApuHeapState {
+    let clamp = |bytes: u64| u32::try_from(bytes).unwrap_or(u32::MAX);
+    let bytes_free = clamp(u64::from(created_size).saturating_sub(totals.used));
+    ApuHeapState {
+        bytes_free,
+        bytes_allocated: clamp(totals.requested),
+        bytes_lost: clamp(totals.used - totals.requested),
+        largest_free_block: bytes_free,
+        allocations: totals.allocations,
+    }
 }
 
 pub extern "system" fn ApuFree(ptr: *mut c_void) {
@@ -1009,16 +1050,18 @@ impl Xma {
     }
 
     /// Fill enabled contexts one block per round, releasing the voice's
-    /// lock between blocks. Reuse the worker's list between passes.
-    fn pump(&self, busy: &mut Vec<u32>) {
+    /// lock between blocks. Reuse the worker's list between passes. True if
+    /// any voice was enabled (active or drained) when the pass began.
+    fn pump(&self, busy: &mut Vec<u32>) -> bool {
         if self.array == 0 {
-            return;
+            return false;
         }
         let start = Instant::now();
         busy.clear();
         busy.extend((0..self.slots.len() as u32).filter(|&i| {
             self.slots[i as usize].state.load(Ordering::Acquire) != SLOT_INACTIVE
         }));
+        let any_enabled = !busy.is_empty();
         let mut active = 0;
         let mut first = true;
         while !busy.is_empty() {
@@ -1060,7 +1103,18 @@ impl Xma {
             tracing::debug!(active, ms = took.as_millis(), "slow XMA decoding pass");
         }
         report_underruns();
+        any_enabled
     }
+}
+
+/// How long the decoder thread sleeps after a pass with nothing left to do
+/// at once: `None` (until woken) when no voice was enabled, since enabling
+/// one, a command and the title's reads all wake it; 2 ms while any voice
+/// is enabled, because a title may make a drained voice's input valid again
+/// by writing its context words, with no command that would wake us. A
+/// 256-byte output block lasts 2.7 ms at 48 kHz mono.
+fn decoder_park_timeout(any_enabled: bool) -> Option<std::time::Duration> {
+    any_enabled.then_some(std::time::Duration::from_millis(2))
 }
 
 /// Times the mixer read blocks the decoder had not filled while the voice
@@ -1395,6 +1449,11 @@ fn wake_decoder() {
             .and_then(|v| v.trim().parse::<i32>().ok())
             .map_or(1, |p| p.clamp(-2, 2));
         tracing::info!(priority, "XMA decoder: thread (LARP_XMA_PRIORITY)");
+        // The F9 panel's audio rows read the counts from now on.
+        larp_gpu::overlay::perf::audio_source(|| {
+            let [underruns, _, slow_passes] = underrun_counts();
+            larp_gpu::overlay::perf::AudioCounts { underruns, slow_passes }
+        });
         decoder_thread(std::thread::Builder::new()
             .name("larp XMA decoder".into())
             .spawn(move || {
@@ -1409,14 +1468,18 @@ fn wake_decoder() {
                     DIRTY.store(false, Ordering::SeqCst);
                     #[cfg(feature = "diagnostics")]
                     voice_log(&xma());
-                    xma().pump(&mut busy);
+                    let any_enabled = xma().pump(&mut busy);
                     if DIRTY.load(Ordering::Acquire) {
                         continue;
                     }
                     PARKED.store(true, Ordering::SeqCst);
                     if !DIRTY.load(Ordering::SeqCst) {
-                        // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
-                        std::thread::park_timeout(std::time::Duration::from_millis(2));
+                        // With no voice enabled, sleep until `wake_decoder`
+                        // instead of waking 500 times a second for nothing.
+                        match decoder_park_timeout(any_enabled) {
+                            Some(timeout) => std::thread::park_timeout(timeout),
+                            None => std::thread::park(),
+                        }
                     }
                     PARKED.store(false, Ordering::Release);
                 }
@@ -1763,6 +1826,35 @@ mod tests {
 
     use super::*;
 
+    /// The decoder sleeps until woken only when no voice is enabled; an
+    /// active or drained voice keeps the 2 ms poll.
+    #[test]
+    fn decoder_parks_without_timeout_only_when_idle() {
+        assert_eq!(decoder_park_timeout(false), None);
+        assert_eq!(decoder_park_timeout(true), Some(std::time::Duration::from_millis(2)));
+    }
+
+    /// `pump` reports whether any voice was enabled, which decides the park:
+    /// none for no context array or only disabled voices; a drained voice
+    /// with no valid input counts, since the title may revalidate it.
+    #[test]
+    fn pump_reports_whether_a_voice_is_enabled() {
+        assert!(!Xma::EMPTY.pump(&mut Vec::new()));
+        let mut words = [0u32; 64];
+        let array = words.as_mut_ptr() as usize;
+        let with_state = |state| Xma {
+            array,
+            slots: vec![Slot {
+                voice: Mutex::new(None),
+                ring: Mutex::new(Taken::default()),
+                state: AtomicU8::new(state),
+            }],
+        };
+        assert!(!with_state(SLOT_INACTIVE).pump(&mut Vec::new()));
+        assert!(with_state(SLOT_DRAINED).pump(&mut Vec::new()));
+        assert!(with_state(SLOT_ACTIVE).pump(&mut Vec::new()));
+    }
+
     #[test]
     fn heap_range_check_rejects_overflow_and_out_of_bounds() {
         assert!(heap_range_fits(16, 8, 8));
@@ -1874,6 +1966,128 @@ mod tests {
         assert_eq!(ApuHeapGetState(std::ptr::null_mut(), 1), E_INVALIDARG);
         assert_eq!(size_of::<ApuHeapState>(), 20);
         ApuFree(ptr);
+    }
+
+    fn empty_heap() -> Heap {
+        Heap {
+            blocks: BTreeMap::new(),
+            by_apu: BTreeMap::new(),
+            free: BTreeMap::new(),
+            created: false,
+            sizes: [0; 2],
+            totals: [HeapTotals::default(); 2],
+        }
+    }
+
+    fn test_block(heap: &mut Heap, size: usize, align: usize, non_cached: bool) -> (usize, u32) {
+        // Rounded up, so the block loses bytes as a title's might.
+        let layout = Layout::from_size_align(size, align).unwrap().pad_to_align();
+        let apu = heap.take(layout.size() as u32, align as u32).unwrap();
+        // SAFETY: non-zero size.
+        let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
+        assert!(!ptr.is_null());
+        heap.insert(Block {
+            size,
+            apu,
+            backing: Arc::new(Backing {
+                ptr,
+                layout,
+                locked: false,
+            }),
+            non_cached,
+        });
+        (ptr as usize, apu)
+    }
+
+    /// `heap_alloc` reserves a device range, lets go of the heap while the
+    /// host memory is allocated, and records the block after: a range
+    /// reserved but not yet recorded is never given to another allocation,
+    /// and a reservation given back (the host refused) is reused.
+    #[test]
+    fn heap_reservations_stay_unique_until_recorded() {
+        let mut heap = empty_heap();
+        let a = heap.take(0x1000, 0x100).unwrap();
+        let b = heap.take(0x1000, 0x100).unwrap();
+        assert!(a + 0x1000 <= b || b + 0x1000 <= a, "{a:#x} {b:#x}");
+        // Neither is recorded yet, so neither maps to host memory.
+        assert!(heap.by_apu.is_empty());
+        heap.give_back(a, a + 0x1000);
+        let c = heap.take(0x800, 0x100).unwrap();
+        assert_eq!(c, a, "the given-back range is first fit again");
+        // `b` and `c` are still reserved: a recorded block avoids both.
+        let (host, d) = test_block(&mut heap, 0x800, 0x100, false);
+        for (reserved, len) in [(b, 0x1000), (c, 0x800)] {
+            assert!(d + 0x800 <= reserved || reserved + len <= d, "{d:#x} overlaps {reserved:#x}");
+        }
+        assert_eq!(heap.by_apu[&d], host);
+        drop(heap.remove(host));
+    }
+
+    /// Allocations from several threads at once, each taking `HEAP` twice
+    /// around its host allocation, get distinct device and host addresses.
+    #[test]
+    fn concurrent_heap_allocations_get_unique_addresses() {
+        let _serial = lock(&CONTEXT_TESTS);
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    (0..16)
+                        .map(|_| {
+                            let (ptr, apu) = heap_alloc(0x2000, 0x100, false).unwrap();
+                            (ptr as usize, apu)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let got: Vec<(usize, u32)> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
+        let mut ranges: Vec<u32> = got.iter().map(|&(_, apu)| apu).collect();
+        ranges.sort_unstable();
+        assert!(ranges.windows(2).all(|w| w[0] + 0x2000 <= w[1]), "device ranges overlap");
+        for &(ptr, apu) in &got {
+            assert_eq!(heap_unmap(apu), Some(ptr as *mut u8));
+        }
+        for (ptr, _) in got {
+            heap_free(ptr as *mut u8);
+        }
+    }
+
+    /// The running totals `ApuHeapGetState` reads follow inserts and
+    /// removes, per heap part.
+    #[test]
+    fn heap_totals_follow_blocks() {
+        let mut heap = empty_heap();
+        let (a, _) = test_block(&mut heap, 100, 64, true);
+        let (b, _) = test_block(&mut heap, 0x1000, 0x1000, true);
+        let (c, _) = test_block(&mut heap, 40, 16, false);
+        let non_cached = heap.totals[1];
+        assert_eq!(
+            non_cached,
+            HeapTotals {
+                allocations: 2,
+                requested: 100 + 0x1000,
+                used: 128 + 0x1000,
+            }
+        );
+        let state = heap_state(non_cached, 0x10000);
+        assert_eq!(
+            state,
+            ApuHeapState {
+                bytes_free: 0x10000 - 128 - 0x1000,
+                bytes_allocated: 100 + 0x1000,
+                bytes_lost: 28,
+                largest_free_block: 0x10000 - 128 - 0x1000,
+                allocations: 2,
+            }
+        );
+        assert_eq!(heap_state(non_cached, 0).bytes_free, 0);
+        drop(heap.remove(a));
+        assert_eq!(heap.totals[1].allocations, 1);
+        assert_eq!(heap.totals[1].used, 0x1000);
+        drop(heap.remove(b));
+        drop(heap.remove(c));
+        assert!(heap.remove(c).is_none());
+        assert_eq!(heap.totals, [HeapTotals::default(); 2]);
     }
 
     /// Two packets of three silent mono frames each: a fixed one-subframe
@@ -2888,5 +3102,69 @@ mod abi {
     fn layouts_match_the_console() {
         assert_layout!(ShapeContexts, 96, { counts: 0, arrays: 24, apu: 72 });
         assert_layout!(Message, 28, { kind: 0, dropped: 4, usec: 8, data: 12 });
+    }
+}
+
+/// Synthetic contention benchmarks (no game, no audio device): how long the
+/// XMA decoder waits for `HEAP` while a sound bank is allocated. Ignored by
+/// default; run with
+/// `cargo test -p larp-hle --release --lib heap_lock_wait -- --ignored --nocapture`
+/// (and again with `LARP_AUDIO_LOCK=1`).
+#[cfg(test)]
+mod contention_bench {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// The nanoseconds at fractions `qs` of sorted `v`.
+    fn quantiles(v: &mut [u64], qs: &[f64]) -> Vec<u64> {
+        v.sort_unstable();
+        qs.iter()
+            .map(|q| v[((v.len() - 1) as f64 * q) as usize])
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "benchmark"]
+    fn heap_lock_wait() {
+        const BANK: usize = 8 << 20;
+        static STOP: AtomicBool = AtomicBool::new(false);
+        STOP.store(false, Ordering::Relaxed);
+        let loader = std::thread::spawn(|| {
+            let mut banks = 0u64;
+            while !STOP.load(Ordering::Relaxed) {
+                let (ptr, _) = heap_alloc(BANK, 0x100, false).expect("heap");
+                heap_free(ptr);
+                banks += 1;
+            }
+            banks
+        });
+        // The decoder takes `HEAP` for each block it reads or writes; one
+        // take every ~20 us here, far more often than a real one, to sample
+        // the waits.
+        let mut waits = Vec::with_capacity(200_000);
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            let asked = Instant::now();
+            drop(lock(&HEAP));
+            waits.push(asked.elapsed().as_nanos() as u64);
+            let pause = Instant::now();
+            while pause.elapsed() < Duration::from_micros(20) {
+                std::hint::spin_loop();
+            }
+        }
+        STOP.store(true, Ordering::Relaxed);
+        let banks = loader.join().unwrap();
+        let q = quantiles(&mut waits, &[0.5, 0.99, 0.999, 1.0]);
+        println!(
+            "heap_lock_wait audio_lock={} banks={} samples={} wait_us p50={:.1} p99={:.1} p99.9={:.1} max={:.1}",
+            audio_lock(),
+            banks,
+            waits.len(),
+            q[0] as f64 / 1e3,
+            q[1] as f64 / 1e3,
+            q[2] as f64 / 1e3,
+            q[3] as f64 / 1e3
+        );
     }
 }

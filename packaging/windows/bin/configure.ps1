@@ -41,8 +41,47 @@ if ((Test-Path -LiteralPath $buildTxt) -and -not $vc) {
     Write-Host "Build: $said"
 }
 
-# Settings: created from the defaults only when there are none yet.
+# A first setup beside an earlier Chocolate (a newer zip extracted to a
+# folder of its own): offer to carry over its settings, saves, mods and
+# shader cache, so the update neither loses them nor builds every pipeline
+# again. Asked only when someone is there to answer (no -GameDir given).
 $options = Join-Path $root 'options.ini'
+if (-not (Test-Path -LiteralPath $options)) {
+    $previous = Find-ChocolatePreviousInstall $root
+    if ($previous) {
+        $steps = Get-ChocolateCarryOver $previous $root
+        if ($steps.Count -gt 0) {
+            Write-Host "Found an earlier Chocolate in $previous."
+            foreach ($step in $steps) {
+                $size = if ($step.Kind -eq 'options') { '' } else { ' ({0:N1} GB)' -f ((Get-ChocolateFolderBytes $step.Source) / 1GB) }
+                $what = switch ($step.Kind) {
+                    'options' { 'options.ini (game path and options)' }
+                    'data' { 'data\ (saves and settings)' }
+                    'mods' { 'mods\' }
+                    'cache' { 'cache\ (shader cache: the first start skips rebuilding it)' }
+                }
+                $verb = if ($step.Action -eq 'move') { 'move' } else { 'copy' }
+                Write-Host ("  {0,-5} {1}{2}" -f $verb, $what, $size)
+            }
+            if ($GameDir) {
+                Write-Host '  Not carried over (started with -GameDir). Run configure.cmd yourself to carry them over.'
+            } else {
+                Write-Host '  Copies leave the earlier install as it was. The moved cache is rebuilt if you start the earlier version again.'
+                $answer = Read-Host 'Carry these over? (Y/n)'
+                if ($answer.Trim() -notmatch '^(?i)(n|no)$') {
+                    try {
+                        Invoke-ChocolateCarryOver $steps
+                        Write-Host 'Carried over.'
+                    } catch {
+                        Write-Host "WARNING: carrying over stopped: $($_.Exception.Message). What was copied stays; nothing was deleted."
+                    }
+                }
+            }
+        }
+    }
+}
+
+# Settings: created from the defaults only when there are none yet.
 if (-not (Test-Path -LiteralPath $options)) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'options.default.ini') -Destination $options
     Write-Host 'Created options.ini with the defaults.'

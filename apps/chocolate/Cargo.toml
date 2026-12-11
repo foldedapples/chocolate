@@ -1,7 +1,7 @@
 [package]
 name = "chocolate"
 description = "Chocolate: runs an Xbox Series title natively on Windows. Built on LarpCity (larpcity/larp), with ports from VODKA and Darner."
-version = "0.1.0-alpha.11"
+version = "0.1.0-alpha.12"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,6 +16,7 @@ larp-shader = { workspace = true, features = ["host"] }
 larp-game.workspace = true
 # Only for the diagnostics build's counting allocator (`main.rs` `HEAP`).
 larp-gpu.workspace = true
+larp-pipeline.workspace = true
 mimalloc.workspace = true
 anyhow.workspace = true
 blake3.workspace = true

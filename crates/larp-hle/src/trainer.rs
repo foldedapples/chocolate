@@ -112,7 +112,7 @@ pub fn load(dir: &Path) {
     s.dir = Some(dir.to_owned());
     let note = load_prefs(&mut s);
     if s.prefs.keep_speed && s.prefs.speed != 1.0 {
-        clock::set_speed(s.prefs.speed);
+        set_speed(s.prefs.speed);
     }
     match banner::from_file(&dir.join(banner::FILE)) {
         Ok(Some(own)) => {
@@ -164,9 +164,38 @@ fn save_prefs(s: &mut State) -> String {
 }
 
 /// The menu's own switched off: game speed 1x.
+/// The game's speed as the menu sets and reads it. In this crate's tests
+/// the menu has a rate of its own, per thread: the process's clocks are
+/// one test's to change (`clock::tests`), and a menu test that ran beside
+/// it would change the rate it measures.
+#[cfg(not(test))]
+fn set_speed(rate: f64) {
+    clock::set_speed(rate);
+}
+
+#[cfg(not(test))]
+fn speed() -> f64 {
+    clock::speed()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SPEED: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
+}
+
+#[cfg(test)]
+fn set_speed(rate: f64) {
+    TEST_SPEED.with(|s| s.set(if rate.is_finite() { rate.clamp(clock::SLOWEST, clock::FASTEST) } else { 1.0 }));
+}
+
+#[cfg(test)]
+fn speed() -> f64 {
+    TEST_SPEED.with(std::cell::Cell::get)
+}
+
 fn all_off() {
-    if clock::speed() != 1.0 {
-        clock::set_speed(1.0);
+    if speed() != 1.0 {
+        set_speed(1.0);
     }
 }
 

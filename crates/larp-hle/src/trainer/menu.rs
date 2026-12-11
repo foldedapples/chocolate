@@ -673,10 +673,10 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
             took(s, done);
         }
         Id::Speed => {
-            let now = clock::speed();
+            let now = super::speed();
             let at = SPEEDS.iter().position(|&v| (v - now).abs() < 1e-6).unwrap_or(4);
             let to = (at as i32 + by).clamp(0, SPEEDS.len() as i32 - 1) as usize;
-            clock::set_speed(SPEEDS[to]);
+            super::set_speed(SPEEDS[to]);
             s.prefs.speed = SPEEDS[to];
             s.menu.say(Mark::Confirmed, format!("Game speed {}x.", prefs::format_speed(SPEEDS[to])));
         }
@@ -881,7 +881,7 @@ fn speed_item() -> Item {
     } else {
         "How fast the game's clocks run. The game has not read them yet."
     };
-    item("Game Speed", Show::Choice(format!("{}x", prefs::format_speed(clock::speed()))), Id::Speed, about)
+    item("Game Speed", Show::Choice(format!("{}x", prefs::format_speed(super::speed()))), Id::Speed, about)
 }
 
 /// Shows the panel, unless it is the one shown.

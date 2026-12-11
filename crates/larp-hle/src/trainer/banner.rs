@@ -1,7 +1,6 @@
-//! The picture at the top of Chocolate Menu: the player's own
-//! (`chocolate-menu-banner.png` beside the menu's settings) or Chocolate's,
-//! drawn here: a melting chocolate bar on a chocolate ground, with the
-//! menu's name over it.
+//! The player's own picture for Chocolate Menu's header
+//! (`chocolate-menu-banner.png` beside the menu's settings), shown in
+//! place of the menu's name and chocolate bar.
 //!
 //! The PNG reader takes what image editors write: 8 bits a channel, grey,
 //! grey with alpha, RGB, RGBA or a palette (with its transparency), not
@@ -13,92 +12,10 @@ use larp_gpu::overlay::Image;
 
 /// The player's banner, beside the menu's settings file.
 pub const FILE: &str = "chocolate-menu-banner.png";
-/// The widest banner kept (twice the panel's width before scaling); a
-/// wider one is made smaller.
+/// The widest banner kept; a wider one is made smaller.
 const WIDEST: u32 = 1104;
 /// The largest PNG read.
 const LARGEST: u32 = 8192;
-
-/// Chocolate's own banner: 552 x 120 (the panel's width before scaling).
-pub fn chocolate() -> Arc<Image> {
-    const W: u32 = 552;
-    const H: u32 = 120;
-    let mut rgba = vec![[0u8; 4]; (W * H) as usize];
-    let lerp = |a: [u8; 3], b: [u8; 3], t: f32| -> [u8; 3] {
-        std::array::from_fn(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t.clamp(0.0, 1.0)).round() as u8)
-    };
-    const TOP: [u8; 3] = [104, 60, 34];
-    const BOTTOM: [u8; 3] = [40, 20, 11];
-    const DRIP: [u8; 3] = [58, 29, 14];
-    const SQUARE: [u8; 3] = [122, 68, 36];
-    const LIGHT: [u8; 3] = [168, 104, 62];
-    const SHADE: [u8; 3] = [70, 36, 18];
-    const GOLD: [u8; 3] = [214, 160, 112];
-    // Drips from the top edge: centre, width, length.
-    // Short enough to stay above the menu's name (its glyphs start 42
-    // pixels down).
-    const DRIPS: [(f32, f32, f32); 9] = [
-        (18.0, 14.0, 22.0),
-        (64.0, 10.0, 31.0),
-        (102.0, 16.0, 18.0),
-        (150.0, 12.0, 34.0),
-        (205.0, 18.0, 25.0),
-        (258.0, 11.0, 33.0),
-        (300.0, 15.0, 20.0),
-        (346.0, 12.0, 29.0),
-        (388.0, 9.0, 17.0),
-    ];
-    for y in 0..H {
-        for x in 0..W {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let mut c = lerp(TOP, BOTTOM, fy / H as f32);
-            // A soft shine across the upper part.
-            let shine = (1.0 - ((fy - 30.0) / 22.0).powi(2)).max(0.0) * 0.18;
-            c = lerp(c, [255, 220, 190], shine);
-            // Melted chocolate along the top edge.
-            if fy < 7.0 + 2.5 * (fx / 11.0).sin() + 1.5 * (fx / 4.3).cos() {
-                c = DRIP;
-            }
-            // The drips: a stem and a round end.
-            for &(cx, w, len) in &DRIPS {
-                let r = w / 2.0;
-                let stem = (fx - cx).abs() <= r * (0.75 + 0.25 * (1.0 - fy / len).max(0.0)) && fy <= len;
-                let end = (fx - cx).powi(2) + (fy - len).powi(2) <= r * r;
-                if stem || end {
-                    c = DRIP;
-                    // A highlight down the drip's left side.
-                    if (fx - (cx - r * 0.45)).abs() < 1.2 && fy < len {
-                        c = lerp(DRIP, LIGHT, 0.6);
-                    }
-                }
-            }
-            // The bar: four by two squares on the right, a groove between.
-            let (bx0, by0, side, gap) = (408.0, 22.0, 32.0, 4.0);
-            let (col, row) = (((fx - bx0) / (side + gap)).floor(), ((fy - by0) / (side + gap)).floor());
-            if (0.0..4.0).contains(&col) && (0.0..2.0).contains(&row) {
-                let (sx, sy) = (fx - bx0 - col * (side + gap), fy - by0 - row * (side + gap));
-                if sx < side && sy < side {
-                    let edge = 4.0;
-                    c = if sx < edge || sy < edge {
-                        LIGHT
-                    } else if sx > side - edge || sy > side - edge {
-                        SHADE
-                    } else {
-                        lerp(SQUARE, LIGHT, 0.25 * (1.0 - sy / side))
-                    };
-                } else {
-                    c = DRIP;
-                }
-            }
-            // A gold line along the bottom.
-            if y >= H - 3 {
-                c = GOLD;
-            }
-            rgba[(y * W + x) as usize] = [c[0], c[1], c[2], 255];
-        }
-    }
-    Arc::new(Image { width: W, height: H, rgba })
-}
 
 /// The player's banner from `path`, if there is one: `Ok(None)` without
 /// the file.
@@ -299,13 +216,10 @@ mod tests {
     }
 
     #[test]
-    fn wide_pictures_are_narrowed_and_ours_is_the_panels_width() {
+    fn wide_pictures_are_narrowed() {
         let wide = Image { width: 3000, height: 600, rgba: vec![[1, 2, 3, 255]; 3000 * 600] };
         let n = narrowed(wide, WIDEST);
         assert_eq!((n.width, n.height), (1104, 220));
         assert_eq!(n.rgba.len(), 1104 * 220);
-        let ours = chocolate();
-        assert_eq!((ours.width, ours.height), (552, 120));
-        assert!(ours.rgba.iter().all(|p| p[3] == 255));
     }
 }

@@ -1,17 +1,28 @@
 # Chocolate Menu
 
-Chocolate Menu is the trainer built into Chocolate for **single-player story mode**: a compact,
-see-through dark-chocolate panel at the side of the screen, with cream text, tight rows and a
-bright cyan bar on the selected row, under a banner picture (Chocolate's own melting
-chocolate bar, or yours). It is closed until you open it. There is nothing to install beside
-Chocolate: no trainer DLL, no cheat file, no addresses to find.
+Chocolate Menu is the trainer built into Chocolate for **single-player story mode**: a narrow,
+square, see-through cocoa panel in the upper right of the screen. It is closed until you open
+it. There is nothing to install beside Chocolate: no trainer DLL, no cheat file, no addresses to
+find.
 
-**Your own banner:** save a PNG as `chocolate-menu-banner.png` beside `settings.ini` (the
+From the top: a short flat header (**CHOCOLATE MENU** and a small chocolate bar) over a thin
+amber rule; the page's name, with the buttons of the device in hand at its right; one list of
+single-line rows, the label at the left and its value, on/off dot or submenu chevron (`>`, only
+on rows that open a page) in one column at the right, with one full-width cyan bar and dark text
+on the selected row; one line of help or the last action's result; and a slim footer:
+`OFFLINE • STORY MODE`, the last action's state, and the selection's count (`03/17`).
+
+At 1920 x 1080 the panel is 425 pixels wide, 15 from the side and 115 from the top, and a row is
+24 pixels high. A page shows up to 18 rows at once; a longer one moves a row at a time, keeping
+the selected row (and two rows past it) in view. The panel never changes size for a result or a
+help text: text that does not fit its line is cut with `…`.
+
+**Your own header:** save a PNG as `chocolate-menu-banner.png` beside `settings.ini` (the
 `data\7952987A\` folder; `%LOCALAPPDATA%\chocolate\data\7952987A\` when started from
-AmericasLauncher) and start the game. It is drawn across the menu's width at its own shape,
-between one and six rows high: about 552 x 120 pixels fits best. 8 bits a channel (what image
-editors write), not interlaced; transparency is kept. Your picture is shown alone, so put the
-name you want on it. The log says if it could not be read, and Chocolate's is shown instead.
+AmericasLauncher) and start the game. It takes the header's place and is stretched to it, so draw
+it at the header's shape: 425 x 62 pixels, or a multiple (850 x 124). 8 bits a channel (what image editors write), not
+interlaced; transparency is kept. The log says if it could not be read, and Chocolate's header
+is shown instead.
 
 ![Chocolate Menu's first page](images/chocolate-menu/home.png)
 
@@ -34,7 +45,7 @@ that is offline, always.
 
 Holding a direction scrolls: it moves again after a third of a second, then twelve times a
 second, until you let go. Each page remembers the row you left it on, for as long as the game
-runs. The line above the footer names the buttons of the device used last: a keyboard's, an Xbox
+runs. The page's line names the buttons of the device used last: a keyboard's, an Xbox
 pad's, or a PlayStation pad's.
 
 The key can be changed on the **Settings** page: F11, F12, F6 to F1, Insert, Home, End or
@@ -82,9 +93,13 @@ The panel is drawn at a size that follows the picture's height (and the display'
 that asks for more), so its rows take the same share of the screen at 1080p, 1440p, 4K and on an
 ultrawide display. It stands at the right or the left side (Settings > Menu Side).
 
-| 1080p | 4K | Ultrawide |
+On a picture too narrow for that (less than about 1000 pixels wide at 1080 high) the panel takes
+at most 42% of the width.
+
+| 1440p | 4K | Ultrawide (3440 x 1440) |
 |---|---|---|
-| ![1080p](images/chocolate-menu/home-1080p.png) | ![4K](images/chocolate-menu/home-4k.png) | ![Ultrawide](images/chocolate-menu/home-ultrawide.png) |
+| ![1440p](images/chocolate-menu/home-1440p.png) | ![4K](images/chocolate-menu/home-4k.png) | ![Ultrawide](images/chocolate-menu/home-ultrawide.png) |
+| ![1440p](images/chocolate-menu/weapons-1440p.png) | ![4K](images/chocolate-menu/weapons-4k.png) | ![Ultrawide](images/chocolate-menu/weapons-ultrawide.png) |
 
 ## The first page
 
@@ -191,8 +206,9 @@ undoes it), and reading paint or upgrades that were not set from this menu.
 | ![Spawn Vehicle](images/chocolate-menu/spawn.png) | ![Weapons & Ammo](images/chocolate-menu/weapons.png) |
 | ![Glitches & Fun](images/chocolate-menu/fun.png) | |
 
-The pictures are drawn by the menu's own code over an abstract background (no game picture),
-with example values: `tools/menu-preview`.
+The pictures are the game's own menu renderer (`larp_gpu::overlay::side`) drawing the menu's own
+pages, placed where the game would place them over an abstract background, with a stand-in for
+the game supplying example values. The game was not running: `tools/menu-preview`.
 
 **Engine Status** (Settings) lists what the engine found in the game and each first-page
 action's binding, for a report when something says unavailable.
@@ -297,7 +313,7 @@ mode, in the world, title line showing a green `LIVE`):
     - View alone opens the map and R3 alone looks behind, as before.
     - View + RS opens the menu on foot and while driving; no map, no look behind.
     - With the menu open: the d-pad and left stick move it; both sticks and both triggers do
-      nothing in the game. The hint line names the pad's own buttons.
+      nothing in the game. The page's line names the pad's own buttons.
     - Close with B / ○ while holding a trigger or a stick: no crouch, no shot, no movement until
       each is let go; then they work.
     - F10 over the menu takes the input; closing F10 does not act on Chocolate Menu.

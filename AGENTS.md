@@ -72,5 +72,9 @@ Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex,
 - **Soak before tagging stable:** Test release candidates on Windows NVIDIA, Windows AMD, and Linux/Proton (pre-release channels) before cutting a stable tag.
 - **Revert first on regressions:** When a merged PR causes a confirmed visual, crash, or performance regression, **revert it first** cleanly instead of stacking speculative band-aid fixes on top of a broken commit.
 
-## 6. Instruction Files Stay Lean
+## 6. Releases & Branches (`foldedapples/chocolate`)
+- **Every completed update ends on `main` as one new alpha:** commit, push, and publish `v0.1.0-alpha.N` (next unused number; never move a tag) with the version, `CHANGELOG.md`, the Windows FULL zip and its SHA-256, as a GitHub prerelease built from that exact commit ([releasing](docs/agents/releasing.md)).
+- **Branches:** `main` is the release source; at most one short-lived branch per task, deleted once it is on `main` with no open PR; historical or unmerged branches stay until their purpose is clear ([releasing](docs/agents/releasing.md#branches)).
+
+## 7. Instruction Files Stay Lean
 - `AGENTS.md` (and `CLAUDE.md`, which imports it) holds only invariants and one-line rules; agents load it whole on every task. Detail goes in one doc per activity under `docs/agents/` (`coding.md`, `reviewing.md`, `testing.md`; later e.g. `debugging.md`, `issues.md`), read only for that activity. A new rule adds one line here and its explanation in the activity's doc, not a new file.

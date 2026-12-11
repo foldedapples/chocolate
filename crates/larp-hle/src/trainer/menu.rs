@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
+use larp_gpu::overlay::{self, Tone, side};
 
 use super::actions::{Actions, Facts, Mark, Outcome, Session};
 use super::engine::{self, Field, Live, World};
@@ -37,23 +37,28 @@ const REFRESH: Duration = Duration::from_millis(250);
 /// The game is looked at this often for the actions under way.
 const POLL: Duration = Duration::from_millis(100);
 
-const COLUMNS: u16 = 46;
-const VISIBLE: usize = 17;
-/// The longest value shown on a row.
-const MOST_VALUE: usize = 18;
+/// The most rows of a page in view: the list scrolls past that.
+const VISIBLE: usize = 18;
+/// Rows kept in view past the cursor while the list scrolls.
+const AHEAD: usize = 2;
 /// The most typed into a row.
 const MOST_TYPED: usize = 24;
 
-/// The menu's name over Chocolate's banner.
-const CREAM: [u8; 3] = [255, 238, 214];
+/// The header's name and the footer's words.
+const TITLE: &str = "CHOCOLATE MENU";
+const FOOTER: &str = "OFFLINE \u{2022} STORY MODE";
 const GOLD: [u8; 3] = [244, 196, 128];
 const ON: [u8; 3] = [98, 214, 120];
 const OFF: [u8; 3] = [226, 88, 80];
 const AMBER: [u8; 3] = [236, 176, 96];
-const UNUSABLE: [u8; 3] = [112, 96, 84];
-/// Text on the selection bar: dark, on its bright cyan.
-const ON_BAR: [u8; 3] = [18, 10, 6];
+const UNUSABLE: [u8; 3] = [132, 116, 102];
+/// A value at a row's right, and the line of help under the list.
+const VALUE: [u8; 3] = [255, 232, 196];
+const HELP: [u8; 3] = [176, 158, 140];
+/// In the tests' lines: an on/off dot, a row that opens a page.
+#[cfg(test)]
 const DOT: &str = "\u{25CF}";
+#[cfg(test)]
 const OPENS: &str = "\u{25B8}";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,7 +174,7 @@ pub(super) struct Menu {
     /// What the last press, or the game's answer to it, came to.
     note: Option<Outcome>,
     edit: Option<Edit>,
-    drawn: Option<(Panel, Instant)>,
+    drawn: Option<(side::Menu, Instant)>,
     /// What the stepping rows of the pages over the game are at.
     local: engine::Local,
     /// The actions awaiting the game's answer.
@@ -594,11 +599,7 @@ fn act_on(s: &mut State, act: u32) {
         };
         let place = s.menu.place(page);
         place.1 = to;
-        if to < place.2 {
-            place.2 = to;
-        } else if to >= place.2 + VISIBLE {
-            place.2 = to + 1 - VISIBLE;
-        }
+        place.2 = scrolled(place.2, to, n);
         // What the last press came to is read until the next one.
         s.menu.note = None;
         return;
@@ -703,33 +704,6 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
     }
 }
 
-fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
-    Span { column, text: text.into(), tone }
-}
-
-fn row(band: Band, spans: Vec<Span>) -> Row {
-    Row { band, spans }
-}
-
-/// Words of `text` in lines of at most `width` characters.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split_whitespace() {
-        let line = lines.last_mut().expect("one line at least");
-        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
-            lines.push(word.to_owned());
-        } else {
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-    }
-    lines
-}
-
-/// The lines under the list: what a press came to, or what the row is.
-const ABOUT_LINES: usize = 3;
 const SHORTCUT_ABOUT: &str = "Alone, each reaches the game 0.06 s late. Not LS + RS (the game's Focus), nor View + Menu (F10).";
 
 /// The shortcut's two buttons by a pad's names, whether it is on or off.
@@ -737,141 +711,117 @@ fn shortcut_or(p: &prefs::Prefs, playstation: bool) -> String {
     format!("{} + {}", prefs::button_name(p.first, playstation), prefs::button_name(p.second, playstation))
 }
 
-/// How the menu is used with the device in hand.
+/// How the menu is used with the device in hand (moving is the d-pad,
+/// the left stick or the arrows on each).
 fn hints(prompts: Prompts) -> &'static str {
     match prompts {
-        Prompts::Keyboard => "Arrows Move  Enter Select  Esc Back  PgUp/Dn",
-        Prompts::Xbox => "D-pad/LS Move  A Select  B Back  LB/RB Page",
-        Prompts::PlayStation => "D-pad/LS Move  \u{2715} Select  \u{25CB} Back  L1/R1 Page",
+        Prompts::Keyboard => "Enter Select  Esc Back  PgUp/Dn Page",
+        Prompts::Xbox => "A Select  B Back  LB/RB Page",
+        Prompts::PlayStation => "\u{2715} Select  \u{25CB} Back  L1/R1 Page",
     }
 }
 
-/// The panel for the menu as it stands.
-fn panel(s: &mut State) -> Panel {
+/// The first row in view once the cursor is at `at` of `n` rows, having
+/// been at `top`: the list moves a row at a time, and keeps [`AHEAD`]
+/// rows in view past the cursor until the list's own ends.
+fn scrolled(top: usize, at: usize, n: usize) -> usize {
+    let last_top = n.saturating_sub(VISIBLE);
+    let top = if at < top + AHEAD {
+        at.saturating_sub(AHEAD)
+    } else if at + AHEAD >= top + VISIBLE {
+        at + AHEAD + 1 - VISIBLE
+    } else {
+        top
+    };
+    top.min(last_top)
+}
+
+/// A value's colour.
+fn tint(tone: Tone) -> [u8; 3] {
+    match tone {
+        Tone::Rgb(rgb) => rgb,
+        Tone::Dim => UNUSABLE,
+        Tone::Fixed | Tone::Later => AMBER,
+        Tone::Now => ON,
+        Tone::Heading | Tone::Text | Tone::Value => VALUE,
+    }
+}
+
+/// The menu as it stands, for the renderer: the page's rows in view,
+/// from the menu's own rows and what the game reads now.
+fn panel(s: &mut State) -> side::Menu {
     let f = s.menu.world.facts();
     let page = s.menu.page();
     let list = items(s, &f);
     let (_, cursor, top) = *s.menu.place(page);
     let at = cursor.min(list.len().saturating_sub(1));
-    let top = if at < top { at } else if at >= top + VISIBLE { at + 1 - VISIBLE } else { top };
-    let mut rows = vec![banner_row(s), title_row(page, &f)];
-    for slot in 0..list.len().clamp(1, VISIBLE) {
-        let Some(it) = list.get(top + slot) else {
-            rows.push(row(Band::Lined, Vec::new()));
-            continue;
-        };
-        let selected = top + slot == at;
-        let label_tone = if selected { Tone::Rgb(ON_BAR) } else if it.dim { Tone::Rgb(UNUSABLE) } else { Tone::Text };
-        let value_tone = if selected { Tone::Rgb(ON_BAR) } else { Tone::Value };
-        let mut spans = vec![span(1, it.label.clone(), label_tone)];
+    let top = scrolled(top, at, list.len());
+    let mut rows = Vec::new();
+    for (index, it) in list.iter().enumerate().skip(top).take(VISIBLE) {
         // A value is typed on the row the cursor is on, which stays there.
-        let editing = s.menu.edit.as_ref().filter(|_| selected);
-        let right = |text: &str| COLUMNS.saturating_sub(text.chars().count() as u16 + 1);
-        // A value leaves the label room: a long one is cut.
-        let fit = |t: &str| {
-            if t.chars().count() > MOST_VALUE { t.chars().take(MOST_VALUE - 1).collect::<String>() + "~" } else { t.to_owned() }
+        let editing = s.menu.edit.as_ref().filter(|_| index == at);
+        let (value, mark, colour) = match (&it.show, editing) {
+            (_, Some(e)) => (format!("[{}_]", e.text), side::Mark::None, VALUE),
+            (Show::Nothing, None) => (String::new(), side::Mark::None, VALUE),
+            (Show::Dot { on, usable }, None) => (String::new(), side::Mark::Dot(if !usable { UNUSABLE } else if *on { ON } else { OFF }), VALUE),
+            (Show::Text(t, tone), None) => (t.clone(), side::Mark::None, tint(*tone)),
+            (Show::Choice(t), None) => (t.clone(), side::Mark::None, VALUE),
+            (Show::Entry(t), None) => (format!("[{t}]"), side::Mark::None, VALUE),
+            // Only a row that opens a page has a chevron.
+            (Show::Opens(t), None) => (t.clone(), side::Mark::Chevron, UNUSABLE),
         };
-        match (&it.show, editing) {
-            (_, Some(e)) => {
-                let t = format!("[{}_]", e.text);
-                spans.push(span(right(&t), t, value_tone));
-            }
-            (Show::Nothing, None) => {}
-            (Show::Dot { on, usable }, None) => {
-                let colour = if !usable { UNUSABLE } else if *on { ON } else { OFF };
-                spans.push(span(COLUMNS - 2, DOT, Tone::Rgb(colour)));
-            }
-            (Show::Text(t, tone), None) => {
-                let t = fit(t);
-                spans.push(span(right(&t), t, if selected { Tone::Rgb(ON_BAR) } else { *tone }));
-            }
-            (Show::Choice(t), None) => {
-                let t = if selected { format!("< {} >", fit(t)) } else { fit(t) };
-                spans.push(span(right(&t), t, value_tone));
-            }
-            (Show::Entry(t), None) => {
-                let t = format!("[{}]", fit(t));
-                spans.push(span(right(&t), t, value_tone));
-            }
-            (Show::Opens(t), None) => {
-                let t = if t.is_empty() { OPENS.to_owned() } else { format!("{t} {OPENS}") };
-                spans.push(span(right(&t), t, if selected { Tone::Rgb(ON_BAR) } else { Tone::Dim }));
-            }
-        }
-        // The label stops short of the value.
-        let room = spans.get(1).map_or(COLUMNS - 1, |value| value.column).saturating_sub(2) as usize;
-        if spans[0].text.chars().count() > room {
-            spans[0].text = spans[0].text.chars().take(room.saturating_sub(1)).collect::<String>() + "~";
-        }
-        rows.push(row(if selected { Band::Selected } else { Band::Lined }, spans));
+        rows.push(side::Item { label: it.label.clone(), value, tint: colour, mark, dim: it.dim });
     }
-    rows.push(row(Band::Rule, Vec::new()));
-    let about = match (&s.menu.note, &s.menu.edit) {
+    // One line under the list: how to type, what the last press came to,
+    // or what the row is. The panel's size does not change with it.
+    let info = match (&s.menu.note, &s.menu.edit) {
         (_, Some(e)) => (
             match e.field {
-                Field::Amount => "Type the dollars; Backspace erases; Enter sets; Esc cancels.".to_owned(),
-                Field::Search | Field::ActorSearch | Field::WeaponSearch => "Type part of a name; Backspace erases; Enter searches; Esc cancels.".to_owned(),
+                Field::Amount => "Type the dollars; Enter sets; Esc cancels.".to_owned(),
+                Field::Search | Field::ActorSearch | Field::WeaponSearch => "Type part of a name; Enter searches; Esc cancels.".to_owned(),
             },
-            Tone::Dim,
+            HELP,
         ),
-        (Some(note), None) => (
-            note.text.clone(),
-            Tone::Rgb(match note.mark {
-                Mark::Confirmed => ON,
-                Mark::Failed => OFF,
-                Mark::Unavailable => AMBER,
-                Mark::Working => GOLD,
-            }),
-        ),
-        (None, None) => (list.get(at).map(|i| i.about.clone()).unwrap_or_default(), Tone::Dim),
+        (Some(note), None) => (note.text.clone(), mark_colour(note.mark)),
+        (None, None) => (list.get(at).map(|i| i.about.clone()).unwrap_or_default(), HELP),
     };
-    let mut lines = wrap(&about.0, (COLUMNS - 2) as usize);
-    lines.resize(lines.len().max(ABOUT_LINES), String::new());
-    for line in lines.into_iter().take(ABOUT_LINES) {
-        rows.push(row(Band::Plain, vec![span(1, line, about.1)]));
-    }
-    rows.push(row(Band::Plain, vec![span(1, hints(s.menu.prompts), Tone::Dim)]));
-    rows.push(row(Band::Rule, Vec::new()));
-    let count = format!("{}/{}", at + 1, list.len());
-    rows.push(row(
-        Band::Plain,
-        {
-            let mut spans = vec![span(1, format!("Ver {VERSION}"), Tone::Dim), span(11, "Offline", Tone::Text)];
-            // What became of the action last pressed.
-            if let (Some(note), None) = (&s.menu.note, &s.menu.edit) {
-                let (word, colour) = match note.mark {
-                    Mark::Working => ("QUEUED", GOLD),
-                    Mark::Confirmed => ("APPLIED", ON),
-                    Mark::Unavailable => ("UNAVAILABLE", AMBER),
-                    Mark::Failed => ("FAILED", OFF),
-                };
-                spans.push(span(20, word, Tone::Rgb(colour)));
+    // The footer's word: what became of the action last pressed, or what
+    // the session waits on.
+    let status = match (&s.menu.note, &s.menu.edit, &f.session) {
+        (Some(note), None, _) => Some((
+            match note.mark {
+                Mark::Working => "QUEUED",
+                Mark::Confirmed => "APPLIED",
+                Mark::Unavailable => "UNAVAILABLE",
+                Mark::Failed => "FAILED",
             }
-            spans.push(span(COLUMNS.saturating_sub(count.len() as u16 + 1), count, Tone::Text));
-            spans
-        },
-    ));
-    Panel { columns: COLUMNS, rows }
-}
-
-/// The page's name, and on the right where the session is: a green LIVE
-/// once the engine is attached with the player in the world, a word for
-/// what it waits on before.
-fn title_row(page: Page, f: &Facts) -> Row {
-    let (badge, tone) = match &f.session {
-        Session::Ready => (format!("{DOT} LIVE"), Tone::Rgb(ON)),
-        other => (other.word().to_owned(), Tone::Dim),
+            .to_owned(),
+            mark_colour(note.mark),
+        )),
+        (_, _, Session::Ready) => None,
+        (_, _, other) => Some((other.word().to_uppercase(), AMBER)),
     };
-    let title: String = page.title().chars().take(COLUMNS as usize - 14).collect();
-    row(Band::Title, vec![span(1, title, Tone::Heading), span(COLUMNS - 1 - badge.chars().count() as u16, badge, tone)])
+    side::Menu {
+        title: TITLE.into(),
+        banner: s.banner.clone(),
+        page: page.title().to_owned(),
+        hints: hints(s.menu.prompts).to_owned(),
+        rows,
+        selected: at - top,
+        info,
+        footer: FOOTER.into(),
+        status,
+        count: format!("{:02}/{:02}", at + 1, list.len()),
+    }
 }
 
-/// The picture at the top: the player's alone, or Chocolate's (the
-/// chocolate bar) with the menu's name over it.
-fn banner_row(s: &State) -> Row {
-    let height = overlay::image_height(COLUMNS, &s.banner);
-    let spans = if s.own_banner { Vec::new() } else { vec![span(1, "Chocolate Menu", Tone::Rgb(CREAM))] };
-    row(Band::Image { image: s.banner.clone(), height }, spans)
+fn mark_colour(mark: Mark) -> [u8; 3] {
+    match mark {
+        Mark::Confirmed => ON,
+        Mark::Failed => OFF,
+        Mark::Unavailable => AMBER,
+        Mark::Working => GOLD,
+    }
 }
 
 /// The Mods page: what loaded, what did not, and where mods go.
@@ -913,7 +863,7 @@ fn runtime_items() -> Vec<Item> {
                 "Unsupported" => Tone::Rgb(UNUSABLE),
                 _ => Tone::Later,
             };
-            let state = if l.loaded { format!("{} {DOT}", l.state) } else { l.state.to_owned() };
+            let state = if l.loaded { format!("{} \u{2022}", l.state) } else { l.state.to_owned() };
             let about = if l.installable { format!("{} A/Enter: install or repair it.", l.about) } else { l.about };
             let id = if l.installable { Id::Runtime(l.id) } else { Id::Info };
             Item { dim: l.state == "Unsupported", ..item(l.label, Show::Text(state, tone), id, about) }
@@ -943,7 +893,7 @@ fn draw(s: &mut State) {
         }
         return;
     }
-    overlay::show_at_side(p.clone(), s.prefs.right);
+    side::show(p.clone(), s.prefs.right);
     s.menu.drawn = Some((p, Instant::now()));
 }
 
@@ -1012,8 +962,29 @@ mod tests {
         (s, game)
     }
 
-    fn texts(p: &Panel) -> Vec<String> {
-        p.rows.iter().map(|r| r.spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join("|")).collect()
+    /// The menu's words as drawn: the header's name, the page's, a line
+    /// per row (label, value, a dot or a chevron), the line of help, the
+    /// footer (its words, the word for the last action, the count).
+    fn texts(p: &side::Menu) -> Vec<String> {
+        let mut out = vec![p.title.clone(), p.page.clone()];
+        for row in &p.rows {
+            let mut parts = vec![row.label.clone()];
+            if !row.value.is_empty() {
+                parts.push(row.value.clone());
+            }
+            match row.mark {
+                side::Mark::None => {}
+                side::Mark::Chevron => parts.push(OPENS.into()),
+                side::Mark::Dot(_) => parts.push(DOT.into()),
+            }
+            out.push(parts.join("|"));
+        }
+        out.push(p.info.0.clone());
+        let mut foot = vec![p.footer.clone()];
+        foot.extend(p.status.iter().map(|s| s.0.clone()));
+        foot.push(p.count.clone());
+        out.push(foot.join("|"));
+        out
     }
 
     /// The game runs until the actions under way are answered.
@@ -1043,16 +1014,15 @@ mod tests {
         let (mut s, _game) = test_state();
         let p = panel(&mut s);
         let t = texts(&p);
-        assert_eq!(t[0], "Chocolate Menu");
-        // Chocolate's banner, with the name over it.
-        assert!(matches!(&p.rows[0].band, Band::Image { image, .. } if image.width == 552));
-        assert_eq!(t[1], format!("Home|{DOT} LIVE"));
+        assert_eq!(t[0], "CHOCOLATE MENU");
+        assert_eq!(p.banner, None, "the menu's own flat header, unless the player gave a picture");
+        assert_eq!(t[1], format!("Home"));
         assert_eq!(
             t[2..19],
             [
-                "Add to BuckMe Bank|< +$100,000 >",
+                "Add to BuckMe Bank|+$100,000",
                 "Change Outfit|Casual",
-                &format!("Play As|Lucia {OPENS}"),
+                &format!("Play As|Lucia|{OPENS}"),
                 "Spawn & Enter|Bravado Coupe",
                 "Duplicate & Enter|on foot",
                 "Clear Wanted Level|-",
@@ -1064,20 +1034,21 @@ mod tests {
                 &format!("Teleport|{OPENS}"),
                 &format!("World & Weather|{OPENS}"),
                 &format!("Glitches & Fun|{OPENS}"),
-                &format!("Favorites|0 {OPENS}"),
+                &format!("Favorites|0|{OPENS}"),
                 "All Toggles Off|none on",
                 &format!("Settings|{OPENS}"),
             ]
         );
-        assert_eq!(p.rows[2].band, Band::Selected);
-        assert!(p.rows[3..19].iter().all(|r| r.band == Band::Lined), "a hairline under each row");
-        assert_eq!(t.last().unwrap(), &format!("Ver {VERSION}|Offline|1/17"));
-        // The bar's text is dark on its cyan; the other rows' is the cream.
-        assert_eq!(p.rows[2].spans[0].tone, Tone::Rgb(ON_BAR));
-        assert_eq!(p.rows[3].spans[0].tone, Tone::Text);
+        assert_eq!((p.selected, p.rows.len()), (0, 17));
+        // A chevron only on rows that open a page; no dots here.
+        let opens: Vec<&str> = p.rows.iter().filter(|r| r.mark == side::Mark::Chevron).map(|r| r.label.as_str()).collect();
+        assert_eq!(opens.len(), 11, "{opens:?}");
+        assert!(p.rows.iter().all(|r| r.mark != side::Mark::Chevron || !["Add to BuckMe Bank", "Change Outfit", "Spawn & Enter", "Duplicate & Enter", "Clear Wanted Level", "All Toggles Off"].contains(&r.label.as_str())));
+        assert_eq!(p.hints, "Enter Select  Esc Back  PgUp/Dn Page");
+        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|01/17"));
         let f = s.menu.world.facts();
-        assert_eq!(items(&s, &f).len(), VISIBLE, "the first page is shown whole");
-        // Every span fits the panel, on every page there is.
+        assert!(items(&s, &f).len() <= VISIBLE, "the first page is shown whole");
+        // On every page there is: at most VISIBLE rows, the cursor among them.
         let mut pages = vec![Page::Main, Page::Settings, Page::Mods, Page::Runtimes];
         pages.extend(
             [Live::Player, Live::Money, Live::Wardrobe, Live::Outfits, Live::Looks, Live::Vehicle, Live::VehicleClasses, Live::Vehicles(1), Live::VehicleSearch]
@@ -1089,14 +1060,43 @@ mod tests {
         for page in pages {
             s.menu.stack = vec![page];
             let p = panel(&mut s);
-            assert_eq!(p.columns, COLUMNS);
-            for r in &p.rows {
-                for sp in &r.spans {
-                    let wide = if matches!(r.band, Band::Image { .. }) { 2 } else { 1 };
-                    assert!(sp.column as usize + sp.text.chars().count() * wide <= COLUMNS as usize, "{page:?}: {sp:?}");
-                }
+            assert!(!p.rows.is_empty() && p.rows.len() <= VISIBLE && p.selected < p.rows.len(), "{page:?}");
+            assert_eq!(p.page, page.title());
+        }
+    }
+
+    #[test]
+    fn the_list_scrolls_a_row_at_a_time_and_keeps_the_cursor_in_view() {
+        // A list that fits does not scroll.
+        for at in 0..VISIBLE {
+            assert_eq!(scrolled(0, at, VISIBLE), 0);
+        }
+        // Thirty rows, down from the top: nothing moves until the cursor
+        // is AHEAD rows from the last in view, then one row per press.
+        let n = 30;
+        let mut top = 0;
+        for at in 0..n {
+            let next = scrolled(top, at, n);
+            assert!(next == top || next == top + 1, "at {at}: {top} to {next}");
+            top = next;
+            assert!((top..top + VISIBLE).contains(&at));
+            if at + AHEAD < n {
+                assert!(at + AHEAD < top + VISIBLE, "rows ahead of the cursor stay in view");
             }
         }
+        assert_eq!(top, n - VISIBLE, "the last rows fill the panel");
+        // And back up the same way.
+        for at in (0..n).rev() {
+            let next = scrolled(top, at, n);
+            assert!(next == top || next + 1 == top);
+            top = next;
+            assert!((top..top + VISIBLE).contains(&at));
+        }
+        assert_eq!(top, 0);
+        // Wrapping from the first row to the last, and a page at a time.
+        assert_eq!(scrolled(0, n - 1, n), n - VISIBLE);
+        assert_eq!(scrolled(n - VISIBLE, 0, n), 0);
+        assert_eq!(scrolled(0, VISIBLE, n), AHEAD + 1);
     }
 
     #[test]
@@ -1124,12 +1124,12 @@ mod tests {
         press(&mut s, CONFIRM);
         assert_eq!(note(&s), (Mark::Working, "Boxer Dog: loading the model..."));
         let t = texts(&panel(&mut s));
-        assert_eq!(t.last().unwrap(), &format!("Ver {VERSION}|Offline|QUEUED|3/14"));
+        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|QUEUED|03/14"));
         settle(&mut s, &game);
         assert_eq!(note(&s).0, Mark::Confirmed);
         let t = texts(&panel(&mut s));
         assert_eq!(t[2], "Playing As|Boxer Dog");
-        assert_eq!(t.last().unwrap(), &format!("Ver {VERSION}|Offline|APPLIED|3/14"));
+        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|APPLIED|03/14"));
         s.menu.place(Page::Live(Live::PlayAs)).1 = 1;
         press(&mut s, CONFIRM);
         settle(&mut s, &game);
@@ -1182,7 +1182,8 @@ mod tests {
         game.stage().game.facts.session = Session::Loading;
         s.menu.open = true;
         let t = texts(&panel(&mut s));
-        assert_eq!(t[1], "Home|standby");
+        assert_eq!(t[1], "Home");
+        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|STANDBY|01/17"), "the footer says what the session waits on");
         // Every action of the first page (the third row opens a page).
         for row in [0, 1, 3, 4, 5] {
             s.menu.place(Page::Main).1 = row;
@@ -1198,7 +1199,9 @@ mod tests {
         press(&mut s, CONFIRM);
         assert_eq!(note(&s), (Mark::Unavailable, "Unavailable: no verified bindings for this game build (title image not recognised)."));
         let t = texts(&panel(&mut s));
-        assert_eq!(t[1], "Player & Movement|no bindings");
+        assert_eq!(t[1], "Player & Movement");
+        s.menu.note = None;
+        assert!(texts(&panel(&mut s)).last().unwrap().contains("|NO BINDINGS|"));
         assert!(game.stage().game.sent.is_empty());
     }
 
@@ -1223,14 +1226,14 @@ mod tests {
         press(&mut s, CONFIRM);
         assert_eq!(s.menu.page(), Page::Live(Live::Player));
         let t = texts(&panel(&mut s));
-        assert_eq!(t[1], format!("Player & Movement|{DOT} LIVE"));
+        assert_eq!(t[1], format!("Player & Movement"));
         assert_eq!(t[2], "Heal");
         assert!(t.contains(&format!("God Mode|{DOT}")), "{t:?}");
-        // More rows than are shown: the list scrolls with the cursor.
+        // A page down goes to the last row; the list is all in view.
         press(&mut s, NEXT);
         press(&mut s, NEXT);
         let (_, cursor, top) = *s.menu.place(Page::Live(Live::Player));
-        assert_eq!((cursor, top), (17, 1));
+        assert_eq!((cursor, top), (17, 0));
         let t = texts(&panel(&mut s));
         assert!(t.last().unwrap().ends_with("|18/18"), "{t:?}");
         press(&mut s, BACK);
@@ -1360,8 +1363,10 @@ mod tests {
         poll(&mut s, &[], &mut two, Prompts::PlayStation, t + ms(408));
         assert_eq!(s.menu.place(Page::Main).1, 1);
         // The names are a PlayStation pad's.
-        let t_rows = texts(&panel(&mut s));
-        assert!(t_rows.iter().any(|r| r == "D-pad/LS Move  \u{2715} Select  \u{25CB} Back  L1/R1 Page"), "{t_rows:?}");
+        assert_eq!(panel(&mut s).hints, "\u{2715} Select  \u{25CB} Back  L1/R1 Page");
+        s.menu.prompts = Prompts::Xbox;
+        assert_eq!(panel(&mut s).hints, "A Select  B Back  LB/RB Page");
+        s.menu.prompts = Prompts::PlayStation;
         // A pad that goes and comes back while open: still at rest, still open.
         let mut gone = [None; PADS];
         poll(&mut s, &[], &mut gone, Prompts::PlayStation, t + ms(500));
@@ -1536,42 +1541,17 @@ mod tests {
     }
 
     #[test]
-    fn every_rows_help_fits_under_the_list() {
+    fn long_text_is_left_whole_for_the_renderer_to_cut() {
         let (mut s, game) = test_state();
-        {
-            let mut g = game.stage();
-            g.game.facts.bank = 2_000_000_000;
-            g.game.facts.pocket = 2_000_000_000;
-        }
-        let mut pages = vec![Page::Main, Page::Settings];
-        pages.extend(Live::PAGES.map(Page::Live));
-        pages.extend([Live::Money, Live::Outfits, Live::VehicleClasses, Live::VehicleSearch, Live::Favorites, Live::Engine].map(Page::Live));
-        pages.extend([Live::PlayAs, Live::Actors(3), Live::Actor(0xD06), Live::Actor(0xCA1), Live::Builds, Live::WeaponSearch, Live::Character].map(Page::Live));
-        let mut long = Vec::new();
-        for page in pages {
-            s.menu.stack = if page == Page::Main { Vec::new() } else { vec![page] };
-            let f = s.menu.world.facts();
-            for it in items(&s, &f) {
-                let lines = wrap(&it.about, (COLUMNS - 2) as usize);
-                if lines.len() > ABOUT_LINES {
-                    long.push(format!("{page:?} {}: {lines:?}", it.label));
-                }
-            }
-        }
-        assert!(long.is_empty(), "{long:#?}");
-    }
-
-    #[test]
-    fn long_text_is_cut_to_the_panel() {
-        let (mut s, game) = test_state();
-        game.stage().vehicles[0].name = "An Extraordinarily Long Vehicle Name That Goes On".into();
+        let long = "An Extraordinarily Long Vehicle Name That Goes On";
+        game.stage().vehicles[0].name = long.into();
         s.prefs.vehicle = None;
-        let t = texts(&panel(&mut s));
-        assert_eq!(t[5], "Spawn & Enter|An Extraordinaril~");
-        s.menu.stack = vec![Page::Live(Live::Vehicles(1))];
         let p = panel(&mut s);
-        assert!(p.rows[2].spans[0].text.chars().count() <= COLUMNS as usize - 1);
-        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(texts(&p)[5], format!("Spawn & Enter|{long}"));
+        // Drawn, it stays inside the panel: the edge's column is the edge.
+        let (w, h, pixels) = side::paint(&p, 1920, 1080);
+        assert_eq!((w, h), side::size(p.rows.len(), (1920, 1080)));
+        assert!((0..h).all(|y| pixels[(y * w + w - 1) as usize] == pixels[(w - 1) as usize]));
     }
 
     /// Writes the pages' pictures as raw RGBA, for the docs
@@ -1603,7 +1583,7 @@ mod tests {
             g.vehicles.extend([v("Grotti Spyder", "Sports", 0xD0), v("Karin Sedan", "Sedans", 0xD1), v("Pegassi Moto", "Bikes", 0xD2), v("Shitzu Jetski", "Boats", 0xD3)]);
         }
         s.menu.open = true;
-        let mut shots: Vec<(&str, Panel)> = vec![("home", panel(&mut s))];
+        let mut shots: Vec<(&str, side::Menu)> = vec![("home", panel(&mut s))];
         press(&mut s, CONFIRM);
         settle(&mut s, &game);
         shots.push(("deposit", panel(&mut s)));
@@ -1625,14 +1605,18 @@ mod tests {
         s.menu.stack.clear();
         press(&mut s, CONFIRM);
         shots.push(("standby", panel(&mut s)));
-        for (name, panel) in shots {
-            for (suffix, scale) in [("", 1.0f32), ("@0.75", 0.75), ("@1.5", 1.5), ("@2", 2.0)] {
-                let (w, h, rgba) = overlay::preview(&panel, scale);
-                let mut bytes = Vec::with_capacity(rgba.len() * 4 + 8);
-                bytes.extend(w.to_le_bytes());
-                bytes.extend(h.to_le_bytes());
+        // Each as the game's renderer draws it for an output, with where
+        // it stands there: width, height, x, y, then the pixels.
+        for (name, menu) in shots {
+            for output in [(1920u32, 1080u32), (2560, 1440), (3840, 2160), (3440, 1440)] {
+                let (w, h, rgba) = side::paint(&menu, output.0, output.1);
+                let (x, y) = side::place((w, h), output, true).expect("it fits");
+                let mut bytes = Vec::with_capacity(rgba.len() * 4 + 16);
+                for v in [w, h, x, y] {
+                    bytes.extend(v.to_le_bytes());
+                }
                 bytes.extend(rgba.iter().flatten());
-                std::fs::write(std::path::Path::new(&dir).join(format!("{name}{suffix}.rgba")), bytes).unwrap();
+                std::fs::write(std::path::Path::new(&dir).join(format!("{name}@{}x{}.rgba", output.0, output.1)), bytes).unwrap();
             }
         }
     }

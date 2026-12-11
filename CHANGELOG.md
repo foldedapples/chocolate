@@ -1,3 +1,12 @@
+# Changelog
+
+What changed for players, newest first. Each published release is a tag `v0.1.0-alpha.N` with a
+Windows FULL zip on the [Releases page](https://github.com/foldedapples/chocolate/releases). The
+section for a version is that release's notes; `docs/agents/releasing.md` says how one is made.
+Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
+
+## v0.1.0-alpha.6
+
 **Experimental.** Chocolate is now built on **LarpCity** (v1.3.1-rc.4 plus its `main` up to `c3a4c820`), with speed changes re-ported from **VODKA v0.5.4** and **Darner**. v0.1.0-alpha.5 was never published as a release, so these notes cover everything since v0.1.0-alpha.4. Alpha.4 and earlier were built on stock CNF with about 50 changes and ran at 1–8 fps on 8 GB cards.
 
 ### What's new
@@ -16,7 +25,7 @@
 - **Runtime installer.** `runtimes.cmd` (and F11, Runtimes; `chocolate.exe runtimes`) shows DLSS, FSR, Streamline, the Direct3D 12 runtime and SDL3 as installed, missing, version mismatch or unsupported, and downloads them from their publishers with every file's SHA-256 checked before it is put in place. See `docs/RUNTIMES.md`.
 
 **Chocolate Menu 0.6** (F11, or View + RS on a pad: Create + R3 on a DualSense)
-- **A new built-in menu** for offline story mode, in the style of the classic console mod menus: a compact, see-through dark-chocolate side panel with cream text, tight rows, a bright cyan selection bar, values and green/red dots at the right, and a footer with `QUEUED`, `APPLIED` or `UNAVAILABLE` for the last action. Sized by the picture's height, so it reads the same at 1080p, 1440p, 4K and ultrawide. Holding a direction scrolls; each page remembers its row.
+- **A new built-in menu** for offline story mode, in the style of the classic console mod menus: a narrow, square, see-through cocoa panel in the upper right (425 pixels wide at 1080p, 15 from the side, 115 from the top). A short flat header with **CHOCOLATE MENU** and a small chocolate bar, an amber rule, the page's name, then one list of single-line rows 24 pixels high: label at the left; value, on/off dot or submenu chevron in one column at the right; one full-width cyan bar with dark text on the selected row. Up to 18 rows show at once; the list moves a row at a time and keeps the selected row in view. One line of help under the list, and a footer with `OFFLINE • STORY MODE`, the last action's `QUEUED`, `APPLIED` or `UNAVAILABLE`, and the selection count (`03/17`). Sized by the picture's height, so it takes the same share of the screen at 1080p, 1440p, 4K and ultrawide. Holding a direction scrolls; each page remembers its row.
 - **Pads:** a two-button shortcut (View + RS by default, rebindable, or off) opens and closes the menu; the game sees neither button when they are pressed together, and either one alone keeps its use, 0.06 s late. While the menu is open the game reads every pad at rest (buttons, sticks, triggers, touchpad); after it closes, what is still held stays at rest until let go. Prompts name the pad in hand: A / B / LB / RB, or ✕ / ○ / L1 / R1.
 - **One press on the first page:** Add to BuckMe Bank (preset or custom amount; the balance is read back), Change Outfit, Play As, Spawn & Enter, Duplicate & Enter, Clear Wanted Level.
 - **Play As:** a searchable browser of the running game's own actors (Story Characters, Civilians, Law Enforcement, Animals, Favorites, Recently Used), by display or model name. Play As changes your model; Spawn Nearby makes a separate actor. Play as a Dog, Random Civilian, Random Animal, and Restore Original Character, which is kept through any number of swaps. Swaps last for the session.
@@ -24,7 +33,7 @@
 - **Checked actions.** Changes run on the game's own thread, only in a story-mode session the menu has checked (verified bindings for build 1.0.2.1, player in the world, game not loading). Otherwise a row says `unavailable` and nothing is changed; rows whose binding is not in the running build are left out. `APPLIED` is shown only when the game's state says so.
 - Runs on M0 Mod Menu's trainer engine (Moiz Chouhan, GPL-3.0-or-later), built in. `LARP_NO_MENU_ENGINE=1` turns it off.
 - **Removed:** the `cheats.toml` placeholder pages, the memory tools and the cash finder. There is no cheat file to fill in any more.
-- A banner picture at the top: Chocolate's own melting chocolate bar, or your own `chocolate-menu-banner.png` beside `settings.ini` (about 552×120, 8-bit PNG, not interlaced).
+- Your own header picture: `chocolate-menu-banner.png` beside `settings.ini` (425×62 or a multiple, 8-bit PNG, not interlaced) takes the place of the built-in header.
 - **Mods page:** each `.dll`/`.asi` mod, marked as loaded, failed (with the Windows error number) or left to its plugin host, and the folder to put mods in.
 
 **Saves**
@@ -40,18 +49,42 @@
 - The window title shows `Chocolate <version>` (`Chocolate dev` for a build of your own, including AmericasLauncher's).
 
 ### Tested
-- GitHub CI on the tagged commit: the workspace's tests on Windows (Chocolate Menu's included), the Linux and Wine tests, and the hygiene checks passed.
+- On GitHub, on the tagged commit: the workspace's tests on Windows (Chocolate Menu's included) before the zip is built, and the Linux, Wine and hygiene checks.
+- Chocolate Menu's pictures in `docs/images/chocolate-menu/` are drawn by the game's own menu renderer from the menu's own pages, without the game running.
 - Windows type-check of the whole workspace and its tests, and the menu's navigation, actions (against a stand-in for the game), settings file, picture reader and saves tested on their own.
 - Played by the maintainer through AmericasLauncher on an RTX 3060 8 GB, on an earlier commit (before auto-optimize): 16–19 fps (up from 7), card at 98%, so the graphics card is the limit there.
 
 ### Not verified yet
-- The 60 fps cap, the save import and the unlimited frame rate, the runtime installer on Windows and Chocolate Menu 0.6 (every one of its actions, Play As and the animal swap included) have not been run in the game yet: `docs/CHOCOLATE-MENU.md` has the in-game checklist.
+- **Nothing in this release has been run in the game or with a real pad yet.** The 60 fps cap, the save import and the unlimited frame rate, the runtime installer on Windows and Chocolate Menu 0.6 (every one of its actions, Play As, the animal swap and the pad shortcut included) are waiting for that: `docs/CHOCOLATE-MENU.md` has the in-game checklist.
 - Whether the game holds 60 fps on a given card is not known. Report with the F9 performance panel's numbers and the `build` line from the start of the log.
 
 ### Install
 - **AmericasLauncher:** Custom Runner URL `https://github.com/foldedapples/chocolate`, then **Install / Update** (not Launch) to build this version.
 - **From source:** `cargo build --release -p chocolate` → `target\release\chocolate.exe run "<game exe>" --execute`.
-
-No prebuilt zip is attached yet. It is built on Windows with `tools\package\package.ps1` (`docs/RELEASING.md`) and can be added to this release afterwards.
+- **Zip:** download `chocolate-v0.1.0-alpha.6-windows-x64-FULL.zip` from this release, extract it, run `configure.cmd`.
 
 GPL-3.0-or-later. Credits and sources: NOTICE.md. Contains no game files.
+
+## v0.1.0-alpha.5
+
+Never published: no tag, no zip. Its changes are in v0.1.0-alpha.6.
+
+## v0.1.0-alpha.4
+
+Crash and hang fixes from LarpCity and Darner; setup checks the NVIDIA shader heap and the game's
+build; the first Chocolate Menu. Built on stock CNF.
+[Notes](https://github.com/foldedapples/chocolate/releases/tag/v0.1.0-alpha.4)
+
+## v0.1.0-alpha.3
+
+The first zip that can create a Direct3D 12 device (carries the Agility runtime 1.620.2).
+[Notes](https://github.com/foldedapples/chocolate/releases/tag/v0.1.0-alpha.3)
+
+## v0.1.0-alpha.2
+
+Cannot start the game (no `bin\D3D12\`); use a later one.
+[Notes](https://github.com/foldedapples/chocolate/releases/tag/v0.1.0-alpha.2)
+
+## v0.1.0-alpha.1
+
+Tag only; no release was published.

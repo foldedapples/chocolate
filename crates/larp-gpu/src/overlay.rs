@@ -6,9 +6,9 @@
 //! Drawn on the host side, at the output size, after the title's frame is
 //! copied into the swap chain's buffer.
 //!
-//! A panel is opaque, but for the side's (Chocolate Menu's), whose ground
+//! A panel is opaque; the side's (Chocolate Menu's, painted by [`side`])
 //! lets the game show through where the blend pass can be made (`blend`).
-//! It is drawn into pixels on the processor once per change of its
+//! Each is drawn into pixels on the processor once per change of its
 //! content, into an upload buffer of its own, and each present while it
 //! shows copies that buffer into the back buffer (`CopyTextureRegion`), or
 //! blends it over, on either path a picture reaches the swap chain by
@@ -17,9 +17,11 @@
 //! on the recording threads.
 
 mod font;
+mod lettering;
 pub mod perf;
 mod painted;
 pub mod panels;
+pub mod side;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -175,7 +177,7 @@ impl Panel {
 /// A place a panel is drawn at, each with a panel of its own: the middle
 /// of the output (the menu's, [`show`]), its top left corner
 /// ([`show_in_corner`]), the middle of its top ([`show_at_top`]) and a
-/// side ([`show_at_side`]).
+/// side ([`side::show`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Middle = 0,
@@ -278,13 +280,6 @@ pub(crate) fn hide_top() {
     take_away(Place::Top);
 }
 
-/// Shows `panel` at a side of the output (the right, or the left) from
-/// the next present on, in place of the one shown there.
-pub fn show_at_side(panel: Panel, right: bool) {
-    SIDE_RIGHT.store(right, Ordering::Release);
-    put(Place::Side, panel);
-}
-
 /// Shows no panel at the side from the next present on.
 pub fn hide_side() {
     take_away(Place::Side);
@@ -351,22 +346,6 @@ const STEEL: Palette = Palette {
     value: [146, 210, 255],
 };
 
-/// Chocolate Menu's: dark chocolate, a caramel cursor, cream text.
-const COCOA: Palette = Palette {
-    background: [24, 14, 9],
-    border: [112, 70, 40],
-    title: [62, 35, 19],
-    selected: [0, 200, 224],
-    rule: [74, 46, 28],
-    heading: [255, 244, 228],
-    text: [236, 222, 204],
-    dim: [166, 142, 120],
-    value: [244, 196, 128],
-};
-
-/// How solid the side panel's ground is where it is blended over the game.
-const SIDE_GROUND: u8 = 214;
-
 impl Look {
     /// The settings menu's, at a whole scale.
     fn menu(scale: u32) -> Look {
@@ -376,12 +355,6 @@ impl Look {
     /// The corner panel's: closer set, with no line around it.
     fn corner(scale: f32) -> Look {
         Look { scale, margin: 12, row: 22, border: false, palette: &STEEL, ground: 255 }
-    }
-
-    /// The side panel's (Chocolate Menu's): close-set rows in its own
-    /// colours, a line around it, the game showing through its ground.
-    fn side(scale: f32) -> Look {
-        Look { scale, margin: 10, row: 22, border: true, palette: &COCOA, ground: SIDE_GROUND }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -656,16 +629,6 @@ fn raster(panel: &Panel, look: Look) -> Picture {
     }
     let rgba = (!solid.is_empty()).then(|| pixels.iter().zip(&solid).map(|(&[r, g, b], &a)| [r, g, b, a]).collect());
     Picture { width, height, pixels, rgba }
-}
-
-/// `panel` drawn as the side's panel is, at `scale`: its width, its height
-/// and its pixels (RGBA, rows top to bottom; the alpha is how solid each is
-/// over the game). For pictures of a panel made outside the game
-/// (Chocolate Menu's in the docs).
-pub fn preview(panel: &Panel, scale: f32) -> (u32, u32, Vec<[u8; 4]>) {
-    let p = raster(panel, Look::side(scale));
-    let rgba = p.rgba.unwrap_or_else(|| p.pixels.iter().map(|&[r, g, b]| [r, g, b, 255]).collect());
-    (p.width, p.height, rgba)
 }
 
 /// How a back buffer's texel is laid out.
@@ -1222,15 +1185,6 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
-    /// The side panel's scale on an output `back_height` high whose other
-    /// panels are drawn at `corner`: no smaller than keeps its rows the same
-    /// share of the picture as at 1080 lines (0.75 there, 1 at 1440, 1.5 at
-    /// 2160), so it reads the same on a 4K display left at 100%.
-    pub(super) fn side_scale(corner: f32, back_height: u32) -> f32 {
-        let by_height = (back_height as f32 / 1440.0 * 8.0).round() / 8.0;
-        corner.max(by_height).clamp(0.5, 4.0)
-    }
-
     static DRAWN: [Mutex<Option<Drawn>>; 4] = [const { Mutex::new(None) }; 4];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
@@ -1301,7 +1255,7 @@ mod copy {
                     (raster(panel, Look::menu(s)), 0)
                 }
                 Place::Corner | Place::Top | Place::Side => {
-                    let look = if place == Place::Side { Look::side(side_scale(corner_scale(height), height)) } else { Look::corner(corner_scale(height)) };
+                    let look = Look::corner(corner_scale(height));
                     let (w, h) = size(panel, &look);
                     (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(())?;
                     (raster(panel, look), look.px(CORNER_INSET))
@@ -1367,7 +1321,7 @@ mod copy {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), inset),
             Place::Top => ((width - f.Width) / 2, inset),
-            Place::Side => side_at((f.Width, f.Height), (width, height), inset, SIDE_RIGHT.load(std::sync::atomic::Ordering::Acquire))?,
+            Place::Side => super::side::place((f.Width, f.Height), (width, height), SIDE_RIGHT.load(std::sync::atomic::Ordering::Acquire))?,
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
@@ -1386,17 +1340,6 @@ mod copy {
         // the list has run.
         unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
         Some(Held(Arc::clone(slot)))
-    }
-
-    /// Where the side's panel (`size`) stands on an output: `inset` from its
-    /// side (the right one if `right`), a fifth of the way down or the inset
-    /// where that is less; nowhere on an output it does not fit.
-    pub(super) fn side_at(size: (u32, u32), output: (u32, u32), inset: u32, right: bool) -> Option<(u32, u32)> {
-        if size.0 + inset > output.0 || size.1 + inset > output.1 {
-            return None;
-        }
-        let y = ((output.1 - size.1) / 5).max(inset);
-        Some(if right { (output.0 - size.0 - inset, y) } else { (inset, y) })
     }
 
     /// The picture in `d` (a painted one, or the side's panel), blended
@@ -1418,7 +1361,7 @@ mod copy {
         }
         let at = match place {
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), (14 * height).div_ceil(941)),
-            Place::Side => side_at((f.Width, f.Height), (width, height), d.inset, SIDE_RIGHT.load(std::sync::atomic::Ordering::Acquire))?,
+            Place::Side => super::side::place((f.Width, f.Height), (width, height), SIDE_RIGHT.load(std::sync::atomic::Ordering::Acquire))?,
             _ => ((width - f.Width) / 2, (height - f.Height) / 2),
         };
         super::blend::draw(host, list, back, format, (width, height), &slot.resource, f.RowPitch, at, (f.Width, f.Height))
@@ -1440,37 +1383,6 @@ mod tests {
 
     fn columns(row: &Row) -> Vec<u16> {
         row.spans.iter().map(|s| s.column).collect()
-    }
-
-    /// How many of a picture's pixels are exactly `colour`.
-    fn count(pixels: &[[u8; 4]], colour: [u8; 4]) -> usize {
-        pixels.iter().filter(|&&p| p == colour).count()
-    }
-
-    #[test]
-    fn the_side_panel_is_chocolate_glass_with_solid_bands() {
-        let empty = |band| Row { band, spans: Vec::new() };
-        let draw = |rows| super::preview(&Panel { columns: 20, rows }, 1.0);
-        let (w, h, plain) = draw(vec![empty(Band::Plain), empty(Band::Plain)]);
-        assert_eq!(plain.len(), (w * h) as usize);
-        // The ground lets the game through; the border does not.
-        assert_eq!(plain[0], [112, 70, 40, 255]);
-        assert_eq!(plain[(h / 2 * w + w / 2) as usize], [24, 14, 9, super::SIDE_GROUND]);
-        assert_eq!(count(&plain, [0, 200, 224, 255]), 0);
-        assert_eq!(count(&plain, [74, 46, 28, 255]), 0);
-        // The cursor's band and a list row's hairline are solid.
-        let (_, _, chosen) = draw(vec![empty(Band::Selected), empty(Band::Plain)]);
-        assert!(count(&chosen, [0, 200, 224, 255]) > 0);
-        let (w2, h2, lined) = draw(vec![empty(Band::Lined), empty(Band::Plain)]);
-        assert_eq!((w2, h2), (w, h));
-        let hairline = count(&lined, [74, 46, 28, 255]);
-        assert!(hairline > 0 && hairline <= w as usize, "{hairline} of a row {w} wide");
-        // The menu's marks are the font's own, whatever the system's fonts hold.
-        assert!(super::font::own('\u{25CF}') && super::font::own('\u{25B8}') && !super::font::own('\u{4E2D}'));
-        assert_ne!(super::font::glyph('\u{25B8}'), super::font::glyph('\u{4E2D}'));
-        // Text is solid over the glass.
-        let (_, _, text) = draw(vec![row(&[(1, "Chocolate")]), empty(Band::Plain)]);
-        assert!(count(&text, [236, 222, 204, 255]) > 0);
     }
 
     #[test]
@@ -1521,21 +1433,6 @@ mod tests {
         };
         let panel = Panel { columns: 29, rows: vec![head] }.fit(0);
         assert_eq!(panel.columns, 29);
-    }
-
-    #[test]
-    fn the_side_panel_stands_at_its_side_where_it_fits() {
-        use super::copy::{side_at, side_scale};
-        // Its scale follows the output's height, and the display's where that asks more.
-        assert_eq!([1080, 1440, 2160].map(|h| side_scale(0.75, h)), [0.75, 1.0, 1.5]);
-        assert_eq!(side_scale(1.5, 1440), 1.5);
-        assert_eq!(side_scale(0.75, 720), 0.75);
-        assert_eq!(side_at((500, 400), (1920, 1080), 20, true), Some((1400, 136)));
-        assert_eq!(side_at((500, 400), (1920, 1080), 20, false), Some((20, 136)));
-        // Near the output's height it keeps the inset from the top.
-        assert_eq!(side_at((500, 1000), (1920, 1080), 20, true), Some((1400, 20)));
-        assert_eq!(side_at((500, 1070), (1920, 1080), 20, true), None);
-        assert_eq!(side_at((1910, 400), (1920, 1080), 20, false), None);
     }
 
     #[test]

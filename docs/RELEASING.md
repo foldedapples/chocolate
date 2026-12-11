@@ -1,5 +1,9 @@
 # Releasing
 
+A push to `main` whose version (`apps/chocolate/Cargo.toml`) has no Release yet is built, tagged
+and published by the `Release` workflow; `docs/agents/releasing.md` has the steps (version,
+`CHANGELOG.md`, checks). What follows builds the same zip by hand.
+
 All commands run in PowerShell from a short-path checkout (for example `C:\src\chocolate`).
 
 1. Build, check and zip. The tree must be clean.
@@ -19,25 +23,23 @@ All commands run in PowerShell from a short-path checkout (for example `C:\src\c
    `series-x.cmd` and `series-s.cmd`. Run configure again, extract the zip again over the
    install, and check that `options.ini`, `data\` and `mods\` are kept.
 
-3. Tag the commit that `BUILD.txt` names, and push it:
+3. Tag the commit that `BUILD.txt` names, and push it. Never move an existing tag: a version
+   whose tag is on another commit is spent, use the next one.
 
    ```powershell
    git tag -a v0.1.0-alpha.6 -m "Chocolate v0.1.0-alpha.6" <commit>
    git push github main v0.1.0-alpha.6
    ```
 
-4. Publish the release with the GitHub CLI (`winget install GitHub.cli`, then
-   `gh auth login`). Publish it as a full release marked latest (`--latest`), with
-   "(experimental)" in the title while builds are experimental. Do not use `--prerelease`:
-   GitHub never makes a prerelease the latest release, so with only prereleases the repository
-   page shows a tag count instead of a release, and `/releases/latest` has nothing to give.
+4. Publish a prerelease with the GitHub CLI (`winget install GitHub.cli`, then `gh auth login`),
+   with the version's section of `CHANGELOG.md` as its notes. GitHub does not make a prerelease
+   the "latest" release, so link the Releases page or the tag, not `/releases/latest`.
 
    ```powershell
-   gh release create v0.1.0-alpha.6 --latest --title "Chocolate v0.1.0-alpha.6 (experimental)" `
-     --notes-file docs\releases\v0.1.0-alpha.6.md `
+   gh release create v0.1.0-alpha.6 --prerelease --title "Chocolate v0.1.0-alpha.6 (experimental)" `
+     --notes-file notes.md `
      dist\chocolate-v0.1.0-alpha.6-windows-x64-FULL.zip dist\chocolate-v0.1.0-alpha.6-windows-x64-FULL.zip.sha256
    ```
 
 The direct download URL is then
-`https://github.com/foldedapples/chocolate/releases/download/v0.1.0-alpha.6/chocolate-v0.1.0-alpha.6-windows-x64-FULL.zip`,
-and `https://github.com/foldedapples/chocolate/releases/latest` always opens the newest release.
+`https://github.com/foldedapples/chocolate/releases/download/v0.1.0-alpha.6/chocolate-v0.1.0-alpha.6-windows-x64-FULL.zip`.

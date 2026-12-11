@@ -1,6 +1,6 @@
 //! Chocolate Menu: the built-in trainer for offline story-mode play,
 //! drawn by the layer's overlay at a side of the screen
-//! (`larp_gpu::overlay::show_at_side`). Closed at the start; opened and
+//! (`larp_gpu::overlay::side`). Closed at the start; opened and
 //! closed with a key (F11 by default) or a pad combination (RB + d-pad
 //! left), both set on its Settings page. While it is open the title gets
 //! no pad or keyboard input.
@@ -48,15 +48,13 @@ struct State {
     /// As last saved or loaded.
     saved: Prefs,
     menu: menu::Menu,
-    /// The picture at the top: the player's (`chocolate-menu-banner.png`)
-    /// or Chocolate's; whether it is the player's.
-    banner: Arc<larp_gpu::overlay::Image>,
-    own_banner: bool,
+    /// The player's own picture for the header (`chocolate-menu-banner.png`).
+    banner: Option<Arc<larp_gpu::overlay::Image>>,
 }
 
 impl State {
     fn new() -> State {
-        State { dir: None, prefs: Prefs::default(), saved: Prefs::default(), menu: menu::Menu::default(), banner: banner::chocolate(), own_banner: false }
+        State { dir: None, prefs: Prefs::default(), saved: Prefs::default(), menu: menu::Menu::default(), banner: None }
     }
 }
 
@@ -119,11 +117,10 @@ pub fn load(dir: &Path) {
     match banner::from_file(&dir.join(banner::FILE)) {
         Ok(Some(own)) => {
             println!("menu           banner: {} ({} x {})", banner::FILE, own.width, own.height);
-            s.banner = own;
-            s.own_banner = true;
+            s.banner = Some(own);
         }
         Ok(None) => {}
-        Err(e) => println!("menu           banner: {} not used ({e}); Chocolate's is shown", banner::FILE),
+        Err(e) => println!("menu           banner: {} not used ({e}); the menu's own header is shown", banner::FILE),
     }
     println!("menu           Chocolate Menu {VERSION}: {} opens it, or on a pad {} (PlayStation: {}); {note}", s.prefs.key_name(), s.prefs.shortcut_name(false), s.prefs.shortcut_name(true));
     *state() = Some(s);

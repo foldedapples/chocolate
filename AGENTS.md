@@ -1,4 +1,4 @@
-# AGENTS.md — Contributor & AI Agent Rules for `larpcity/larp`
+# AGENTS.md — Contributor & AI Agent Rules for `foldedapples/chocolate`
 
 Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex, Cursor, Copilot, custom harnesses) and contributors must follow these rules before creating issues, opening PRs, or posting reviews.
 
@@ -13,17 +13,14 @@ Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex,
   - `Cache: PARTIAL` / `Cache: FULL` (touches `crates/larp-shader/`, `shaders/`, or `crates/larp-gpu/src/shader_cache.rs`) -> batch into the active `Cache: FULL` milestone. Any new `crates/larp-shader/src/` module outside `emit/by_hash/*.rs` and `emit/sites/table.rs` must be registered in `larp_shader::sources()` (`crates/larp-shader/src/lib.rs`) so stale translations are never silently reused.
 
 ## 2. Issues & Bug Reports (NEVER Create Duplicates)
-- **Start at the grouped backlog (issue 2714):** Check issue 2714 (*Backlog: open issues grouped into fixes*) before claiming work or filing a new issue. When closing or merging duplicates, name it in code format (`` `#2714` ``), never as a link (see [docs/backlog-maintenance.md](docs/backlog-maintenance.md)).
-- **Updating the backlogs:** Don't edit the `#2714` or `#2704` descriptions. Claims, list fixes and *Backlog update* comments, and who may post each, are in [docs/backlog-maintenance.md](docs/backlog-maintenance.md).
-- **Mandatory search before filing:** Before running `gh issue create` (or opening a new issue), **always search** open and recently closed issues (`gh issue list -R larpcity/larp --state all --search "<keywords>"`).
-- **Append to existing issues instead of opening a new one:** If an open issue matches on repro steps or diagnostic signature (a crash code or GPU symptom alone is a search clue, not a match: `0x887A0006` is both a world-entry crash, #353, and a mid-session hang, #726), **post your hardware, build commit, and logs as a comment (`gh issue comment`) on that existing issue** — do NOT open a duplicate.
-- **Required fields for bug reports:** Exact **LARP version/commit**, **cache state (`fresh cache` vs `existing cache` from which prior version)**, GPU + driver, OS/Proton, profile (`series-s` / `series-x`), env vars/mods, and `bin\larp.exe zip-logs` (plus `LARP_D3D12_DRED=1` for `0x887A0005` / `0x887A0006` GPU hangs).
-- **Diagnostics are the user's to publish:** an agent posts a log, `zip-logs` archive or settings file only with the user's explicit approval to post that specific file to that specific issue or PR; inspecting or redacting it first is necessary but is not that approval (the archive carries settings, and its redaction covers only a few Windows profile-path patterns). Ask for the relevant env vars, not the whole environment.
+- **Mandatory search before filing:** search open and closed issues first (`gh issue list -R foldedapples/chocolate --state all --search "<keywords>"`); a problem that also happens on LarpCity belongs upstream at `larpcity/larp`.
+- **Append instead of duplicating:** if an issue matches on repro steps or diagnostic signature (a crash code alone is a clue, not a match), comment on it with your hardware, build and logs.
+- **Required fields for bug reports:** Chocolate version (window title or `chocolate.exe --version`), cache state, GPU + driver, OS, profile (`series-s` / `series-x`), env vars/mods, and `chocolate.exe zip-logs` (plus `LARP_D3D12_DRED=1` for `0x887A0005` / `0x887A0006`).
+- **Diagnostics are the user's to publish:** an agent posts a log, `zip-logs` archive or settings file only with the user's explicit approval for that file and that issue.
 - **Stay strictly on-topic:** No speculative threads, off-topic chat, or logless one-liners.
 
 ## 3. Opening Pull Requests ("Should This Land?" Gate)
-- **Check the PR catalog first:** Find your area and its overlap groups in the PR catalog, **[#4765](https://github.com/larpcity/larp/issues/4765)** (*Backlog: open PRs grouped by area*) and part 2, **[#4766](https://github.com/larpcity/larp/issues/4766)**. If a similar PR exists, review or build on it, or explain in your PR description why yours is needed.
-- **Check `#2704` and existing PRs first:** Check **[#2704](https://github.com/larpcity/larp/issues/2704)** (*Backlog: review the rebased PRs, then rebase the stale ones*) and search open PRs (`gh pr list -R larpcity/larp --search "<keywords>"`) before opening a competing PR; list any overlapping PRs in the description and explain why yours is needed or how it stacks.
+- **Check existing PRs first:** search open PRs (`gh pr list -R foldedapples/chocolate --search "<keywords>"`) and build on an overlapping one rather than competing with it.
 - **Map to one Project Goal (`goal:*` label):** Every PR should clearly serve one of the 8 active goals:
   1. `goal:shader-compile-speed` — Faster cold shader translation & pipeline compilation (bit-exact DXIL, zero visual regression)
   2. `goal:pipeline-caching` — Reliable pipeline/blob caching & fewer rebuilds (preserving PR #376)
@@ -74,7 +71,7 @@ Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex,
 
 ## 6. Releases, Branches & Commits (`foldedapples/chocolate`)
 - **Every finished batch of work ends on `main` as one new alpha:** `v0.1.0-alpha.N` (next unused number; never move a tag) with the version, `CHANGELOG.md`, the Windows FULL zip and its SHA-256, as a GitHub prerelease built by the Release workflow from that exact commit; wait for it and verify the public assets before reporting ([releasing](docs/agents/releasing.md)).
-- **`main` is protected and is the only release source:** changes reach it through a pull request with CI green, from one short-lived branch per task (reused for follow-ups, deleted after merge); no force-push, no history rewrite, no deleting `main` ([releasing](docs/agents/releasing.md#branches)).
+- **Work goes straight to `main`:** commit finished work to `main` and push it; no side branches for routine work (a branch only for a PR someone else must review, deleted after merge); `main` blocks force-push and deletion; never rewrite its history ([releasing](docs/agents/releasing.md#branches)).
 - **Commits carry the maintainer's identity and nothing private:** author and committer are the repo owner's configured GitHub identity; no AI co-author or session trailers, session links, prompts, transcripts, secrets, or private paths in commit messages, PRs, release notes, logs or artifacts; read the staged diff and the final message before every push ([committing](docs/agents/committing.md)).
 - **Credit stays:** never drop a human contributor's authorship or `Co-authored-by`, or an upstream licence notice (`LICENSE`, `NOTICE`, `third_party/`).
 - **Public history is rewritten only with the owner's written approval** of a specific plan ([committing](docs/agents/committing.md#old-history)).

@@ -27,7 +27,7 @@ names (`C:\Users\me`).
    above and for files that should not be there (binaries, archives, dumps).
 2. `git log origin/main..HEAD --format='%an <%ae> | %cn <%ce>%n%B'`: identity right, no trailers
    or links of the kinds above.
-3. Then push the task's branch and open or update its pull request.
+3. Then push `main`.
 
 GitHub secret scanning and push protection are on for the repository; a blocked push means a
 secret is in the commits: remove it from them (do not bypass), and tell the owner so the

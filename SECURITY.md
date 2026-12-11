@@ -12,21 +12,17 @@ not covered by this policy.
 **Do not open a public issue containing exploit details, tokens, personal data,
 or a binary attachment.**
 
-Private vulnerability reporting is not enabled on this repository yet. To report
-privately:
+Report privately through GitHub's private vulnerability reporting:
 
-1. Contact a maintainer in the [Larpcity Fluxer](https://fluxer.gg/AIsq2bg7) and
-   ask for a private channel. Do not post the details in a public channel. A
-   community invite is not a verified private endpoint: use it only to request a
-   contact, then verify that contact through the repository before sending
-   details.
-2. If you cannot reach a maintainer privately, open a minimal issue saying only
-   that you need a private security contact. Do not include the vulnerability
-   details in that issue; wait for a maintainer to confirm a private channel.
+**<https://github.com/foldedapples/chocolate/security/advisories/new>**
 
-Maintainers: enable **Settings → Code security and analysis → Private
-vulnerability reporting**, then replace this section with the private advisory
-link.
+(The repository's **Security** tab, then **Report a vulnerability**.) Only the
+reporter and the repository's maintainers can see the report. If you cannot use
+GitHub, open a minimal public issue saying only that you need a private security
+contact, with no details, and wait for a maintainer to reply.
+
+A problem that also affects LarpCity should be reported to LarpCity privately as
+well; say so in your report and we will coordinate.
 
 Please include:
 
@@ -94,6 +90,6 @@ If you see a suspicious post:
 
 ## Disclosure
 
-If a maintainer agrees to a private channel, agree on a disclosure timeline
-before publishing details. Please give the project a chance to ship a fix. This
+The advisory stays private until a fix is released; agree on a disclosure
+timeline in it before publishing details. Please give the project a chance to ship a fix. This
 project does not advertise a bug bounty.

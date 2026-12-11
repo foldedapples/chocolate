@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Frame-time benchmark for Chocolate and the upstream runners (stock CNF larp,
-  Darner, LarpCity v1.3.1-rc.4, VODKA v0.5.4), direct or through AmericasLauncher.
+  Darner, LarpCity v1.3.1-rc.4, VODKA v0.5.4 and v0.5.5), direct or through AmericasLauncher.
 
 .DESCRIPTION
   Uses PresentMon (https://github.com/GameTechDev/PresentMon, 2.x CLI) to capture
@@ -40,7 +40,7 @@
 #>
 [CmdletBinding(DefaultParameterSetName = 'Launch')]
 param(
-    [Parameter(Mandatory)][ValidateSet('chocolate', 'cnf-stock', 'darner', 'larpcity-v1.3.1-rc.4', 'vodka-v0.5.4')]
+    [Parameter(Mandatory)][ValidateSet('chocolate', 'cnf-stock', 'darner', 'larpcity-v1.3.1-rc.4', 'vodka-v0.5.4', 'vodka-v0.5.5')]
     [string]$Runner,
 
     [Parameter(Mandatory, ParameterSetName = 'Launch')][string]$RunnerExe,
@@ -87,6 +87,7 @@ $CacheRoots = @{
     'darner'          = Join-Path $env:LOCALAPPDATA 'darner\cache'
     # VODKA defaults to %LOCALAPPDATA%\larp too; give it its own LARP_CACHE_DIR.
     'vodka-v0.5.4'    = Join-Path $env:LOCALAPPDATA 'larp\cache'
+    'vodka-v0.5.5'    = Join-Path $env:LOCALAPPDATA 'larp\cache'
 }
 if ($Env.ContainsKey('LARP_CACHE_DIR')) { $CacheRoots[$Runner] = $Env['LARP_CACHE_DIR'] }
 

@@ -16,8 +16,10 @@ through `LaunchService`. Custom Runners go through `LaunchService` with
 `run "{gameExe}" --execute` plus the Series S/X option as `--console series-s|series-x`, which
 matches the larp/Darner/Chocolate CLI.
 
-The launcher always passes `--console`, so Chocolate's own choice (Series S on a card with
-8.5 GB or less) applies only to direct launches. On an 8 GB card, pick Series S in the launcher.
+Since AmericasLauncher v2.7.3 (checked at `d835199`) only its own VODKA runner gets `--console`;
+Custom Runners, Chocolate included, get none, so Chocolate makes its own choice (Series S on a card
+with 8.5 GB or less) under the launcher too. To force one, add `--console series-s|series-x` to the
+runner's arguments. Older launcher builds always passed `--console`.
 
 ## The launcher patch (needed to pin exact builds)
 

@@ -1195,6 +1195,118 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
     Some(&file.path)
 }
 
+/// The file, in the pipeline blob folder of this adapter and driver
+/// (`pipeline::blobs`), that lists the replacements whose pipeline the host
+/// refused there: one `<hash>.<stage>` a line.
+const HOST_REFUSED_FILE: &str = "shader-replace-refused.txt";
+
+/// The replacements the host refused a pipeline with, as [`HOST_REFUSED_FILE`]
+/// held it at its first reading: from then on this run uses the translation for
+/// them. A replacement refused during the run is added to the file only, so the
+/// programs already translated keep one code for the whole run.
+static HOST_REFUSED: OnceLock<Vec<String>> = OnceLock::new();
+
+/// The `<hash>.<stage>` entries of a [`HOST_REFUSED_FILE`]: one a line,
+/// blank lines and `#` comments left out.
+fn host_refused_entries(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The file's text with `entry` added, or `None` when it lists it already.
+fn with_host_refused(text: &str, entry: &str) -> Option<String> {
+    if host_refused_entries(text).iter().any(|e| e == entry) {
+        return None;
+    }
+    let mut out = if text.is_empty() {
+        "# Shader replacements the driver refused a pipeline with on this adapter and driver.\n\
+         # The translation is used for them. Delete this file to try them again.\n"
+            .to_owned()
+    } else {
+        text.to_owned()
+    };
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(entry);
+    out.push('\n');
+    Some(out)
+}
+
+/// Whether the host refused a pipeline with the replacement for program
+/// `hash` of `stage` on this adapter and driver at an earlier run: then the
+/// translation is used, and the line says so once per program. `dir` is the
+/// pipeline blob folder of this adapter and driver; without one, never.
+pub(crate) fn refused_by_this_host(hash: &str, stage: &str, dir: Option<&Path>) -> bool {
+    let Some(dir) = dir else { return false };
+    if file(hash, stage).is_none() {
+        return false;
+    }
+    let listed = HOST_REFUSED.get_or_init(|| {
+        std::fs::read_to_string(dir.join(HOST_REFUSED_FILE)).map_or_else(|_| Vec::new(), |t| host_refused_entries(&t))
+    });
+    let entry = format!("{hash}.{stage}");
+    if !listed.contains(&entry) {
+        return false;
+    }
+    REFUSED.fetch_add(1, Relaxed);
+    tracing::warn!(
+        hash,
+        stage,
+        list = %dir.join(HOST_REFUSED_FILE).display(),
+        "shader replacement not used: the driver refused a pipeline with it on this adapter and driver at an earlier \
+         start; the translation is used (the replacement file is kept)"
+    );
+    true
+}
+
+/// The host refused a pipeline whose program `hash` of `stage` runs its
+/// replacement, with `error`: logged with the program and the reason, and
+/// listed in [`HOST_REFUSED_FILE`] in `dir` (this adapter and driver's
+/// pipeline blob folder) so that the next start uses the translation for it.
+/// The replacement file is never touched.
+pub(crate) fn refused_by_host(hash: &str, stage: &str, error: &str, dir: Option<&Path>) {
+    let entry = format!("{hash}.{stage}");
+    let Some(dir) = dir else {
+        tracing::warn!(
+            hash,
+            stage,
+            error,
+            "shader replacement: the driver refused its pipeline; without a pipeline cache folder it is tried again \
+             at the next start"
+        );
+        return;
+    };
+    let path = dir.join(HOST_REFUSED_FILE);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let Some(text) = with_host_refused(&text, &entry) else {
+        return;
+    };
+    let written = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&path, text));
+    match written {
+        Ok(()) => tracing::warn!(
+            hash,
+            stage,
+            error,
+            list = %path.display(),
+            "shader replacement: the driver refused its pipeline; from the next start the translation is used for \
+             it on this adapter and driver"
+        ),
+        Err(e) => tracing::warn!(
+            hash,
+            stage,
+            error,
+            list = %path.display(),
+            write_error = %e,
+            "shader replacement: the driver refused its pipeline, and the list of refused replacements could not \
+             be written"
+        ),
+    }
+}
+
 /// Program `hash` of `stage` does not translate: said if the folder has a
 /// replacement for it, which then is not used.
 pub fn untranslated(hash: &str, stage: &str) {
@@ -1360,6 +1472,24 @@ pub(crate) fn report() {
 #[cfg(test)]
 mod tests {
     use super::{NvidiaShadowPolicy, nvidia_shadow_policy};
+
+    #[test]
+    fn host_refused_list_adds_each_replacement_once_and_keeps_what_it_had() {
+        let first = super::with_host_refused("", "0123456789abcdef.pixel").unwrap();
+        assert!(first.starts_with('#'));
+        assert_eq!(super::host_refused_entries(&first), vec!["0123456789abcdef.pixel".to_owned()]);
+        assert_eq!(super::with_host_refused(&first, "0123456789abcdef.pixel"), None);
+        let second = super::with_host_refused(&first, "fedcba9876543210.compute").unwrap();
+        assert_eq!(
+            super::host_refused_entries(&second),
+            vec!["0123456789abcdef.pixel".to_owned(), "fedcba9876543210.compute".to_owned()]
+        );
+        // A hand-edited file without a last line break, with blank lines and comments.
+        let edited = "# mine\n\n  0123456789abcdef.pixel  ";
+        let added = super::with_host_refused(edited, "fedcba9876543210.vertex").unwrap();
+        assert_eq!(added, "# mine\n\n  0123456789abcdef.pixel  \nfedcba9876543210.vertex\n");
+        assert_eq!(super::host_refused_entries(&added).len(), 2);
+    }
 
     #[test]
     fn replacement_folder_is_looked_for_beside_the_exe_then_in_both_build_tree_layouts() {

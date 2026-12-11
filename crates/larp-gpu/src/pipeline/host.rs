@@ -628,6 +628,18 @@ fn with_rect_fallback<T>(
     }
 }
 
+/// The host refused a pipeline: each of its stages that runs a replacement
+/// (`crate::shader_replace`) is noted with the error, in this adapter and
+/// driver's blob folder, so that the next start uses the translation for it.
+/// A stage of a quad mask variant runs no replacement.
+fn note_refused_replacements(stages: &[(&Arc<Shader>, D3D12_SHADER_VISIBILITY, bool)], error: &windows::core::Error) {
+    for &(s, _, quad) in stages {
+        if !quad && s.translated().is_some_and(|t| t.replaced) {
+            crate::shader_replace::refused_by_host(&s.hash, s.stage, &error.to_string(), super::blobs::entries_dir());
+        }
+    }
+}
+
 /// Logs a pipeline that gets no host pipeline, once per reason.
 fn refuse(reason: &'static str, shaders: &[Arc<Shader>]) -> Option<HostPipeline> {
     static SEEN: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
@@ -894,6 +906,7 @@ impl HostPipeline {
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
                     host.log_messages();
+                    note_refused_replacements(&stages, &e);
                     return None;
                 }
             };
@@ -1068,6 +1081,7 @@ impl HostPipeline {
             Fallback::Refused(e) => {
                 tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
                 host.log_messages();
+                note_refused_replacements(&stages, &e);
                 return None;
             }
         };

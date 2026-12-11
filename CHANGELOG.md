@@ -7,16 +7,21 @@ Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 
 ## v0.1.0-alpha.10
 
-**Experimental.** Adds a PC check. The renderer and Chocolate Menu are the same as in v0.1.0-alpha.9.
+**Experimental.** Adds a PC check and a safer path for shader replacements. Chocolate Menu is the same as in v0.1.0-alpha.9.
 
 ### What's new
 
 - **`chocolate.exe pc-setup`** checks this PC and splits the answer into what needs fixing and what is in force: the game's files (including a cut-short texture database), the card and driver (NVIDIA 572.16 or newer), memory for Series S or X, free space for the caches, the required and optional runtimes, the shader replacements in force (an override folder, or files that are not this build's), DLSS frame generation (RTX 40/50, Streamline, hardware scheduling; off unless you turn it on), NVIDIA's shader heap, the card Windows runs the game on, and remappers or overlays that are running. `--json` gives the same for a launcher. Checks follow VODKA's launcher.
+- **A shader replacement the driver refuses no longer costs a draw for good.** When the driver refuses a pipeline that runs a shader replacement, the log names the program (`<hash>.<stage>`) and the driver's reason, and the replacement is listed in `shader-replace-refused.txt` in the pipeline cache folder of this graphics card and driver. From the next start Chocolate uses its own translation for it there and says so. The replacement files are never touched; a new driver or card starts with an empty list, and deleting the file tries them all again.
+- **Benchmarks against VODKA.** VODKA v0.5.5 (`8c65543`) and v0.5.4 (`901ec6c`) are the reference runners in `tools\bench\bench.ps1` and [docs/BENCHMARKING.md](docs/BENCHMARKING.md). Results go into a new [compatibility matrix](docs/perf/compatibility-matrix.md), hardware and route by route, with no playability score. [docs/perf/vodka-candidate.md](docs/perf/vodka-candidate.md) gives the plan for a Chocolate build on VODKA v0.5.5 and the VODKA audio and pacing changes worth measuring.
 - **Fixes only with your yes:** `pc-setup --apply nvprofile|gpupref|hags` shows the exact Windows or driver change and makes it after you type `yes`. Nothing is ever deleted: a shader pack that is not this build's is reported, not removed.
 
 ### Not verified yet
 
 - `pc-setup` on a real PC: every check's reading (driver number, shader heap, scheduling, GPU preference, free space, running programs) and each `--apply` change, on the RTX 5070 Ti PC and on a 6-8 GB card. Tested here against made-up PCs only.
+- The shader fallback with a driver that really refuses a replacement: the pipeline is missing for the rest of that run, and the next start should use the translation. Tested here only as far as the list file.
+- Every cell of the compatibility matrix: no runner has been benchmarked yet, on either PC.
+- Audio (crackle, dropouts, missing voices, drift) and sustained FPS: nothing changed or measured in this alpha.
 - Everything listed under v0.1.0-alpha.9 and earlier below.
 
 ### Download

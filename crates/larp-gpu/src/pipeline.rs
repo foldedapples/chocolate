@@ -178,7 +178,17 @@ impl Shader {
                 // output.
                 match &mut done {
                     Ok(t) => {
-                        let applied = crate::shader_replace::apply(&self.hash, self.stage, &mut t.host);
+                        // Not one the driver refused a pipeline with on this adapter and
+                        // driver at an earlier start (`host::note_refused_replacements`).
+                        let applied = if crate::shader_replace::refused_by_this_host(
+                            &self.hash,
+                            self.stage,
+                            blobs::entries_dir(),
+                        ) {
+                            None
+                        } else {
+                            crate::shader_replace::apply(&self.hash, self.stage, &mut t.host)
+                        };
                         t.replaced = applied.is_some();
                         if without && applied.is_none() {
                             done = Err("it does not translate, and its replacement was refused".to_owned());

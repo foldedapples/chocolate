@@ -1,4 +1,4 @@
-# Benchmark protocol: Chocolate vs stock CNF, Darner f8a651e, LarpCity v1.3.1-rc.4, VODKA v0.5.4
+# Benchmark protocol: Chocolate vs VODKA v0.5.5 and v0.5.4, LarpCity v1.3.1-rc.4, stock CNF, Darner f8a651e
 
 ## Acceptance target (same-quality runs only)
 
@@ -26,16 +26,23 @@ Also report for every run:
 - CPU preparation time and GPU time per frame (PresentMon 2.x `CPUBusy` and `GPUBusy`, median
   and p99), so each result says whether the CPU or the GPU bounded it.
 
-**VODKA v0.5.4** (`901ec6c`) is a direct-launch baseline on supported NVIDIA hardware only
-(its README supports NVIDIA RTX cards only). Run `vodka.exe run "<game exe>" --execute --console …`
-directly, not through its own launcher, so no launcher setting differs. VODKA defaults to
-`%LOCALAPPDATA%\larp` like stock and LarpCity, so give it its own `LARP_CACHE_DIR` and
-`LARP_DATA_DIR`. It turns some features on by default that the others lack (thin lists, async
-compute, its audio and pacing changes); record its startup lines with every run, and test those
-features with VODKA's own switches (`LARP_ASYNC_COMPUTE=0`, `LARP_DEFER_LISTS`) only in separate,
-labelled runs. VODKA's published numbers are not used here until reproduced with these settings.
-AmericasLauncher has no VODKA entry; the launcher checks stay with Original CNF, Community
-CNF-Larp, Darner and Chocolate.
+**VODKA is the main reference.** Measure **v0.5.5** (`8c65543`, the version a Chocolate
+candidate would build on) and **v0.5.4** (`901ec6c`, the GTA6Port reference) on every route. Both are
+direct-launch baselines on supported NVIDIA hardware only (VODKA's README supports NVIDIA RTX cards
+only). Run `vodka.exe run "<game exe>" --execute --console …` directly, not through its own
+launcher, so no launcher setting differs. VODKA defaults to `%LOCALAPPDATA%\larp` like stock and
+LarpCity, so give each version its own `LARP_CACHE_DIR` and `LARP_DATA_DIR`. It turns some features
+on by default that the others lack (thin lists, async compute, its audio and pacing changes);
+record its startup lines with every run, and test those features with VODKA's own switches
+(`LARP_ASYNC_COMPUTE=0`, `LARP_DEFER_LISTS`) only in separate, labelled runs. VODKA's published
+numbers are not used here until reproduced with these settings.
+
+AmericasLauncher has a VODKA runner since v2.7.3 (it builds `skuza-oss/vodka` at the latest release
+tag or `main`). Benchmark VODKA by direct launch all the same: the runner follows a moving tag and
+sets its own recommended environment.
+
+Results go into the [compatibility matrix](perf/compatibility-matrix.md): hardware, route,
+three runs each, and what was seen. There is no single playability score.
 
 `tools\bench\bench.ps1` computes all of these. Rendered FPS excludes generated frames, using
 PresentMon 2.x's `FrameType`.
@@ -95,10 +102,11 @@ Run each warm-cache route on each runner:
 & $B -Runner darner          -RunnerExe C:\src\darner\target\release\darner.exe          -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q
 & $B -Runner chocolate         -RunnerExe C:\src\chocolate\target\release\chocolate.exe        -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q -Env @{ LARP_FRAME_RATE = '1000' }
 # NVIDIA only:
+& $B -Runner vodka-v0.5.5    -RunnerExe C:\src\vodka-v0.5.5\target\release\vodka.exe     -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q -Env @{ LARP_FRAME_RATE = '1000'; LARP_CACHE_DIR = "$env:LOCALAPPDATA\vodka-055\cache"; LARP_DATA_DIR = "$env:LOCALAPPDATA\vodka-055\data" }
 & $B -Runner vodka-v0.5.4    -RunnerExe C:\src\vodka-v0.5.4\target\release\vodka.exe     -GameExe $Game -Route city-drive -Runs 3 -Seconds 90 -PresentMon $PM -Preset $Q -Env @{ LARP_FRAME_RATE = '1000'; LARP_CACHE_DIR = "$env:LOCALAPPDATA\vodka-054\cache"; LARP_DATA_DIR = "$env:LOCALAPPDATA\vodka-054\data" }
 ```
 
-Build VODKA from the pinned tag (`git clone https://github.com/skuza-oss/vodka; git checkout v0.5.4`)
+Build VODKA from the pinned tag (`git clone https://github.com/skuza-oss/vodka; git checkout v0.5.5`, then again for `v0.5.4`)
 with its own `cargo build --release -p larp --bin vodka`, or use its release zip after checking the
 SHA-256 VODKA publishes. Record which one in the notes: a source build logs `VODKA-BUILD-ID:dev`,
 a release build its own id.

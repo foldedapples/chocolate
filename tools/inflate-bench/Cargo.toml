@@ -1,0 +1,16 @@
+[package]
+name = "inflate-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone: not a workspace member, so it builds without the Windows GPU stack.
+[workspace]
+
+[dependencies]
+zlib-rs = { version = "=0.6.8", default-features = false, features = ["std"] }
+libdeflater = "1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

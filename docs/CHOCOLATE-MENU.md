@@ -1,8 +1,15 @@
 # Chocolate Menu
 
 Chocolate Menu is an in-game trainer for **single-player story mode**, drawn by Chocolate's own
-overlay at the side of the screen, with a chocolate bar under its name. It is closed until you
-open it.
+overlay at the side of the screen, under a banner picture: Chocolate's own (a melting chocolate
+bar), or yours. It is closed until you open it.
+
+**Your own banner:** save a PNG as `chocolate-menu-banner.png` beside `settings.ini` (the
+`data\7952987A\` folder; `%LOCALAPPDATA%\chocolate\data\7952987A\` when started from
+AmericasLauncher) and start the game. It is drawn across the menu's width at its own shape,
+between one and six rows high: about 552 x 120 pixels fits best. 8 bits a channel (what image
+editors write), not interlaced; transparency is kept. Your picture is shown alone, so put the
+name you want on it. The log says if it could not be read, and Chocolate's is shown instead.
 
 ![Chocolate Menu's main page](images/chocolate-menu/main.png)
 
@@ -38,10 +45,14 @@ over it and takes the input while it is open.
 | Money | find your cash, then set it, add $10,000 to $10,000,000, max it or lock it ([below](#money-and-time)) | yes: found by a search |
 | Time | **Game speed** (0.1x to 4x); find the clock, then set the hour, jump to sunrise / noon / sunset / midnight or freeze time | yes: found by a search |
 | Player | cheats from `cheats.toml` (`page = "player"`) | no: entries are placeholders |
+| Clothing | cheats (`page = "clothing"`): top, legs, shoes, hat, glasses, outfit preset, random outfit, clean clothes | no |
+| Character | cheats (`page = "character"`): switch to Lucia or Jason, character model (custom characters), hair, hair colour, facial hair | no |
+| Teleport | cheats (`page = "teleport"`): to the waypoint, forward, up, save and load a position | no |
 | Vehicles | cheats (`page = "vehicle"`): god mode, repair, flip, boost, spawn a car / bike / helicopter... | no |
 | World & weather | cheats (`page = "world"`) | no |
 | Weapons | cheats (`page = "weapons"`) | no |
 | Fun & glitches | bullet time (0.25x), super slow motion (0.1x), fast forward (2x), turbo world (4x); then cheats (`page = "fun"`): moon gravity, no clip, flying cars, explosive punches, riot mode... | the game speeds: yes |
+| Mods | every `.dll` / `.asi` mod the `mods` folders loaded (or that failed, with Windows' error), and the folders to put mods in | yes |
 | Memory tools | search, narrow, write, freeze, view the game's memory | yes |
 | Settings | open key, pad combination, side, frame-rate cap, upscaler, performance panel, save / load, reload the cheat file, turn everything off | yes |
 
@@ -147,6 +158,10 @@ console window prints the full path at start):
   on Settings > Cheat file and in the log; the rest still load.
 
 ## The cheat file format
+
+A `cheats.toml` written by an older Chocolate keeps working: entries of the newer template it
+lacks (by `id`) are listed too, as placeholders, without the file being changed. To fill one in,
+copy it from `crates/larp-hle/src/trainer/cheats.template.toml` into your file.
 
 ```toml
 [meta]

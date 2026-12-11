@@ -23,6 +23,7 @@
 //! layer's settings file with placeholder entries the first time the menu
 //! runs. Online play is not a part of it: nothing here talks to a network.
 
+mod banner;
 mod cheats;
 pub(crate) mod clock;
 mod finder;
@@ -32,14 +33,14 @@ mod prefs;
 mod toml;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use cheats::{Effect, Kind, Num, Type};
 pub use menu::{Pad, Taken, input};
 use prefs::Prefs;
 
 /// The menu's version, shown in its footer.
-pub const VERSION: &str = "0.2";
+pub const VERSION: &str = "0.3";
 
 /// An entry of the cheat file as this run has it.
 #[derive(Debug, Clone, Default)]
@@ -65,6 +66,10 @@ struct State {
     file_note: String,
     live: Vec<Live>,
     menu: menu::Menu,
+    /// The picture at the top: the player's (`chocolate-menu-banner.png`)
+    /// or Chocolate's; whether it is the player's.
+    banner: Arc<larp_gpu::overlay::Image>,
+    own_banner: bool,
 }
 
 impl State {
@@ -77,6 +82,8 @@ impl State {
             file_note: "no cheat file read yet".into(),
             live: Vec::new(),
             menu: menu::Menu::default(),
+            banner: banner::chocolate(),
+            own_banner: false,
         }
     }
 }
@@ -90,6 +97,45 @@ fn state() -> MutexGuard<'static, Option<State>> {
 const PREFS_FILE: &str = "chocolate-menu.toml";
 const CHEATS_FILE: &str = "cheats.toml";
 
+/// How a mod of the `mods` folders fared, for the menu's Mods page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModState {
+    Loaded,
+    /// Windows' error code.
+    Failed(u32),
+    /// Left to the plugin host named, which loads it itself.
+    LeftToHost(String),
+}
+
+/// A mod the loader saw: its name, its file, how it fared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModEntry {
+    pub name: String,
+    pub path: String,
+    pub state: ModState,
+}
+
+static MODS: Mutex<Vec<ModEntry>> = Mutex::new(Vec::new());
+static MOD_FOLDERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The loader says how a mod fared (Chocolate's `mods` loader).
+pub fn note_mod(name: &str, path: &str, state: ModState) {
+    MODS.lock().unwrap_or_else(|e| e.into_inner()).push(ModEntry { name: name.into(), path: path.into(), state });
+}
+
+/// The folders the loader looks in, the first the one to use.
+pub fn note_mod_folders(folders: Vec<String>) {
+    *MOD_FOLDERS.lock().unwrap_or_else(|e| e.into_inner()) = folders;
+}
+
+fn mods() -> Vec<ModEntry> {
+    MODS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn mod_folders() -> Vec<String> {
+    MOD_FOLDERS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Reads the menu's settings and the cheat file from `dir` (the folder of
 /// the layer's settings file), writing the cheat file's template there if
 /// there is none. Call before the title runs.
@@ -101,6 +147,15 @@ pub fn load(dir: &Path) {
         clock::set_speed(s.prefs.speed);
     }
     read_cheats(&mut s);
+    match banner::from_file(&dir.join(banner::FILE)) {
+        Ok(Some(own)) => {
+            println!("menu           banner: {} ({} x {})", banner::FILE, own.width, own.height);
+            s.banner = own;
+            s.own_banner = true;
+        }
+        Ok(None) => {}
+        Err(e) => println!("menu           banner: {} not used ({e}); Chocolate's is shown", banner::FILE),
+    }
     println!(
         "menu           Chocolate Menu {VERSION}: {} or {} on a pad opens it; {note}; {}",
         s.prefs.key_name(),
@@ -173,6 +228,9 @@ fn read_cheats(s: &mut State) {
     };
     match cheats::parse(&text) {
         Ok(file) => {
+            // Entries of this version's template the file lacks (one written
+            // by an older Chocolate) are listed too, as placeholders.
+            let file = cheats::with_template(file);
             let set_up = file.cheats.iter().filter(|c| c.enabled).count();
             s.file_note = format!(
                 "{CHEATS_FILE}: {} entries, {set_up} set up{}",

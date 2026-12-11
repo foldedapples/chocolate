@@ -1,7 +1,8 @@
 # Chocolate Menu cheat definitions (story mode, offline only).
 #
 # The menu (F11, or RB + d-pad left on a pad) lists the entries below on its
-# Player, Vehicles, World & weather, Weapons and Fun & glitches pages. (Its
+# Player, Clothing, Character, Teleport, Vehicles, World & weather, Weapons and
+# Fun & glitches pages. (Its
 # Money and Time pages need no entries here: they find your cash and the
 # clock by searching the game's memory.) This file was written with
 # the menu's defaults the first time it ran; it is yours to edit, and
@@ -120,6 +121,159 @@ name = "Story-mode cash"
 about = "The story character's own cash. Story mode only."
 page = "player"
 kind = "value"
+enabled = false
+
+# ---- Clothing --------------------------------------------------------
+
+[[cheat]]
+id = "clothing.top"
+name = "Top"
+about = "Steps through the tops the character can wear."
+page = "clothing"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "clothing.legs"
+name = "Legs"
+page = "clothing"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "clothing.shoes"
+name = "Shoes"
+page = "clothing"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "clothing.hat"
+name = "Hat"
+page = "clothing"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "clothing.glasses"
+name = "Glasses"
+page = "clothing"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "clothing.outfit"
+name = "Outfit preset"
+about = "A whole outfit at once."
+page = "clothing"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "clothing.random"
+name = "Random outfit"
+page = "clothing"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "clothing.clean"
+name = "Clean and dry clothes"
+about = "Removes blood, dirt and water."
+page = "clothing"
+kind = "button"
+enabled = false
+
+# ---- Character -------------------------------------------------------
+
+[[cheat]]
+id = "character.switch_lucia"
+name = "Switch to Lucia"
+about = "Needs a call into the game's functions."
+page = "character"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "character.switch_jason"
+name = "Switch to Jason"
+about = "Needs a call into the game's functions."
+page = "character"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "character.model"
+name = "Character model"
+about = "Play as another character model (custom characters). Needs a call into the game's functions."
+page = "character"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "character.hair"
+name = "Hair style"
+page = "character"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "character.hair_colour"
+name = "Hair colour"
+page = "character"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "character.beard"
+name = "Facial hair"
+page = "character"
+kind = "value"
+enabled = false
+
+[[cheat]]
+id = "character.reset"
+name = "Back to the story character"
+page = "character"
+kind = "button"
+enabled = false
+
+# ---- Teleport --------------------------------------------------------
+
+[[cheat]]
+id = "teleport.waypoint"
+name = "Teleport to waypoint"
+about = "Set a waypoint on the map first."
+page = "teleport"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "teleport.forward"
+name = "Teleport 5 m forward"
+page = "teleport"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "teleport.up"
+name = "Teleport 50 m up"
+page = "teleport"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "teleport.save"
+name = "Save this position"
+page = "teleport"
+kind = "button"
+enabled = false
+
+[[cheat]]
+id = "teleport.load"
+name = "Back to the saved position"
+page = "teleport"
+kind = "button"
 enabled = false
 
 # ---- Vehicle ---------------------------------------------------------

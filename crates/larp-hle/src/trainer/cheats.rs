@@ -17,6 +17,19 @@ use super::toml::{self, Table, Value};
 /// The template the menu writes when there is no file.
 pub const TEMPLATE: &str = include_str!("cheats.template.toml");
 
+/// `file` with the template's entries it lacks (by id) added after its
+/// own: a file written by an older version lists the new pages' entries
+/// too. They are the template's placeholders, so nothing new is done.
+pub fn with_template(mut file: File) -> File {
+    let Ok(template) = parse(TEMPLATE) else { return file };
+    for c in template.cheats {
+        if !file.cheats.iter().any(|own| own.id == c.id) {
+            file.cheats.push(c);
+        }
+    }
+    file
+}
+
 /// The format this reader takes (`[meta] format`).
 pub const FORMAT: i64 = 1;
 
@@ -30,6 +43,9 @@ const MOST_ARGS: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Player,
+    Clothing,
+    Character,
+    Teleport,
     Vehicle,
     World,
     Weapons,
@@ -38,11 +54,15 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [Page::Player, Page::Vehicle, Page::World, Page::Weapons, Page::Fun, Page::Misc];
+    pub const ALL: [Page; 9] =
+        [Page::Player, Page::Clothing, Page::Character, Page::Teleport, Page::Vehicle, Page::World, Page::Weapons, Page::Fun, Page::Misc];
 
     pub fn key(self) -> &'static str {
         match self {
             Page::Player => "player",
+            Page::Clothing => "clothing",
+            Page::Character => "character",
+            Page::Teleport => "teleport",
             Page::Vehicle => "vehicle",
             Page::World => "world",
             Page::Weapons => "weapons",
@@ -676,11 +696,26 @@ mod tests {
         assert!(!f.cheats.is_empty());
         // Every entry of the template waits for the game's addresses.
         assert!(f.cheats.iter().all(|c| !c.enabled && c.effect == Effect::None));
-        for page in [Page::Player, Page::Vehicle, Page::World, Page::Weapons, Page::Fun] {
+        for page in [Page::Player, Page::Clothing, Page::Character, Page::Teleport, Page::Vehicle, Page::World, Page::Weapons, Page::Fun] {
             assert!(f.cheats.iter().any(|c| c.page == page), "{page:?}");
         }
         // Nothing of online play.
         assert!(f.cheats.iter().all(|c| !c.name.to_ascii_lowercase().contains("online")));
+    }
+
+    #[test]
+    fn an_older_file_gets_the_new_pages_placeholders() {
+        // A file of its own: one set-up entry, and none of the new pages.
+        let own = "[meta]\nformat = 1\n[[cheat]]\nid = \"player.god_mode\"\nname = \"Mine\"\npage = \"player\"\nkind = \"toggle\"\nrva = 0x10\ntype = \"u8\"\non = 1\n";
+        let f = with_template(parse(own).unwrap());
+        let mine: Vec<_> = f.cheats.iter().filter(|c| c.id == "player.god_mode").collect();
+        assert_eq!(mine.len(), 1, "its own entry is kept, not doubled");
+        assert_eq!(mine[0].name, "Mine");
+        assert!(mine[0].enabled);
+        for page in [Page::Clothing, Page::Character, Page::Teleport, Page::Fun] {
+            assert!(f.cheats.iter().any(|c| c.page == page && !c.enabled), "{page:?}");
+        }
+        assert_eq!(f.cheats[0].id, "player.god_mode", "its own first");
     }
 
     #[test]

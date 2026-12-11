@@ -65,6 +65,32 @@ pub enum Band {
     /// scale). The row is three pixels higher than the bar. Its spans are
     /// not drawn.
     Meter { parts: Vec<(u16, [u8; 3])>, mark: Option<u16>, thick: u8 },
+    /// A picture across the panel's width, `height` pixels high before
+    /// scaling ([`image_height`]), blended over the panel by its alpha.
+    /// Its spans are drawn over it as a head row's are.
+    Image { image: std::sync::Arc<Image>, height: u16 },
+}
+
+/// A picture for [`Band::Image`]: RGBA, rows top to bottom.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<[u8; 4]>,
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Image({}x{})", self.width, self.height)
+    }
+}
+
+/// The height before scaling that shows `image` across a panel of
+/// `columns` at its own shape, between one and six rows.
+pub fn image_height(columns: u16, image: &Image) -> u16 {
+    let wide = u64::from(columns) * u64::from(CELL_W);
+    let tall = wide * u64::from(image.height) / u64::from(image.width.max(1));
+    tall.clamp(u64::from(ROW_H), u64::from(6 * ROW_H)) as u16
 }
 
 /// Text at a column of the panel's grid.
@@ -105,7 +131,7 @@ impl Panel {
     pub fn fit(mut self, least: u16) -> Self {
         let edge = self.columns;
         let width = |row: &Row, i: usize| {
-            let big = if row.band == Band::Head && i == 0 { 2 } else { 1 };
+            let big = if matches!(row.band, Band::Head | Band::Image { .. }) && i == 0 { 2 } else { 1 };
             larp_core::i18n::display_width(&row.spans[i].text) as u16 * big
         };
         let mut wanted = edge.max(least);
@@ -337,6 +363,7 @@ fn row_height(band: &Band, look: &Look) -> u32 {
         Band::Rule => RULE_H,
         Band::Bars(_) | Band::Head => 2 * look.row,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
+        Band::Image { height, .. } => u32::from(*height),
         Band::Plain | Band::Selected => look.row,
     }
 }
@@ -405,6 +432,8 @@ fn raster(panel: &Panel, look: Look) -> Picture {
     // Text, drawn once the bands are down: column, top before scaling, the
     // glyphs' size (1, or 2 for a head row's first span), text, colour.
     let mut texts: Vec<(u32, u32, u32, &str, [u8; 3])> = Vec::new();
+    // Pictures, drawn once the bands are down: top, bottom, picture.
+    let mut pictures: Vec<(u32, u32, &std::sync::Arc<Image>)> = Vec::new();
     for row in &panel.rows {
         let rh = row_height(&row.band, &look);
         let (y0, y1) = (px(y), px(y + rh));
@@ -450,12 +479,13 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 y += rh;
                 continue;
             }
+            Band::Image { image, .. } => pictures.push((y0, y1, image)),
             Band::Plain | Band::Head => {}
         }
         // Glyphs sit in the middle of their row. In a head row the first
         // span's are twice the size and the others stand on its baseline (a
         // glyph's is 14 of its 18 rows down).
-        let head = row.band == Band::Head;
+        let head = matches!(row.band, Band::Head | Band::Image { .. });
         let first = y + rh.saturating_sub(GLYPH_H * if head { 2 } else { 1 }) / 2;
         for (n, span) in row.spans.iter().enumerate() {
             let (big, at) = match (head, n) {
@@ -466,6 +496,27 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             texts.push((u32::from(span.column), at, big, span.text.as_str(), tone(span.tone)));
         }
         y += rh;
+    }
+    for (y0, y1, image) in pictures {
+        // Nearest pixel of the picture for each of ours, blended.
+        let (x0, x1) = (px(look.margin), width - px(look.margin));
+        let (iw, ih) = (image.width.max(1), image.height.max(1));
+        if x1 <= x0 || y1 <= y0 || image.rgba.len() != (iw * ih) as usize {
+            continue;
+        }
+        for yy in y0..y1.min(height) {
+            let sy = (u64::from(yy - y0) * u64::from(ih) / u64::from(y1 - y0)).min(u64::from(ih - 1)) as u32;
+            let row = (yy * width) as usize;
+            for xx in x0..x1 {
+                let sx = (u64::from(xx - x0) * u64::from(iw) / u64::from(x1 - x0)).min(u64::from(iw - 1)) as u32;
+                let [r, g, b, a] = image.rgba[(sy * iw + sx) as usize];
+                let under = pixels[row + xx as usize];
+                let (over, a) = ([r, g, b], u16::from(a));
+                pixels[row + xx as usize] = std::array::from_fn(|n| {
+                    ((u16::from(over[n]) * a + u16::from(under[n]) * (255 - a) + 127) / 255) as u8
+                });
+            }
+        }
     }
     let is_zh_tw = larp_core::i18n::language() == "zh-TW";
     for (column, top, big, text, colour) in texts {

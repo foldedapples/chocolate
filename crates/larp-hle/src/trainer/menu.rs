@@ -41,14 +41,11 @@ const MOST_VALUE: usize = 18;
 const LISTED: usize = 500;
 
 const CHOCOLATE: [u8; 3] = [214, 160, 112];
+/// The menu's name over Chocolate's banner.
+const CREAM: [u8; 3] = [255, 238, 214];
 const ON: [u8; 3] = [86, 214, 120];
 const OFF: [u8; 3] = [222, 82, 82];
 const UNUSABLE: [u8; 3] = [84, 90, 102];
-/// The bar under the menu's name: squares of chocolate, foil at its end.
-const SQUARE_LIGHT: [u8; 3] = [150, 86, 46];
-const SQUARE_DARK: [u8; 3] = [112, 58, 28];
-const GROOVE: [u8; 3] = [66, 33, 15];
-const FOIL: [u8; 3] = [196, 198, 208];
 const DOT: &str = "\u{25CF}";
 const OPENS: &str = "\u{25B8}";
 
@@ -58,6 +55,7 @@ enum Page {
     Money,
     Time,
     Cheats(cheats::Page),
+    Mods,
     Memory,
     Results,
     Address,
@@ -74,6 +72,10 @@ impl Page {
             Page::Money => "Money",
             Page::Time => "Time",
             Page::Cheats(cheats::Page::Player) => "Player",
+            Page::Cheats(cheats::Page::Clothing) => "Clothing",
+            Page::Cheats(cheats::Page::Character) => "Character",
+            Page::Cheats(cheats::Page::Teleport) => "Teleport",
+            Page::Mods => "Mods",
             Page::Cheats(cheats::Page::Vehicle) => "Vehicles",
             Page::Cheats(cheats::Page::World) => "World & weather",
             Page::Cheats(cheats::Page::Fun) => "Fun & glitches",
@@ -424,6 +426,9 @@ fn items(s: &mut State) -> Vec<Item> {
                 let label = Page::Cheats(p).title();
                 out.push(item(label, Show::Opens(format!("{set_up}/{all}")), Id::Go(Page::Cheats(p)), format!("{set_up} of {all} entries set up in cheats.toml.")));
             }
+            let mods = super::mods();
+            let loaded = mods.iter().filter(|m| m.state == super::ModState::Loaded).count();
+            out.push(item("Mods", Show::Opens(loaded.to_string()), Id::Go(Page::Mods), "The .dll and .asi mods loaded from the mods folders, and where to put them."));
             out.push(item("Memory tools", Show::Opens(String::new()), Id::Go(Page::Memory), "Search the game's memory for a value, write and freeze it."));
             out.push(item("Settings", Show::Opens(String::new()), Id::Go(Page::Settings), "Keys, frame-rate cap, upscaler, saving."));
             out
@@ -448,6 +453,7 @@ fn items(s: &mut State) -> Vec<Item> {
             out
         }
         Page::Money => finder_items(s, What::Cash),
+        Page::Mods => mods_items(),
         Page::Time => {
             let mut out = vec![speed_item()];
             out.extend(finder_items(s, What::Hour));
@@ -973,9 +979,7 @@ fn panel(s: &mut State) -> Panel {
     let at = cursor.min(list.len().saturating_sub(1));
     let top = if at < top { at } else if at >= top + VISIBLE { at + 1 - VISIBLE } else { top };
     let mut rows = vec![
-        row(Band::Head, vec![span(1, "Chocolate", Tone::Rgb(CHOCOLATE)), span(20, "MENU", Tone::Heading)]),
-        chocolate_bar(SQUARE_LIGHT),
-        chocolate_bar(SQUARE_DARK),
+        banner_row(s),
         row(Band::Title, vec![span(1, page.title(), Tone::Heading), span(COLUMNS - 11, "story mode", Tone::Dim)]),
     ];
     // As many rows as the list has, up to VISIBLE (the viewer's are its
@@ -1060,20 +1064,41 @@ fn panel(s: &mut State) -> Panel {
     Panel { columns: COLUMNS, rows }
 }
 
-/// One row of the chocolate bar under the menu's name: seven squares
-/// with grooves between them, then the foil it is unwrapped from.
-fn chocolate_bar(square: [u8; 3]) -> Row {
-    const SQUARES: u16 = 7;
-    const FOIL_PART: u16 = 9_000;
-    const GROOVE_PART: u16 = 900;
-    let each = (u16::MAX - FOIL_PART) / SQUARES;
-    let mut parts = Vec::new();
-    for _ in 0..SQUARES {
-        parts.push((each - GROOVE_PART, square));
-        parts.push((GROOVE_PART, GROOVE));
+/// The picture at the top: the player's alone, or Chocolate's with the
+/// menu's name over it.
+fn banner_row(s: &State) -> Row {
+    let height = overlay::image_height(COLUMNS, &s.banner);
+    let spans = if s.own_banner {
+        Vec::new()
+    } else {
+        vec![span(1, "Chocolate", Tone::Rgb(CREAM)), span(20, "MENU", Tone::Rgb(CHOCOLATE))]
+    };
+    row(Band::Image { image: s.banner.clone(), height }, spans)
+}
+
+/// The Mods page: what loaded, what did not, and where mods go.
+fn mods_items() -> Vec<Item> {
+    let mut out = Vec::new();
+    for m in super::mods() {
+        let (show, about) = match &m.state {
+            super::ModState::Loaded => (Show::Dot { on: true, usable: true }, format!("Loaded from {}.", m.path)),
+            super::ModState::Failed(code) => {
+                (Show::Text(format!("error {code}"), Tone::Rgb(OFF)), format!("{} did not load (Windows error {code}): the game runs without it.", m.path))
+            }
+            super::ModState::LeftToHost(host) => (Show::Text("by host".into(), Tone::Dim), format!("Loaded by {host}, which loads the .asi files beside it.")),
+        };
+        out.push(item(m.name.clone(), show, Id::Info, about));
     }
-    parts.push((FOIL_PART, FOIL));
-    row(Band::Meter { parts, mark: None, thick: 5 }, Vec::new())
+    if out.is_empty() {
+        out.push(item("No mods loaded", Show::Nothing, Id::Info, "Put .dll or .asi mods in the folder below, then start the game again."));
+    }
+    let folders = super::mod_folders();
+    let first = folders.first().cloned().unwrap_or_else(|| r"%LOCALAPPDATA%\chocolate\mods".into());
+    out.push(item("Where mods go", Show::Nothing, Id::Info, format!("{first} (read at start; LARP_NO_MODS=1 turns mods off).")));
+    for f in folders.iter().skip(1) {
+        out.push(item(format!("  also {f}"), Show::Nothing, Id::Info, f.clone()));
+    }
+    out
 }
 
 /// The Time page's game speed.
@@ -1195,14 +1220,14 @@ mod tests {
         let p = panel(&mut s);
         let t = texts(&p);
         assert_eq!(t[0], "Chocolate|MENU");
-        // The chocolate bar: two rows of squares, no text.
-        assert!(matches!(p.rows[1].band, Band::Meter { .. }) && matches!(p.rows[2].band, Band::Meter { .. }));
-        assert!(t[3].starts_with("Main menu"));
-        for name in ["Money", "Time", "Player", "Vehicles", "World & weather", "Weapons", "Fun & glitches", "Memory tools", "Settings"] {
+        // Chocolate's banner, with the name over it.
+        assert!(matches!(&p.rows[0].band, Band::Image { image, .. } if image.width == 552));
+        assert!(t[1].starts_with("Main menu"));
+        for name in ["Money", "Time", "Player", "Clothing", "Character", "Teleport", "Vehicles", "World & weather", "Weapons", "Fun & glitches", "Mods", "Memory tools", "Settings"] {
             assert!(t.iter().any(|r| r.starts_with(name)), "{name}: {t:?}");
         }
         assert!(!t.iter().any(|r| r.starts_with("Other")), "no misc entries, no page");
-        assert!(t.last().unwrap().ends_with("1/9"), "{t:?}");
+        assert!(t.last().unwrap().ends_with("1/13"), "{t:?}");
         // Every span fits the panel.
         for r in &p.rows {
             for sp in &r.spans {
@@ -1241,7 +1266,7 @@ mod tests {
         let mut s = test_state();
         s.menu.stack.push(Page::Time);
         let t = texts(&panel(&mut s));
-        assert!(t[4].starts_with("Game speed|"), "{t:?}");
+        assert!(t[2].starts_with("Game speed|"), "{t:?}");
         s.menu.stack = vec![Page::Settings];
         act_on(&mut s, RIGHT);
         assert_eq!(s.prefs.key_name(), "F12");
@@ -1256,13 +1281,13 @@ mod tests {
         let mut s = test_state();
         s.file.cheats[0].name = "A very long name of a cheat that goes on and on".into();
         s.menu.stack.push(Page::Cheats(cheats::Page::Player));
-        for page in [Page::Main, Page::Money, Page::Time, Page::Cheats(cheats::Page::Fun), Page::Cheats(cheats::Page::Player), Page::Settings, Page::Memory, Page::Frozen, Page::Viewer] {
+        for page in [Page::Main, Page::Money, Page::Time, Page::Mods, Page::Cheats(cheats::Page::Clothing), Page::Cheats(cheats::Page::Fun), Page::Cheats(cheats::Page::Player), Page::Settings, Page::Memory, Page::Frozen, Page::Viewer] {
             s.menu.stack = vec![page];
             let p = panel(&mut s);
             for r in &p.rows {
                 let mut end = 0;
                 for sp in &r.spans {
-                    if r.band == Band::Head {
+                    if matches!(r.band, Band::Head | Band::Image { .. }) {
                         continue;
                     }
                     assert!(sp.column as usize >= end, "{page:?}: {:?} overlaps", r.spans);
@@ -1278,8 +1303,8 @@ mod tests {
         let mut s = test_state();
         s.menu.stack = vec![Page::Money];
         let t = texts(&panel(&mut s));
-        assert!(t[4].starts_with("Cash the game shows|"), "{t:?}");
-        assert!(t[5].starts_with("Find my cash"), "{t:?}");
+        assert!(t[2].starts_with("Cash the game shows|"), "{t:?}");
+        assert!(t[3].starts_with("Find my cash"), "{t:?}");
         assert!(!t.iter().any(|r| r.starts_with("Max cash")), "nothing to set before it is found");
         // Found at two places: the setting rows appear.
         s.menu.cash.found = Some(Found { ty: Some(Type::I32), hits: vec![(0x1000, Num::Int(5)), (0x2000, Num::Int(5))], capped: false, scans: 2 });
@@ -1298,6 +1323,21 @@ mod tests {
         assert_eq!(clock::speed(), 0.25);
         act_on(&mut s, CONFIRM);
         assert_eq!(clock::speed(), 1.0);
+    }
+
+    #[test]
+    fn mods_page_lists_what_loaded_and_where_mods_go() {
+        let mut s = test_state();
+        s.menu.stack = vec![Page::Mods];
+        let t = texts(&panel(&mut s));
+        assert!(t.iter().any(|r| r.starts_with("Where mods go")), "{t:?}");
+        super::super::note_mod_folders(vec![r"C:\Users\me\AppData\Local\chocolate\mods".into(), r"C:\Games\mods".into()]);
+        super::super::note_mod("WorldSmith", r"C:\Games\mods\WorldSmith.asi", super::super::ModState::Loaded);
+        super::super::note_mod("Broken", r"C:\Games\mods\Broken.dll", super::super::ModState::Failed(193));
+        let t = texts(&panel(&mut s));
+        assert!(t.iter().any(|r| r.starts_with("WorldSmith|")), "{t:?}");
+        assert!(t.iter().any(|r| r.starts_with("Broken|error 193")), "{t:?}");
+        assert!(t.iter().any(|r| r.starts_with(r"  also C:\Games\mods")), "{t:?}");
     }
 
     #[test]

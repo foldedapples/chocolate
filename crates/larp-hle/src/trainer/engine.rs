@@ -428,6 +428,7 @@ enum Run {
     Slow,
     Randomizer,
     ResetFun,
+    SpawnRandom,
 }
 
 #[derive(Clone, Copy)]
@@ -734,7 +735,8 @@ fn group_of(text: &str) -> &str {
 }
 
 /// The toggles, and the command that goes with each one's change.
-const TOGGLES: [(Flag, Option<fn(bool) -> Cmd>); 25] = [
+const TOGGLES: [(Flag, Option<fn(bool) -> Cmd>); 26] = [
+    (Flag::Loop(hook::LOOP_VEH_CAR_JUMP), None),
     (Flag::Loop(hook::LOOP_RAINBOW_TRAFFIC), None),
     (Flag::Loop(hook::LOOP_VEH_HORN_BOOST), None),
     (Flag::Loop(hook::LOOP_PLAYER_GOD), Some(Cmd::SetPlayerGodMode)),
@@ -1317,6 +1319,7 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             let mut out = vec![
                 entry("Low Gravity", "Everything falls slowly. Off: the world's own gravity.", Shown::Toggle(l.gravity == LOW_GRAVITY), Run::LowGravity),
                 entry("Moon Jump", "Super jump with the moon's gravity. Off puts both back.", Shown::Toggle(l.moon), Run::Moon),
+                toggle(g, "Super Speed", "Run much faster (Player & Movement's Fast Run).", hook::LOOP_SUPER_RUN),
                 button("Ragdoll Now", "You go limp where you stand, and get up again.", Cmd::ForcePlayerRagdoll),
             ];
             if bound(&["fw_timer_time_scale"]) {
@@ -1327,7 +1330,10 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                 toggle(g, "Rainbow Paint", "Your own vehicle's paint cycles.", hook::LOOP_VEH_RAINBOW),
                 toggle(g, "Horn Boost", "Your vehicle surges while you sound the horn.", hook::LOOP_VEH_HORN_BOOST),
                 button("Bounce Cars", "The vehicles around you are thrown up once.", Cmd::LaunchNearbyVehicles { radius: 40.0, upward: 6.0 }),
+                toggle(g, "Car Jump", "While driving, Space or RB makes your vehicle jump.", hook::LOOP_VEH_CAR_JUMP),
                 entry("Traffic Randomizer", "Vehicles that drive in are swapped for others by chance. Off: the game's own traffic.", Shown::Toggle(l.randomizer), Run::Randomizer),
+                entry("Spawn Random Actor", "A civilian picked by chance, beside you. Clean Up Spawned removes it.", Shown::Button, Run::SpawnRandom),
+                entry("Clean Up Spawned", "Removes the actors and props this menu spawned, and nothing else of the world.", Shown::Info(format!("{} spawned", f.actors + f.props)), Run::Cleanup),
                 entry("Reset All Effects", "Every effect of this page off: gravity, jump, speed, paint and traffic as the game has them.", Shown::Button, Run::ResetFun),
             ]);
             out
@@ -1428,10 +1434,39 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                 info("Weapons", s.weapon_count.to_string(), "Weapons the engine found in the game."),
                 info("Actors", g.actors().len().to_string(), "Character and animal models the engine found in the game."),
                 info("Play As", if actors_bound() { "bound".into() } else { "unbound".into() }, "Whether the address table has what changing the player's model needs; unbound, the rows are left out."),
+                {
+                    let (value, about) = row_state(&f.session, "Wardrobe", &["strip_base_outfit_hash"]);
+                    info("Remove All Clothing", value, &about)
+                },
+                {
+                    let (value, about) = row_state(&f.session, "Wardrobe", &[]);
+                    info("Restore Outfit", value, &about)
+                },
                 info("Places", s.location_count.to_string(), "Named places to teleport to."),
                 info("Toggles On", toggles_on(g, l).to_string(), "Toggles that are on."),
             ]
         }
+    }
+}
+
+/// Where a row of `page` that needs the address-table entries `keys`
+/// stands, and exactly why: the engine's start, the game build it found,
+/// the binding, then the session.
+fn row_state(session: &Session, page: &str, keys: &[&str]) -> (String, String) {
+    let missing: Vec<&str> = keys.iter().copied().filter(|k| offset(k) == 0).collect();
+    match session {
+        Session::Off => ("engine off".into(), "The menu's engine is switched off (LARP_NO_MENU_ENGINE=1): no row over the game does anything.".into()),
+        Session::NotStarted(why) => ("not started".into(), format!("The menu's engine has not started ({why}).")),
+        _ if !missing.is_empty() => (
+            "unbound".into(),
+            format!("Left out of {page}: the address table for game build 1.0.2.1 has no {}.", missing.join(", ")),
+        ),
+        Session::Searching(note) => (
+            "no game build".into(),
+            format!("Listed on {page}, but the engine is not attached to the game: {}. It attaches only to game build 1.0.2.1; until then the row answers Unavailable.", if note.is_empty() { "still looking for the game's image" } else { note }),
+        ),
+        Session::Loading => ("standby".into(), format!("Listed on {page} and bound; the game is loading or paused, so it answers Not now.")),
+        Session::Ready => ("ready".into(), format!("Listed on {page} and bound{}; the engine is attached and the game's tick runs.", if keys.is_empty() { String::new() } else { format!(" ({})", keys.join(", ")) })),
     }
 }
 
@@ -1818,6 +1853,15 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             None => said(Mark::Unavailable, "The running game does not have this model."),
         },
         Run::RestoreCharacter if confirm => Done::Said(cx.a.restore_character(cx.g)),
+        Run::SpawnRandom if confirm => {
+            let list: Vec<Actor> = cx.g.actors().into_iter().filter(|a| a.kind == Kind::Civilian).collect();
+            if list.is_empty() {
+                return said(Mark::Unavailable, "The game lists no civilians yet.");
+            }
+            cx.l.rolls += 1;
+            let actor = &list[pick(f.ticks ^ cx.l.rolls, list.len())];
+            Done::Said(cx.a.spawn_actor(cx.g, actor.hash64, &actor.name))
+        }
         Run::Dog if confirm => match dog(&cx.g.actors()) {
             Some(actor) => play_as(cx, &actor),
             None => said(Mark::Unavailable, "The running game lists no dog."),
@@ -1920,7 +1964,7 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
         }
         Run::ResetFun if confirm => {
             let mut n = reset_fun(cx.g, cx.l);
-            for bit in [hook::LOOP_RAINBOW_TRAFFIC, hook::LOOP_VEH_RAINBOW, hook::LOOP_VEH_HORN_BOOST] {
+            for bit in [hook::LOOP_RAINBOW_TRAFFIC, hook::LOOP_VEH_RAINBOW, hook::LOOP_VEH_HORN_BOOST, hook::LOOP_SUPER_RUN, hook::LOOP_VEH_CAR_JUMP] {
                 if cx.g.flag(Flag::Loop(bit)) {
                     n += 1;
                     cx.g.set_flag(Flag::Loop(bit), false);
@@ -2300,6 +2344,60 @@ pub(super) mod tests {
         assert!(text(b.press(Live::Favorites, "Bravado Coupe", 0)).contains("does not list this vehicle"));
         assert_eq!(favorite(&fav, &mut b.p), "Bravado Coupe: no longer a favorite.");
         assert_eq!(b.rows(Live::Favorites)[0].label, "No favorites yet");
+    }
+
+    #[test]
+    fn glitches_and_fun_has_the_sandbox_and_reset_undoes_all_of_it() {
+        let mut b = Bench::new();
+        assert_eq!(
+            b.labels(Live::Fun),
+            ["Low Gravity", "Moon Jump", "Super Speed", "Ragdoll Now", "Slow Motion", "Rainbow Cars", "Rainbow Paint", "Horn Boost", "Bounce Cars", "Car Jump", "Traffic Randomizer", "Spawn Random Actor", "Clean Up Spawned", "Reset All Effects"]
+        );
+        assert_eq!(text(b.press(Live::Fun, "Super Speed", 0)), "Super Speed on.");
+        assert_eq!(text(b.press(Live::Fun, "Car Jump", 0)), "Car Jump on.");
+        // The same flag as Player & Movement's row: one effect, two places.
+        assert_eq!(b.row(Live::Player, "Fast Run").show, Shown::Toggle(true));
+        b.press(Live::Fun, "Moon Jump", 0);
+        b.press(Live::Fun, "Traffic Randomizer", 0);
+        assert_eq!(text(b.press(Live::Fun, "Reset All Effects", 0)), "4 effects reset.");
+        assert!(b.stage.flags.is_empty() && b.l.gravity == NORMAL_GRAVITY && !b.l.randomizer);
+        // A civilian, tracked for the clean-up; the player stays who they are.
+        let said = text(b.press(Live::Fun, "Spawn Random Actor", 0));
+        assert!(said.starts_with("Beach Walker") || said.starts_with("Jogger"), "{said}");
+        assert!(b.stage.game.sent.iter().any(|c| matches!(c, Cmd::SpawnPedEx { add_to_spooner: true, .. })));
+        assert!(!b.stage.game.sent.iter().any(|c| matches!(c, Cmd::SetPlayerSkinHash64(_))));
+        b.press(Live::Fun, "Clean Up Spawned", 0);
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::ClearBodyguards)));
+        // Car Jump is one of the toggles All Toggles Off turns off.
+        b.press(Live::Fun, "Car Jump", 0);
+        assert_eq!(all_off(&mut b.stage, &mut b.l), 1);
+    }
+
+    #[test]
+    fn engine_status_says_exactly_why_a_wardrobe_row_is_or_is_not_there() {
+        let keys = ["strip_base_outfit_hash"];
+        assert_eq!(
+            row_state(&Session::Ready, "Wardrobe", &keys),
+            ("ready".into(), "Listed on Wardrobe and bound (strip_base_outfit_hash); the engine is attached and the game's tick runs.".into())
+        );
+        assert_eq!(row_state(&Session::Loading, "Wardrobe", &keys).0, "standby");
+        let (value, why) = row_state(&Session::Searching("title image not recognised".into()), "Wardrobe", &keys);
+        assert_eq!(value, "no game build");
+        assert!(why.contains("title image not recognised") && why.contains("game build 1.0.2.1"), "{why}");
+        assert_eq!(row_state(&Session::Off, "Wardrobe", &keys).0, "engine off");
+        assert_eq!(row_state(&Session::NotStarted("no folder".into()), "Wardrobe", &keys), ("not started".into(), "The menu's engine has not started (no folder).".into()));
+        // A binding the table lacks: the row is left out, and that is said first.
+        assert_eq!(
+            row_state(&Session::Ready, "Wardrobe", &["strip_base_outfit_hash", "no_such_binding"]),
+            ("unbound".into(), "Left out of Wardrobe: the address table for game build 1.0.2.1 has no no_such_binding.".into())
+        );
+        // The table of this build has the strip's binding, so the row is listed.
+        let mut b = Bench::new();
+        assert!(b.labels(Live::Wardrobe).contains(&"Remove All Clothing".to_owned()));
+        assert_eq!(text(b.press(Live::Wardrobe, "Remove All Clothing", 0)), "All removable clothing off: queued for the game.");
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::StripPlayerClothes)));
+        b.press(Live::Wardrobe, "Restore Original Outfit", 0);
+        assert!(b.stage.game.sent.iter().any(|c| matches!(c, Cmd::RestoreDefaultOutfit)));
     }
 
     #[test]

@@ -47,6 +47,12 @@ fn subdir(root: &Path, sub: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// A folder of the user's that is the same however the layer was started:
+/// the default, whatever `LARP_DATA_DIR` and `LARP_CACHE_DIR` say. Not made here.
+pub fn shared_dir(name: &str) -> Result<PathBuf> {
+    default_dir(name)
+}
+
 /// The folder under `%LOCALAPPDATA%` (or the XDG or home cache) that holds this build's data
 /// and caches. The experimental chocolate-next build has its own, so it never shares saves or
 /// caches with Chocolate (`chocolate`), VODKA or LarpCity (`larp`).

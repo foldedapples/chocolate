@@ -32,8 +32,29 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
     }
+    shipped_list();
     replacements();
     build_id();
+}
+
+/// `shipped_shaders.rs` in `OUT_DIR`: the replacement programs this build
+/// ships (`<16 hex>.<stage>`, sorted), for `pc-setup` to tell the build's own
+/// files from others in the folder (`src/pcsetup.rs`, from Chocolate).
+fn shipped_list() {
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+    let mut names: Vec<String> = std::fs::read_dir(&sources)
+        .map(|d| {
+            d.flatten()
+                .filter_map(|e| e.file_name().to_str()?.strip_suffix(".hlsl").map(str::to_owned))
+                .filter(|n| profile(n).is_some())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let list: String = names.iter().map(|n| format!("    \"{n}\",\n")).collect();
+    std::fs::write(out.join("shipped_shaders.rs"), format!("pub const SHIPPED: &[&str] = &[\n{list}];\n"))
+        .expect("OUT_DIR is writable");
 }
 
 /// Embeds `VODKA_BUILD_ID` (set by `scripts/build-release.ps1` to the commit

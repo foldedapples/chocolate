@@ -11,6 +11,7 @@ mod hooks;
 mod inspect;
 mod mips;
 mod mods;
+mod pcsetup;
 mod pieces;
 mod run;
 mod shader;
@@ -163,6 +164,28 @@ enum Command {
     /// (`larp-gpu` `nvprofile.rs`). Exit code 0 set, 1 failed, 2 needs
     /// administrator rights, 3 nothing to do here.
     Nvprofile,
+    /// Check this PC for the game: its files, the card and driver, memory
+    /// and free space, the runtimes, the shader replacements in force and any
+    /// that are not this build's, frame generation, the card Windows picks,
+    /// and programs that fight the game. Says what needs fixing and what is
+    /// in force; changes nothing without --apply (Chocolate's `pc-setup`).
+    #[cfg(windows)]
+    PcSetup {
+        /// The game's executable or folder (default: options.ini's game_exe,
+        /// else LARP_GAME_DIR).
+        #[arg(long, value_name = "EXE")]
+        game: Option<PathBuf>,
+        /// Make the fix of one check (its id is shown beside it). A change
+        /// outside chocolate-next's folder asks you to type yes first.
+        #[arg(long, value_name = "CHECK")]
+        apply: Option<String>,
+        /// Say yes to that change in advance (for a launcher that asked you).
+        #[arg(long, requires = "apply")]
+        approve: bool,
+        /// The checks as JSON, for a launcher.
+        #[arg(long, conflicts_with = "apply")]
+        json: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -239,6 +262,8 @@ fn main() -> Result<()> {
         }
         Command::Config => show_config(),
         Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
+        #[cfg(windows)]
+        Command::PcSetup { game, apply, approve, json } => pcsetup::command(game, apply, approve, json),
     }
 }
 

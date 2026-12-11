@@ -22,6 +22,7 @@ mod nvprofile;
 mod pieces;
 mod recommend;
 mod run;
+mod saves;
 mod shader;
 mod startup_report;
 mod subrender;
@@ -185,6 +186,13 @@ enum Command {
     },
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
+    /// Show where the game's save is, the folder to put a save in to use it
+    /// (`import-save`, taken in at the next start) and the backups.
+    Saves {
+        /// Also copy the current save into a new backup.
+        #[arg(long)]
+        backup: bool,
+    },
     /// Report startup timings from the latest play.log without starting the game.
     StartupReport {
         /// Use a specific log instead of looking in the usual logs folders.
@@ -337,6 +345,7 @@ fn main() -> Result<()> {
         }
         Command::Config => show_config(),
         Command::ZipLogs => ziplogs::run(),
+        Command::Saves { backup } => saves::command(backup),
         Command::StartupReport { log } => startup_report::run(log),
         #[cfg(windows)]
         Command::NvProfile { mb, remove, exes } => {

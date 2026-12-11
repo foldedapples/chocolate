@@ -76,6 +76,11 @@ pub fn run(
         HostPolicy::default()
     });
     let wanted = |dll: &str| title_dll(&resolver.host, dll);
+    // A save put in the profile's import-save folder is taken in before the
+    // title can open its saves (the old one kept in save-backups).
+    if execute {
+        crate::saves::import_at_start(&cfg.data_dir.join(format!("{:08X}", title.id)));
+    }
     let storage = cfg.data_subdir(&format!("{:08X}/storage", title.id))?;
     println!(
         "title          {:08X}, storage {} ({} MB)",

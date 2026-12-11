@@ -67,6 +67,20 @@ These are inside this folder, so they are kept apart from CNF Larp, LarpCity
 and Darner. Extracting a newer zip over this folder, or running
 configure.cmd again, never overwrites options.ini, data\, mods\ or cache\.
 
+Using a save
+------------
+  Close the game, then put the save's two folders, saves and storage (as
+  Chocolate, LarpCity, Darner and VIctory keep them in data\7952987A\), in
+    data\7952987A\import-save\
+  (or the folder that holds them). The next start takes it in and first
+  moves your own save to data\7952987A\save-backups\<date and time>\.
+  To go back, copy a backup's saves and storage into import-save again.
+  chocolate.exe saves            shows these folders
+  chocolate.exe saves --backup   copies your save into save-backups
+  Started from AmericasLauncher, the folders are in
+  %LOCALAPPDATA%\chocolate\data\7952987A\ instead.
+  Saves from an Xbox console cannot be used: they are not in this form.
+
 Visual C++ runtime
 ------------------
   chocolate.exe needs Microsoft's Visual C++ 2015-2022 x64 runtime, which

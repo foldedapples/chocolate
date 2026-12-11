@@ -23,6 +23,10 @@ What Chocolate adds on top of LarpCity (details and authors in [NOTICE.md](NOTIC
   that PC (LarpCity's, from players' reports) are applied without a prompt and listed in the log.
   It runs once per card, so your own F10 changes stay. `CHOCOLATE_AUTO_OPTIMIZE=0` turns it off;
   delete `chocolate-auto-optimize.txt` beside `settings.ini` to run it again.
+- **Save import:** put a save (its `saves` and `storage` folders) in
+  `%LOCALAPPDATA%\chocolate\data\7952987A\import-save` while the game is closed; the next start
+  takes it in and moves your current save to `save-backups\<date and time>` beside it.
+  `chocolate.exe saves` shows the folders; `chocolate.exe saves --backup` copies your save there.
 - **AmericasLauncher's mods:** mods its Mods page installs for Custom Runners (World Smith
   Trainer VI, in `%LOCALAPPDATA%\victory\mods`) are loaded too.
 

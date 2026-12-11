@@ -1922,11 +1922,20 @@ pub(crate) fn set_profile(p: Profile) -> Result<PathBuf, String> {
 }
 
 fn default_vehicle_auto_center() -> AutoCenterMode {
-    std::env::var("LARP_VEHICLE_AUTO_CENTER")
-        .or_else(|_| std::env::var("DARNER_VEHICLE_AUTO_CENTER"))
-        .ok()
-        .and_then(|v| AutoCenterMode::parse(&v))
-        .unwrap_or(AutoCenterMode::On)
+    auto_center_from(
+        std::env::var("LARP_VEHICLE_AUTO_CENTER")
+            .or_else(|_| std::env::var("DARNER_VEHICLE_AUTO_CENTER"))
+            .ok()
+            .as_deref(),
+    )
+}
+
+/// The vehicle camera's mode from the launcher's variable; unset (or not a
+/// mode), `auto`: Chocolate is started straight by launchers that set no
+/// variable, and `auto` suits both hands: the camera stays where the mouse
+/// left it for 1.5 s, then centres as the title's own does for a pad.
+fn auto_center_from(value: Option<&str>) -> AutoCenterMode {
+    value.and_then(AutoCenterMode::parse).unwrap_or(AutoCenterMode::Auto)
 }
 
 fn default_controls_ini_text(keyboard_driving: bool) -> String {
@@ -3833,6 +3842,14 @@ mod tests {
         let bound = bound_keys_of(&cfg);
         assert!(!keys_of(&bound, C::LeftShoulder).contains(&0x05));
         assert!(keys_of(&bound, C::LeftStickUp).contains(&0x05));
+    }
+
+    #[test]
+    fn vehicle_camera_is_auto_unless_the_launcher_says() {
+        assert_eq!(auto_center_from(None), AutoCenterMode::Auto);
+        assert_eq!(auto_center_from(Some("nonsense")), AutoCenterMode::Auto);
+        assert_eq!(auto_center_from(Some("0")), AutoCenterMode::Off);
+        assert_eq!(auto_center_from(Some("1")), AutoCenterMode::On);
     }
 
     #[test]

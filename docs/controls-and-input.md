@@ -54,7 +54,7 @@ Use `profile = classic`, `profile = modern` or `profile = custom` in `controls.i
 
 ### Vehicle Controls
 - **Keyboard driving** (on by default in Classic PC, configurable with `keyboard_driving` in `controls.ini`). At the wheel, `W` / `S` are gas / brake, `A` / `D` steer, `Space` is the handbrake, and `Shift` / `Ctrl` lean. In the Cinematic Camera and other non-gameplay vehicle cameras (body / mod shop menus) `Shift` / `Ctrl` keep their normal bindings, so Classic PC `Ctrl` is **B** (back / exit) there.
-- **No vehicle camera auto-center** (`vehicle_auto_center = 0`, or `LARP_VEHICLE_AUTO_CENTER=0`): in a vehicle the camera stays where you left it.
+- **Vehicle camera auto-center** is `auto` in Chocolate unless the launcher sets `LARP_VEHICLE_AUTO_CENTER`: after you move the camera with the mouse it stays there for 1.5 s, then centres as on a pad. `vehicle_auto_center = 0` (or `LARP_VEHICLE_AUTO_CENTER=0`) keeps it where you left it; `1` is the game's own.
 - **`F8`** cycles vehicle camera auto-center between `auto`, `off` and `on`, and saves the choice as `vehicle_auto_center` in `controls.ini`. It works only while the auto-center hook is active (build 1.0.2.1).
 - **`F5`** switches on-foot keys on and off. While it's on, keyboard driving and the flight keys are off, so in a vehicle your keys do what they do on foot. It isn't saved, so it is always off when the game starts.
 
@@ -89,6 +89,7 @@ Original exported icon classes follow the live style too, including hint UI that
 Enhanced `larp.exe` includes **native HID support** over **both USB and Bluetooth** — no third-party remappers needed!
 
 1. **Close DS4Windows and Steam completely** before launching! Both tools intercept or create virtual Xbox controllers that conflict with native HID polling.
+   DS4Windows is not needed: Chocolate reads the pad itself. With DS4Windows running, the game takes its virtual Xbox pad first, so you get Xbox prompts and no adaptive triggers, light bar or haptics. If DS4Windows installed **HidHide**, turn its hiding off (or uninstall it): a hidden DualSense is hidden from Chocolate too.
 2. Connect your DualSense or DualShock 4 via USB or Bluetooth and launch `series-s.cmd` or `series-x.cmd`.
 3. **PlayStation Prompts** (`Cross`, `Circle`, `Square`, `Triangle`, `L1`–`R2`, `Touchpad`) activate **automatically** when `LARP_PROMPTS=auto` detects a PlayStation controller.
 4. **Full PS5 DualSense Features** activate **automatically** whenever a PlayStation pad is connected — including pads woken from sleep or plugged in **after** `larp` starts (build `1.0.2.1`; Xbox controllers keep stock Xbox rumble and trigger behavior while no PlayStation pad is connected, and with `LARP_CONTROLS=auto`, `LARP_PROMPTS=auto` switches to PlayStation prompts once the pad is used):

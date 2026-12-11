@@ -12,6 +12,7 @@ Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 ### What's new
 
 - **Nothing changes in the game.** The files in the zip differ from alpha.7 only in the version they report.
+- **About the numbers:** v0.1.0-alpha.5 and v0.1.0-alpha.6 were never published (their builds stopped at a packaging check), so v0.1.0-alpha.7 was the first release after alpha.4 and carries everything listed under all three.
 - **Project rules:** changes now reach `main` through a pull request with the CI checks green; force-pushes and deleting `main` are blocked. The Release job is the only workflow job that may write to the repository.
 - **Commit hygiene:** commits carry the maintainer's identity only, with no assistant co-author or session lines; `docs/agents/committing.md` has the checklist. A leftover co-author line was removed from the AmericasLauncher patch file.
 

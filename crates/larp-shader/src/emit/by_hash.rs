@@ -916,16 +916,20 @@ mod tests {
         }
     }
 
+    /// TV_GenerateTiles (`0x1aa247ed3653b616`, 8 x 8 x 1 wave64 CS) runs as lane pairs on a
+    /// 32-lane host (`whole.rs`), so its key holds the pairs source (tag 14) beside the
+    /// `own_bits` one (tag 13), and on a 64-lane host neither.
     #[test]
-    fn tag13_includes_local_waves() {
-        // `0x1aa247ed3653b616` has `Rule::LocalWaves` which falls back to `own_bits::find`.
+    fn water_tiles_take_lane_pairs_on_wave32_hosts() {
         const H: u64 = 0x1aa247ed3653b616;
-        assert_eq!(rule_of(H), Some(Rule::LocalWaves));
-        let p = cs_program(true, [128, 1, 1]);
+        assert_eq!(rule_of(H), Some(Rule::LanePairs));
+        let p = cs_program(true, [8, 8, 1]);
         let mut tags = Vec::new();
         let _ = rules_digest(H, Some(&p), Rules::default(), true, Some(&mut tags));
-        assert!(tags.contains(&3));
-        assert!(tags.contains(&13), "LocalWaves fallback must keep tag 13");
+        assert!(tags.contains(&3) && tags.contains(&13) && tags.contains(&14), "{tags:?}");
+        tags.clear();
+        let _ = rules_digest(H, Some(&p), Rules::default(), false, Some(&mut tags));
+        assert!(tags.contains(&3) && !tags.contains(&13) && !tags.contains(&14), "{tags:?}");
     }
 
     #[test]

@@ -185,7 +185,7 @@ enum Pending {
     Deposit { amount: i64, before: Option<(i64, i64)>, since: u64 },
     Wanted { was: Option<i32>, since: u64 },
     Outfit { handle: u32, name: String, since: u64 },
-    Restore { to: Option<u32>, was: u32, since: u64 },
+    Restore { to: u32, since: u64 },
     Spawn {
         name: String,
         spawns: u64,
@@ -208,8 +208,9 @@ enum Pending {
 #[derive(Debug, Default)]
 pub(super) struct Actions {
     pending: Vec<Pending>,
-    /// The outfit worn before this menu first changed it.
-    original_outfit: Option<u32>,
+    /// The outfit each character wore before this menu first changed it:
+    /// by the player's model (zero where it could not be read).
+    original_outfits: Vec<(u64, u32)>,
     /// What this menu did to vehicles, by vehicle.
     customs: Vec<(u64, Custom)>,
     /// This menu changed who the player is, and has not seen it undone.
@@ -320,25 +321,34 @@ impl Actions {
         outcome(Mark::Working, format!("{name}: putting it on..."))
     }
 
-    /// The character's own outfit again.
+    /// The outfit the character played now wore before this menu first
+    /// changed it. Without one, nothing is sent.
     pub(super) fn restore_outfit(&mut self, g: &mut (impl Game + ?Sized)) -> Outcome {
         let f = match Self::ready(g) {
             Ok(f) => f,
             Err(o) => return o,
         };
+        let Some(to) = self.original_outfit(f.model) else {
+            return outcome(Mark::Unavailable, "Nothing to restore: this menu has not changed this character's outfit (the original is noted at the first change, for each character).");
+        };
         if let Err(o) = Self::sent(g, Cmd::RestoreDefaultOutfit).and_then(|()| Self::sent(g, Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })) {
             return o;
         }
         self.pending.retain(|p| !matches!(p, Pending::Outfit { .. } | Pending::Restore { .. }));
-        self.pending.push(Pending::Restore { to: self.original_outfit, was: f.outfit, since: f.ticks });
+        self.pending.push(Pending::Restore { to, since: f.ticks });
         outcome(Mark::Working, "Restoring the original outfit...")
     }
 
-    /// Notes the outfit worn as the one to restore, before the first change.
+    /// Notes the outfit worn as the one to restore for the character played
+    /// now, before the first change of any kind to it.
     pub(super) fn keep_outfit(&mut self, f: &Facts) {
-        if self.original_outfit.is_none() && f.outfit != 0 {
-            self.original_outfit = Some(f.outfit);
+        if f.outfit != 0 && self.original_outfit(f.model).is_none() {
+            self.original_outfits.push((f.model, f.outfit));
         }
+    }
+
+    fn original_outfit(&self, model: u64) -> Option<u32> {
+        self.original_outfits.iter().find(|o| o.0 == model).map(|o| o.1)
     }
 
     /// Makes the player the model `hash64` (an animal with `animal`). The
@@ -576,18 +586,16 @@ impl Actions {
                     None
                 }
             }
-            Pending::Restore { to, was, since } => {
+            Pending::Restore { to, since } => {
                 if !settled(*since) {
                     return None;
                 }
-                match *to {
-                    Some(original) if f.outfit == original => Some(outcome(Mark::Confirmed, "Original outfit restored (the game reads it back).")),
-                    None if f.outfit != 0 && f.outfit != *was => Some(outcome(Mark::Confirmed, "The character's own outfit is worn (the game reads a different outfit than before).")),
-                    None if late(*since) => {
-                        Some(outcome(Mark::Unavailable, "Restore sent. Nothing to compare with: this menu had not changed the outfit, and the game reads the same one."))
-                    }
-                    Some(_) if late(*since) => Some(outcome(Mark::Failed, "Original outfit not confirmed: the game reads another outfit.")),
-                    _ => None,
+                if f.outfit == *to {
+                    Some(outcome(Mark::Confirmed, "Original outfit restored (the game reads it back)."))
+                } else if late(*since) {
+                    Some(outcome(Mark::Failed, "Original outfit not confirmed: the game reads another outfit."))
+                } else {
+                    None
                 }
             }
             Pending::Spawn { name, spawns, enter, seating, custom, copy, since } => {
@@ -1033,5 +1041,51 @@ pub(super) mod tests {
         assert_eq!(dollars(1_000), "$1,000");
         assert_eq!(dollars(10_000_000), "$10,000,000");
         assert_eq!(dollars(-1_250), "-$1,250");
+    }
+    /// The made-up game's other lead, and the outfit it starts in.
+    const JASON: u64 = 0x7A50;
+
+    #[test]
+    fn the_original_outfit_is_each_characters_own() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        // Lucia's outfit (7) is noted at her first change.
+        a.outfit(&mut g, 21, "Beach");
+        settle(&mut a, &mut g);
+        // The lead changes to Jason, in his own outfit (30).
+        g.facts.model = JASON;
+        g.facts.lead = Some(Lead::Jason);
+        g.facts.outfit = 30;
+        g.default_outfit = 30;
+        a.outfit(&mut g, 40, "Raincoat");
+        settle(&mut a, &mut g);
+        assert_eq!(g.facts.outfit, 40);
+        assert_eq!(a.restore_outfit(&mut g).mark, Mark::Working);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done[0].mark, Mark::Confirmed, "{}", done[0].text);
+        assert_eq!(g.facts.outfit, 30);
+        // Back on Lucia, hers is the one restored.
+        g.facts.model = LUCIA;
+        g.facts.lead = Some(Lead::Lucia);
+        g.facts.outfit = 21;
+        g.default_outfit = 7;
+        a.restore_outfit(&mut g);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done[0].mark, Mark::Confirmed, "{}", done[0].text);
+        assert_eq!(g.facts.outfit, 7);
+    }
+
+    #[test]
+    fn restore_without_a_noted_outfit_is_unavailable_and_sends_nothing() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        assert_eq!(a.restore_outfit(&mut g).mark, Mark::Unavailable);
+        assert!(g.sent.is_empty() && !a.working());
+        // Noted for Lucia only: Jason has none.
+        a.outfit(&mut g, 21, "Beach");
+        settle(&mut a, &mut g);
+        g.facts.model = JASON;
+        g.facts.outfit = 30;
+        let sent = g.sent.len();
+        assert_eq!(a.restore_outfit(&mut g).mark, Mark::Unavailable);
+        assert_eq!(g.sent.len(), sent);
     }
 }

@@ -36161,24 +36161,27 @@ fn step_pending_custom_char_apply(base: u64, rvas: &RvaTable, tick: u64) {
                     enqueue_metaped_item_on_main_ex(base, rvas, item_hash, var_hash, nearest, true);
                 }
             }
-            // Exact bug-free physique & morph order:
-            // 1) Reset stale granular morphs FIRST so they never zero out the new fat/muscle keys!
-            apply_reset_all_granular_body_morphs(base, rvas, nearest);
-            // 2) Apply fat/muscle + native height (cm) + explicit scale ONLY if not clobbering height!
-            if !nearest {
-                apply_body_fat_muscle(base, rvas, job.spec.body_fat, job.spec.body_muscle);
-                let h_cm = u32::from(job.spec.body_height_cm.clamp(120, 240));
-                apply_ped_height_cm(base, rvas, h_cm);
-                if let Some(sc) = crate::custom_chars::effective_override_scale(
-                    job.spec.body_height_cm,
-                    job.spec.player_scale,
-                ) {
-                    BODY_SCALE_BITS.store(sc.to_bits(), Ordering::Relaxed);
-                    apply_player_scale(base, rvas, sc);
+            // Chocolate: a spec without a body (`apply_body == false`) leaves the physique as it is.
+            if job.spec.apply_body {
+                // Exact bug-free physique & morph order:
+                // 1) Reset stale granular morphs FIRST so they never zero out the new fat/muscle keys!
+                apply_reset_all_granular_body_morphs(base, rvas, nearest);
+                // 2) Apply fat/muscle + native height (cm) + explicit scale ONLY if not clobbering height!
+                if !nearest {
+                    apply_body_fat_muscle(base, rvas, job.spec.body_fat, job.spec.body_muscle);
+                    let h_cm = u32::from(job.spec.body_height_cm.clamp(120, 240));
+                    apply_ped_height_cm(base, rvas, h_cm);
+                    if let Some(sc) = crate::custom_chars::effective_override_scale(
+                        job.spec.body_height_cm,
+                        job.spec.player_scale,
+                    ) {
+                        BODY_SCALE_BITS.store(sc.to_bits(), Ordering::Relaxed);
+                        apply_player_scale(base, rvas, sc);
+                    }
                 }
+                // 3) Apply all granular morphs in ONE batched rebind pass (zero frame hitch!).
+                apply_granular_body_morphs_batch(base, rvas, &job.spec.granular_morphs, nearest);
             }
-            // 3) Apply all granular morphs in ONE batched rebind pass (zero frame hitch!).
-            apply_granular_body_morphs_batch(base, rvas, &job.spec.granular_morphs, nearest);
 
             if job.spec.items.is_empty() {
                 job.phase = CustomCharPhase::WaitFinalCleanup {

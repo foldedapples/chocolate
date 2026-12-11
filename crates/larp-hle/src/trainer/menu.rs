@@ -1002,6 +1002,10 @@ mod tests {
         fn wear_pack(&mut self, folder: &std::path::Path, outfit: usize) -> Result<String, String> {
             self.stage().wear_pack(folder, outfit)
         }
+
+        fn wear_look(&mut self, name: &str) -> Result<String, String> {
+            self.stage().wear_look(name)
+        }
     }
 
     /// A menu over a made-up game that is in the world.

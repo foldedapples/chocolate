@@ -85,6 +85,9 @@ pub struct CustomCharApplySpec {
     /// When `true` (Saved Outfit presets) and a Protagonist Swap is active, layer ONLY clothing
     /// garments + body morphs onto the swapped character without resetting their swapped face/head!
     pub preserve_swapped_head: bool,
+    /// When `false`, the physique step is skipped: fat, muscle, height, scale and granular morphs
+    /// stay as the player has them (Chocolate: its saved looks carry no body it could read).
+    pub apply_body: bool,
 }
 
 impl CustomCharPack {
@@ -115,6 +118,7 @@ impl CustomCharPack {
             granular_morphs: outfit.granular_morphs.clone(),
             nearest_npc,
             preserve_swapped_head: false,
+            apply_body: true,
         })
     }
 }
@@ -140,6 +144,7 @@ pub fn spec_from_saved_outfit(saved: &SavedOutfit, nearest_npc: bool) -> CustomC
         granular_morphs: saved.granular_morphs.clone(),
         nearest_npc,
         preserve_swapped_head: true,
+        apply_body: true,
     }
 }
 

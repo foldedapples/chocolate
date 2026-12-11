@@ -69,17 +69,28 @@ opt-level = 2
 [profile.release]
 debug = "line-tables-only"
 # Across crates: every title call enters `larp-hle` and crosses into
-# `larp-gpu`, and without this nothing is inlined over that line.
-lto = "thin"
+# `larp-gpu`, and without this nothing is inlined over that line. Fat LTO
+# with one codegen unit, as VODKA builds its releases (skuza-oss/vodka
+# scripts/build-release.ps1): the whole program optimised as one, at the
+# cost of a longer build. (VODKA's `-C target-cpu=x86-64-v3` is not taken:
+# such a build does not start on a processor without AVX2.)
+lto = "fat"
+codegen-units = 1
 
 # The development build: release code generation plus the `diagnostics`
 # feature (`cargo build --profile diag -p larp --features diagnostics`),
 # kept in its own folder so it does not evict the plain release build.
 [profile.diag]
 inherits = "release"
+# Faster to build than a release: thin LTO, the default codegen units.
+lto = "thin"
+codegen-units = 16
 
 # The profiling build: release code generation plus the `tracy` feature
 # (`cargo build --profile tracy -p larp --features tracy`), in its own
 # folder beside release and diag.
 [profile.tracy]
 inherits = "release"
+# Faster to build than a release: thin LTO, the default codegen units.
+lto = "thin"
+codegen-units = 16

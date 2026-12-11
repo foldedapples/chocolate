@@ -4,7 +4,7 @@ Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex,
 
 ## 1. Hard Invariants (Never Violate)
 - **PR #376 PSO blob scoping (`crates/larp-gpu/src/pipeline/blobs.rs`):** Never weaken native Windows per-adapter / per-driver / per-PIX scoping. `legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory` must pass.
-- **Platform gating (`CONTRIBUTING.md` Rule 2):** AMD-only and Linux/Wine-only workarounds must be gated behind `is_amd()` / `on_wine()` or target `amd-test` / `linux-test` — never break Windows NVIDIA `main`.
+- **Platform gating (`CONTRIBUTING.md` Rule 2):** vendor- and platform-only workarounds are gated at runtime (`is_amd()`, `is_discrete_nvidia()`, `on_wine()`, the adapter vendor id) or target `amd-test` / `linux-test` — never break Windows NVIDIA `main`.
 - **No binaries or copyrighted assets:** Never commit `.exe`, `.dll`, `.pdb`, `.zip`, game dumps, proprietary SDKs, or trademarked game titles.
 - **Pure LF on `linux/*`:** Every `linux/*.sh` and `linux/*.env` file must be pure LF (`0` CR bytes) and pass `bash -n`.
 - **Valid `locales/*.json`:** Every locale file must parse as valid UTF-8 JSON (checked in Hygiene CI).
@@ -41,6 +41,10 @@ Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex,
 - **Before / After evidence required for `perf`, `shader`, and `gpu` PRs:** Include measured numbers (`larp translate --jobs 8 <path>` wall time — pass the same input path for both measurements, or use the same `LARP_GAME_DIR` when omitting the path — DXIL byte delta, FPS / frame-time p99, or VRAM/RAM delta). For `larp-shader/`, confirm both **wave32 (NVIDIA)** and **wave64 (AMD)** impact. For `larp-gpu/` / RT, check D3D12/Vulkan spec validity (Debug Layer / validation / DRED).
 - **Regression test required (code/bugfix PRs):** Add a unit test covering the fixed edge case or invariant (not required for pure `docs/`, `locales/*.json`, or `linux/*.sh` PRs).
 - **Honest verification:** Only check build/test/hardware boxes you actually ran.
+- **Validation level:** every PR names the highest level it reached (Not tested … Extended gameplay tested) and what ran; hardware, vendors and OSes not run are written as unverified ([testing](docs/agents/testing.md#validation-levels)).
+- **Required checks:** run the five commands in `CONTRIBUTING.md` (tests, diagnostics check, release build, clippy, `fmt --check`) before opening or merging; name the toolchains you ran.
+- **Labels:** every PR gets `cache:*`, `size:*`, a `goal:*` and its area labels; `reviewed-ready` only after a full review, and an agent never stands in for a required human approval ([reviewing](docs/agents/reviewing.md#labels)).
+- **Upstream ports** (LarpCity, VODKA, Darner): name the repo and commit, check the licence, keep the author, keep or add the regression test, one fix per PR ([CONTRIBUTING](CONTRIBUTING.md#upstream-fixes-larpcity-vodka-darner-others)).
 - **Tests never flake:** assert on typed values, not captured log text; no timing-dependent asserts; isolate tests that read process-wide state ([testing](docs/agents/testing.md)).
 - **Timing evidence:** base and head on the same machine, alternating runs, medians; list the programs whose DXIL changed ([coding](docs/agents/coding.md)).
 - **Stacked PRs:** say "builds on #N" in the description and merge in that order.
@@ -72,6 +76,7 @@ Keep work focused, verified, and lightweight. All AI agents (Claude Code, Codex,
 ## 6. Releases, Branches & Commits (`foldedapples/chocolate`)
 - **Every finished batch of work ends on `main` as one new alpha:** `v0.1.0-alpha.N` (next unused number; never move a tag) with the version, `CHANGELOG.md`, the Windows FULL zip and its SHA-256, as a GitHub prerelease built by the Release workflow from that exact commit; wait for it and verify the public assets before reporting ([releasing](docs/agents/releasing.md)).
 - **Significant changes go through a pull request; small ones straight to `main`:** a change to runtime behaviour (GPU, shaders, audio, pacing, memory, the menu's game hooks) goes on a topic branch with a PR, merged after green CI (and the runtime evidence §3 asks for); docs, locales and CI fixes may go straight to `main`. A merged branch is deleted; `main` blocks force-push and deletion; never rewrite its history ([releasing](docs/agents/releasing.md#branches)).
+- **Branches:** `main` (validated), `amd-test`, `linux-test`, `experimental/vodka-next` (never merged into `main` without runtime validation), and `feature/*`, `fix/*`, `perf/*` or an area prefix for topic branches.
 - **Channels:** Nightly (CI artifact of `main`), Alpha (tagged prerelease), Beta and Stable (promoted alphas with runtime evidence); nothing is promoted on unit tests alone ([releasing](docs/agents/releasing.md#channels)).
 - **Commits carry the maintainer's identity and nothing private:** author and committer are the repo owner's configured GitHub identity; no AI co-author or session trailers, session links, prompts, transcripts, secrets, or private paths in commit messages, PRs, release notes, logs or artifacts; read the staged diff and the final message before every push ([committing](docs/agents/committing.md)).
 - **Credit stays:** never drop a human contributor's authorship or `Co-authored-by`, or an upstream licence notice (`LICENSE`, `NOTICE`, `third_party/`).

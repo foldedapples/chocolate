@@ -953,14 +953,24 @@ pub(crate) fn save_soon() {
     send(Job::Created);
 }
 
-/// At the end (`end_title`): waits up to 2 s for the
-/// writer's queue to be written, then says the counts.
+/// At the end (`end_title`): waits up to 10 s (`LARP_BLOB_FLUSH_SECS`,
+/// 0 to 60) for the writer's queue to be written, then says the counts.
+/// An entry left in the queue is compiled again at the next launch, and a
+/// title closed in the middle of its first compile can leave thousands.
 pub(crate) fn end() {
     let began = Instant::now();
-    while COUNTS.queue.load(Relaxed) > 0 && began.elapsed() < Duration::from_secs(2) {
+    let wait = Duration::from_secs(flush_secs(std::env::var("LARP_BLOB_FLUSH_SECS").ok().as_deref()));
+    if COUNTS.queue.load(Relaxed) > 0 {
+        tracing::info!(left = COUNTS.queue.load(Relaxed), "pipeline blobs: writing the last entries");
+    }
+    while COUNTS.queue.load(Relaxed) > 0 && began.elapsed() < wait {
         std::thread::sleep(Duration::from_millis(10));
     }
     say("the end");
+}
+
+fn flush_secs(value: Option<&str>) -> u64 {
+    value.and_then(|v| v.trim().parse::<u64>().ok()).map_or(10, |s| s.min(60))
 }
 
 /// The counts' line, said `at` a save of the list, the end, or the

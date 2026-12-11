@@ -2418,6 +2418,62 @@ fn hold_workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
     logical.clamp(2, 24).min(memory_cap(ram_gib)).max(default_workers_for(logical, ram_gib))
 }
 
+/// Workers that keep making pipelines however short of memory the PC is.
+const KEEP_WHEN_SHORT: usize = 2;
+
+/// Whether the PC is short of memory now: less than the floor
+/// (`LARP_COMPILE_HEADROOM_MB`, 2048 unset, `0` off) of physical memory
+/// free, or of commit left. Each driver compile takes 400 to 600 MB, and a
+/// PC that runs out of commit ends the title (an idea from VODKA). Asked
+/// at most every 250 ms; the others read the last answer.
+fn memory_short() -> bool {
+    static FLOOR: OnceLock<u64> = OnceLock::new();
+    static ASKED_MS: AtomicU64 = AtomicU64::new(0);
+    static SHORT: AtomicBool = AtomicBool::new(false);
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let floor = *FLOOR.get_or_init(|| {
+        parse_headroom_mb(std::env::var("LARP_COMPILE_HEADROOM_MB").ok().as_deref()) << 20
+    });
+    if floor == 0 {
+        return false;
+    }
+    let now = crate::host::now_ms();
+    let last = ASKED_MS.load(Ordering::Relaxed);
+    if now < last + 250 || ASKED_MS.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return SHORT.load(Ordering::Relaxed);
+    }
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut mem = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..unsafe { std::mem::zeroed() }
+    };
+    // SAFETY: `dwLength` is initialized to the struct's exact size.
+    let short = unsafe { GlobalMemoryStatusEx(&mut mem) } != 0
+        && short_of(mem.ullAvailPhys, mem.ullAvailPageFile, floor);
+    if SHORT.swap(short, Ordering::Relaxed) != short && !SAID.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            free_mb = mem.ullAvailPhys >> 20,
+            commit_left_mb = mem.ullAvailPageFile >> 20,
+            "host pipeline workers: short of memory, only {KEEP_WHEN_SHORT} compile until it is back"
+        );
+    }
+    short
+}
+
+fn short_of(free: u64, commit_left: u64, floor: u64) -> bool {
+    free < floor || commit_left < floor
+}
+
+fn parse_headroom_mb(value: Option<&str>) -> u64 {
+    match value.map(str::trim) {
+        Some(v) if !v.is_empty() => match v.to_ascii_lowercase().as_str() {
+            "off" | "no" | "false" => 0,
+            v => v.parse::<u64>().map_or(2048, |mb| mb.min(65_536)),
+        },
+        _ => 2048,
+    }
+}
+
 /// Whether worker `index` leaves: one of those only the hold has
 /// ([`hold_workers_for`]), once the hold is over.
 fn leaves(index: usize, steady: usize, holding: bool) -> bool {
@@ -2467,6 +2523,13 @@ fn workers() -> bool {
                             QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(i);
                             WORKERS.fetch_sub(1, Ordering::Relaxed);
                             return;
+                        }
+                        // Short of memory: all but the first workers wait
+                        // ([`memory_short`]), so the driver's compiles do
+                        // not run the PC out of commit and crash the title.
+                        if i >= KEEP_WHEN_SHORT && memory_short() {
+                            std::thread::sleep(Duration::from_millis(200));
+                            continue;
                         }
                         let asked = Instant::now();
                         let p = next(i);
@@ -2931,6 +2994,19 @@ fn flushed(queued: u64, waited: Duration, limit: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiles_wait_only_when_memory_or_commit_is_short() {
+        let gib = 1u64 << 30;
+        assert!(!short_of(8 * gib, 20 * gib, 2 * gib));
+        assert!(short_of(gib, 20 * gib, 2 * gib));
+        assert!(short_of(8 * gib, gib, 2 * gib));
+        assert_eq!(parse_headroom_mb(None), 2048);
+        assert_eq!(parse_headroom_mb(Some(" 0 ")), 0);
+        assert_eq!(parse_headroom_mb(Some("off")), 0);
+        assert_eq!(parse_headroom_mb(Some("4096")), 4096);
+        assert_eq!(parse_headroom_mb(Some("lots")), 2048);
+    }
 
     #[test]
     fn a_paused_guard_is_sampled_with_every_retention_setting_off() {

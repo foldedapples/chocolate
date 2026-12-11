@@ -533,3 +533,12 @@ fn in_play_splits_creations_from_their_blob_and_compiled() {
     driver.assert_calls(&[Call::Accepted(BLOB_A)]);
     assert_eq!(in_play_counts(), (from_blob, compiled));
 }
+
+#[test]
+fn the_last_entries_get_ten_seconds_by_default_and_at_most_a_minute() {
+    assert_eq!(flush_secs(None), 10);
+    assert_eq!(flush_secs(Some("0")), 0);
+    assert_eq!(flush_secs(Some(" 30 ")), 30);
+    assert_eq!(flush_secs(Some("600")), 60);
+    assert_eq!(flush_secs(Some("soon")), 10);
+}

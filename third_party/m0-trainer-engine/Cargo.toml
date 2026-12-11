@@ -4,7 +4,7 @@ version = "1.7.5"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
-description = "M0 Mod Menu — Embedded GTA VI 1.0.2.1 main-thread trainer & crash-shielded protagonist swap engine."
+description = "M0 Mod Menu's trainer engine, vendored for Chocolate Menu: main-thread trainer and crash-shielded protagonist swap for game build 1.0.2.1."
 
 [lib]
 name = "m0_trainer_engine"

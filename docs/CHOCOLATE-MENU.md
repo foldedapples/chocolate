@@ -1,8 +1,9 @@
 # Chocolate Menu
 
-Chocolate Menu is an in-game trainer for **single-player story mode**, drawn by Chocolate's own
-overlay at the side of the screen, under a banner picture: Chocolate's own (a melting chocolate
-bar), or yours. It is closed until you open it.
+Chocolate Menu is the trainer built into Chocolate for **single-player story mode**: a compact,
+see-through panel at the side of the screen, under a banner picture (Chocolate's own melting
+chocolate bar, or yours). It is closed until you open it. There is nothing to install beside
+Chocolate: no trainer DLL, no cheat file, no addresses to find.
 
 **Your own banner:** save a PNG as `chocolate-menu-banner.png` beside `settings.ini` (the
 `data\7952987A\` folder; `%LOCALAPPDATA%\chocolate\data\7952987A\` when started from
@@ -11,23 +12,24 @@ between one and six rows high: about 552 x 120 pixels fits best. 8 bits a channe
 editors write), not interlaced; transparency is kept. Your picture is shown alone, so put the
 name you want on it. The log says if it could not be read, and Chocolate's is shown instead.
 
-![Chocolate Menu's main page](images/chocolate-menu/main.png)
+![Chocolate Menu's first page](images/chocolate-menu/home.png)
 
 **Offline only.** The menu has nothing for online play: no online money, RP or unlocks, and
-nothing that talks to a network or reaches other players. Do not add such entries to its cheat
-file.
+nothing that talks to a network or reaches other players. Chocolate answers the game as a console
+that is offline, always.
 
 ## Opening it
 
 | | Keyboard | Pad |
 |---|---|---|
 | Open / close | **F11** | **RB + d-pad left** (held together) |
-| Move | Up / Down | d-pad or left stick |
-| Change a value | Left / Right | d-pad left / right |
-| Select | Enter | A |
-| Back (closes on the first page) | Esc | B |
+| Move | Up / Down, or number pad 8 / 2 | d-pad or left stick |
+| Change a value | Left / Right, or number pad 4 / 6 | d-pad left / right |
+| Select | Enter, or number pad 5 | A |
+| Back (closes on the first page) | Esc, Backspace, or number pad 0 | B |
 | Page up / down a list | Page Up / Page Down | LB / RB |
-| Type a number | digits, `-`, `.`, Backspace | Left / Right step it |
+| Mark or unmark a favorite | Tab | Y |
+| Type an amount or a search | letters and digits, Backspace erases, Enter sets, Esc cancels | |
 
 The key and the pad combination can be changed on the **Settings** page: F11, F12, F6 to F1,
 Insert, Home, End or Delete, and RB + Left, LB + RB + Down, View + RS, View + LB, or none.
@@ -38,122 +40,98 @@ combination is: the game sees those buttons pressed for the moment it takes to o
 While the menu is open the game gets no keyboard or pad input. F10's settings menu can be opened
 over it and takes the input while it is open.
 
-## Pages
+The panel is drawn at a size that follows the picture's height (and the display's scaling where
+that asks for more), so its rows take the same share of the screen at 1080p, 1440p, 4K and on an
+ultrawide display. It stands at the right or the left side (Settings > Menu Side).
 
-From 0.4 the menu's main pages are **live**: they are driven by the trainer engine of
-[M0 Mod Menu](https://github.com/AntiDajjal/m0-mod-menu) (by Moiz Chouhan, GPL-3.0-or-later),
-built into Chocolate from `third_party/m0-trainer-engine`. The engine carries the addresses of
-game build **1.0.2.1**, checks the loaded game against them, and runs each action on the game's
-own main thread. Nothing needs filling in.
+| 1080p | 4K | Ultrawide |
+|---|---|---|
+| ![1080p](images/chocolate-menu/home-1080p.png) | ![4K](images/chocolate-menu/home-4k.png) | ![Ultrawide](images/chocolate-menu/home-ultrawide.png) |
 
-The engine starts the first time you open the menu. The title line shows a green `● LIVE` once
-it is attached; before that (still loading, or another game build) the live rows say so and do
-nothing. **Settings, Engine status** says which.
+## The first page
 
-| Page | What is on it |
-|---|---|
-| Player & powers | god mode, heal, refill cores, never wanted, wanted level 0 to 6, clear bounty, infinite stamina, super jump / run / swim, no ragdoll, seatbelt, invisible, ignored by everyone, never drown, max stats, clean up |
-| Money & cash | add $1,000 to $10,000,000 of story-mode cash to your pocket, wallet or safe; unlock the cash caps |
-| Vehicles | spawn any vehicle by class; repair, god mode, auto repair, infinite fuel, max upgrades, wash, flip, rainbow paint, delete |
-| Weapons | give any weapon by kind; infinite ammo, no reload, one-hit kill, explosive / fire ammo, explosive melee, no wear, refill, remove all |
-| World, time & weather | hour, freeze the clock, weather and its lock, gravity, traffic, pedestrians |
-| Teleport | to the map waypoint, or to a named place by group |
-| Character swap | play Lucia or Jason as another story character, step looks, trade places |
-| Clothing | random outfit, step each of six wardrobe slots, clean clothes |
-| Game speed & clock | **game speed** (0.1x to 4x), and the clock found by a memory search ([below](#money-and-time)) |
-| Custom cheats | the cash finder, and your own entries from `cheats.toml` by page (Player, Clothing, Character, Teleport, Vehicles, World & weather, Weapons, Fun & glitches). As shipped these entries are placeholders. |
-| Mods | every `.dll` / `.asi` mod the `mods` folders loaded (or that failed, with Windows' error), and the folders to put mods in |
-| Runtimes | DLSS, FSR, Streamline, the Direct3D 12 runtime, SDL3: installed, missing, version mismatch or unsupported; a dot marks what this run loaded; install or repair opens the installer ([RUNTIMES.md](RUNTIMES.md)) |
-| Memory tools | search, narrow, write, freeze, view the game's memory |
-| Settings | open key, pad combination, side, frame-rate cap, upscaler, performance panel, save / load, reload the cheat file, turn everything off, **Engine status** (attached or not, the game image, ticks, catalog sizes) |
+Five actions, each done with one press of Enter (or A), then the pages.
 
-**Not run in the game yet.** The live pages are type-checked and their menu logic is tested, but
-nobody has yet opened them in GTA VI under Chocolate. If the engine does not attach, Engine
-status (on Settings) shows its reason; `LARP_NO_MENU_ENGINE=1` keeps it from starting at all. The engine's
-files are written to a `menu-engine` folder beside `settings.ini`. The pictures on this page
-are of menu 0.3 and show the older layout.
+| Row | Enter | Left / Right | What the menu reads back before it says "confirmed" |
+|---|---|---|---|
+| **Add to BuckMe Bank** | credits the amount to the playing character's story-mode BuckMe bank balance | the amount: $1,000 to $10,000,000 (Money & Banking has a custom amount) | the bank balance before and after: `BuckMe +$100,000 confirmed: $248,500 to $348,500; pocket cash unchanged.` Pocket cash is a separate row on Money & Banking. |
+| **Change Outfit** | wears the next outfit of the playing character | the outfit before / after | the outfit the game says is worn. An outfit the game will not put on is reported, and the one worn is named. |
+| **Spawn Vehicle** | spawns the chosen vehicle on clear ground beside you and, with Enter After Spawning on, seats you in it | the vehicle, among your favorites (or all of them) | that the game made the vehicle (a new vehicle it reports); you are seated only after that. |
+| **Duplicate Current Vehicle** | spawns a second vehicle of the model you are in, clear of the first | | that the game made it. Paint and Max Upgrades are put on the copy **when they were set from this menu**; the menu has no verified way to read paint or upgrades put on elsewhere, and says so. On foot it says there is no vehicle. |
+| **Clear Wanted Level** | sets the wanted level to zero | | the wanted level itself, read after the change. |
 
-Each row shows its state on the right: a green dot is on, a red dot off, a grey one not set up;
-`< value >` changes with Left / Right; `[value]` is typed after Enter; `▸` opens a page. The
-line under the list says what the row does, or what the last action did. The footer shows the
-version, the open key and the row number (`3/9`).
+**Never Wanted** is a separate switch (Player page): it keeps the level at zero until you turn it
+off. **All Toggles Off** on the first page turns every switch off at once and puts the game
+speed back to 1x.
 
 | | |
 |---|---|
-| ![Player](images/chocolate-menu/player.png) | ![Vehicle](images/chocolate-menu/vehicle.png) |
-| ![World & Time](images/chocolate-menu/world-time.png) | ![Weapons](images/chocolate-menu/weapons.png) |
-| ![Settings](images/chocolate-menu/settings.png) | ![Memory tools](images/chocolate-menu/memory.png) |
+| ![A deposit confirmed](images/chocolate-menu/deposit.png) | ![Before the game is ready](images/chocolate-menu/standby.png) |
 
-The Player, Vehicle, World and Weapons pictures show entries as if `cheats.toml` had been filled
-in, to show what that looks like. As shipped, every entry is a placeholder, shown like this:
+### When an action is refused
 
-![Placeholders](images/chocolate-menu/placeholders.png)
+Every change goes to the game's own thread through the engine's queue, and only in a session the
+menu has checked:
 
-The pictures are drawn by the overlay's own code over an abstract background (no game
-picture): `tools/menu-preview/compose.py` says how to make them again.
+- the engine found **verified bindings for this game build** (1.0.2.1). On another build nothing
+  is guessed: rows are grey and say `Unavailable: no verified bindings for this game build`;
+- the player is **in the world and the game is running**: while it loads, or is paused, a row
+  says `Not now: the game is loading or paused`;
+- the thing acted on is there: no vehicle, no outfit list, or a vehicle that never appeared, is
+  said in words.
 
-### Money and Time
+Green text is a change the game's own state confirmed. Gold is an action still waiting for the
+game. Red is one the game did not carry out. Amber is one that was not tried. Rows that the menu
+cannot read back (Heal, Repair, weapons, weather and the like) say `sent to the game`, not
+"done": look at the game.
 
-These two pages need nothing in `cheats.toml`: they find the number in the game's memory with
-your help, the same way the memory tools do, in a few steps.
+## Pages
 
-**Money**
+| Page | What is on it |
+|---|---|
+| **Player** | God Mode, Infinite Stamina, Clear Wanted Level, Never Wanted, Wanted Level, Heal, Refill Stamina & Cores, Clear Bounty & Heat, Max All Stats, Clean Up, Super Jump / Run / Swim, No Ragdoll, Seatbelt, Invisible, Ignored by Everyone, Never Drown, and Character (swap between the leads and other characters) |
+| **Money & Banking** | the BuckMe bank and pocket cash balances, the amount (presets, or Custom Amount typed in), Deposit to BuckMe Bank, Add to Pocket Cash, Unlock Cash Caps |
+| **Wardrobe** | Next Outfit, Browse Outfits (those of the playing character; Outfits Of shows another's), Restore Original, Save Current Look and Saved Looks (kept on disk), Random Outfit, the six clothing slots, Clean Clothes |
+| **Vehicles** | Spawn Vehicle (Search by name or model, classes, every vehicle the game lists), Duplicate Current Vehicle, Enter After Spawning, Repair, Paint, Max Upgrades, Vehicle God Mode, Auto Repair, Infinite Fuel, Refill Fuel, Wash, Flip Upright, Rainbow Paint, Into Nearest Vehicle, Delete This Vehicle |
+| **Weapons** | Give Weapon (by kind), Refill Ammo, Infinite Ammo, No Reload, One-Hit Kill, Explosive and Fire Ammo, Explosive Melee, No Weapon Wear, Remove All Weapons |
+| **Teleport** | To Map Waypoint, named places by area, Save This Place |
+| **World & Weather** | Hour, Freeze Clock, Weather, Next Weather, Lock Weather, Gravity, Traffic, Pedestrians |
+| **Favorites** | the vehicles, outfits, weapons, places and switches you marked with Tab or Y, each used with Enter |
+| **Settings** | Open Key, Pad Combination, Menu Side, Frame-rate cap, Upscaler, Performance Panel, Game Speed, Keep Game Speed at Start, Mods, Runtimes, Engine Status |
 
-1. Type your cash exactly as the game shows it in **Cash the game shows** (Enter, digits, Enter).
-2. Select **Find my cash**. Many places will hold that number at first.
-3. Spend or pick up some money in the game. Type the new amount, and select **Narrow to the new
-   number**. Repeat until at most 8 places are left (usually two or three rounds).
-4. The page then shows **Cash** (type any amount), **+ $10,000** up to **+ $10,000,000**,
-   **Max cash** ($2,147,483,647) and **Lock cash** (spend all you like, it does not go down).
+| | |
+|---|---|
+| ![Player](images/chocolate-menu/player.png) | ![Money & Banking](images/chocolate-menu/money.png) |
+| ![Wardrobe](images/chocolate-menu/wardrobe.png) | ![Vehicles](images/chocolate-menu/vehicles.png) |
+| ![Spawn Vehicle](images/chocolate-menu/spawn.png) | |
 
-**Time** works the same way with the hour of the in-game clock (0 to 23): search, wait for the
-next in-game hour, type it and narrow. Then **Hour** turns the clock with Left / Right, the
-presets jump to sunrise, noon, sunset or midnight, and **Freeze time** holds the hour.
+The pictures are drawn by the menu's own code over an abstract background (no game picture),
+with example values: `tools/menu-preview`.
 
-What is found is kept until the game ends; the game places these numbers somewhere new each
-start, so each run needs a new search. Locks show on the Frozen addresses page as "Cash lock" and
-"Clock lock" and go with "Turn everything off". If a search finds nothing, the game keeps the
-number in a form a plain search cannot see (scrambled, or as a float); that is not known until it
-has been tried with the game.
+**Engine Status** (Settings) lists what the engine found in the game and each first-page
+action's binding, for a report when something says unavailable.
 
 ### Game speed
 
-Time > Game speed (and the Fun & glitches page's speeds) makes the game's clocks run faster or slower. Chocolate answers the
-game's clock imports (`QueryPerformanceCounter`, `GetTickCount(64)`, the interrupt-time queries,
-`timeGetTime`); after the first change each clock runs at the chosen rate from the time it had,
-so no clock goes back. Waits (`Sleep`) stay in real time, and a game that reads the processor's
-time-stamp counter directly is not slowed. Whether GTA VI's simulation follows these clocks is
-**not known yet** (no game run); the row's description says whether the game has read them at
-all. Until the speed is first changed, each clock is the host's own function.
-
-"Keep game speed at start" (Settings) starts the next run at the saved speed. "Turn everything
-off" puts it back to 1x.
-
-### Memory tools
-
-1. Pick the **value type** (u8 to f64; i32 for most counters, f32 for health-like values).
-2. Type the **value** you see in the game and choose **New search**. The search reads every
-   writable region of the process (the host's own program images left out) on a thread of its
-   own; the page shows its progress.
-3. Change the value in the game, then **Narrow search** with: exact value, changed, unchanged,
-   increased or decreased. Repeat until few results remain.
-4. Open **Results**, select an address: type a new value (written at once), **freeze** it
-   (written again 100 times a second), or **view** the memory there.
-
-Reads and writes go through `ReadProcessMemory` / `WriteProcessMemory` on Chocolate's own
-process, so an address that is freed meanwhile is an error on the menu's line, not a crash.
-A search keeps at most 2,000,000 results. **Frozen addresses** lists everything frozen (by the
-memory tools and by cheats) and unfreezes them. The **memory viewer** shows 104 bytes from an
-address (Enter to type one in hex; Up / Down a row, LB / RB a page).
+Settings > Game Speed makes the game's clocks run faster or slower (0.1x to 4x). Chocolate answers
+the game's clock imports (`QueryPerformanceCounter`, `GetTickCount(64)`, the interrupt-time
+queries, `timeGetTime`); after the first change each clock runs at the chosen rate from the time
+it had, so no clock goes back. Waits (`Sleep`) stay in real time, and a game that reads the
+processor's time-stamp counter directly is not slowed. Whether GTA VI's simulation follows these
+clocks is **not known yet** (no game run). Keep Game Speed at Start starts the next run at the
+saved speed.
 
 ### Settings
 
-- Frame-rate cap and Upscaler are the same options as F10's menu: a change is saved to
-  `settings.ini` and takes effect as F10 says (the cap at once, the upscaler at the game's next
-  frame reset). An option fixed by a `LARP_*` variable shows in orange and cannot be changed.
-- Performance panel is F9's panel.
-- **Save menu settings** writes `chocolate-menu.toml`; **Load saved settings** reads it back
-  (the Save row says "unsaved" while there are changes). It holds:
+Frame-rate cap and Upscaler are the same options as F10's menu: a change is saved to
+`settings.ini` and takes effect as F10 says. An option fixed by a `LARP_*` variable shows in
+orange and cannot be changed. Performance Panel is F9's panel.
+
+## Files
+
+`chocolate-menu.toml`, beside the layer's `settings.ini` in the game's data folder under `data\`
+(the console window prints the full path at start), holds the menu's settings and favorites. It
+is written when a page or the menu closes after a change; there is nothing to save by hand.
 
 ```toml
 open_key = "F11"          # F11 F12 F6 F5 F4 F3 F2 F1 Insert Home End Delete
@@ -161,114 +139,53 @@ pad_combo = "RB + Left"   # RB + Left, LB + RB + Down, View + RS, View + LB, non
 side = "right"            # or "left"
 keep_game_speed = false
 game_speed = 1
+deposit = 100000          # what Add to BuckMe Bank credits
+enter_after_spawn = true
+spawn_vehicle = "vehicle:1A2B3C4D5E6F7A8B:Name"   # the first page's vehicle
+favorites = ["vehicle:1A2B3C4D5E6F7A8B:Name"]
 ```
 
-## Files
+Saved looks and saved places are the engine's files, in the same folder.
 
-Both live beside the layer's `settings.ini`, in the game's data folder under `data\` (the
-console window prints the full path at start):
+`LARP_NO_MENU_ENGINE=1` starts Chocolate without the engine: the settings pages work, the
+actions say unavailable.
 
-- `chocolate-menu.toml`: the menu's settings (above).
-- `cheats.toml`: the cheat definitions. Written with placeholder entries the first time the menu
-  runs; yours to edit after that. Settings > **Reload cheat file** reads it again (every cheat
-  that is on is switched off first). A mistake in an entry leaves that entry out and is listed
-  on Settings > Cheat file and in the log; the rest still load.
+An older Chocolate's `cheats.toml` (address entries you filled in yourself) is no longer read:
+the menu has no placeholder rows, memory search or cash finder any more.
 
-## The cheat file format
+## Where it comes from
 
-A `cheats.toml` written by an older Chocolate keeps working: entries of the newer template it
-lacks (by `id`) are listed too, as placeholders, without the file being changed. To fill one in,
-copy it from `crates/larp-hle/src/trainer/cheats.template.toml` into your file.
+- The panel, its pages, the checks around each action and the theme are Chocolate's own.
+- The actions run on the trainer engine of M0 Mod Menu (Moiz Chouhan, GPL-3.0-or-later), built
+  into Chocolate unchanged: `third_party/m0-trainer-engine`, with its verified addresses for
+  build 1.0.2.1.
+- How the menu is used follows Menyoo DX12's public documentation (MIT): Search and Favorites at
+  the top of a list, Tab or Y to mark a favorite, number-pad navigation, Backspace to go back,
+  search by display or model name. None of its code, proprietary or otherwise, is in Chocolate.
 
-```toml
-[meta]
-format = 1            # required: the format this menu reads
-game = "GTA VI"       # shown on Settings > Cheat file
-build = "1.0.123"     # what the addresses were found in (shown, not checked)
+## Tested, and not
 
-[[cheat]]
-id = "player.god_mode"        # unique: lower-case letters, digits, _ . -
-name = "God mode"
-about = "Health stays full."  # optional: the line under the list
-page = "player"               # player | vehicle | world | weapons | misc
-kind = "toggle"               # toggle | button | value
-enabled = true                # false: listed dimmed, nothing done (placeholders)
+Tested without the game (it is not on the build machine): navigation by keyboard and pad, every
+action's dispatch, refusal and confirmation against a stand-in for the game, the settings file,
+and the drawing at each scale. **Nothing on this page has been run in GTA VI yet**; every live
+action is unverified until this checklist is done on a PC with the game (build 1.0.2.1, story
+mode, in the world, title line showing a green `LIVE`):
 
-# Where (one of pattern, rva, native):
-pattern = "48 8B 05 ?? ?? ?? ?? 48 85 C0"   # bytes in the image; ?? any byte; must match once
-offset = 3                                  # added to the match (pattern only)
-rip_relative = true                         # follow the 32-bit displacement there (pattern only)
-# rva = 0x1234567                           # offset from the image's start
-# native = 0x0123456789ABCDEF               # a function of the [natives] table
-module = "main"                             # the game's exe (default) or a DLL's file name
-pointers = [0x8, 0x280]                     # then: read a pointer, add 0x8, read, add 0x280
+1. **BuckMe deposit.** Note the bank balance in the game's bank screen. F11, Enter on Add to
+   BuckMe Bank. The menu should say `confirmed` with before and after; the bank screen should
+   show the same new balance, and pocket cash unchanged.
+2. **Outfit.** Enter on Change Outfit: the character changes at once and the menu names the
+   outfit. Wardrobe > Restore Original: the first outfit is back.
+3. **Spawn & enter.** Enter on Spawn Vehicle: the vehicle appears beside you on clear ground and
+   you are in the driver's seat, with `confirmed` in the menu.
+4. **Duplicate.** In a car, Vehicles > Paint (pick one) and Max Upgrades, then Duplicate Current
+   Vehicle: a second car of the same model, paint and upgrades appears clear of the first.
+5. **Wanted.** Get two stars, Enter on Clear Wanted Level: the stars go and the menu says
+   `confirmed`. Never Wanted on: no stars return; off: they can again.
+6. **Save and reload.** Save the game, load that save: the deposit is still in the bank, and
+   nothing else about the save is changed.
+7. **Refusals.** Open the menu during a loading screen: rows are grey and say `Not now`.
 
-# What:
-type = "f32"         # u8 i8 u16 i16 u32 i32 u64 i64 f32 f64 bytes
-on = 1000.0          # written when switched on
-off = 200.0          # written when switched off (optional: else the old bytes come back)
-freeze = true        # written again 100 times a second while on
-```
-
-By kind:
-
-| kind | keys | does |
-|---|---|---|
-| `toggle` | `type`, `on`, optional `off`, `freeze` | switches on and off |
-| `button` | `type` + `on`, **or** `call = { args = [1, 2] }` | writes once, or calls a function at the address with up to 4 integer arguments |
-| `value` | `type`, `min`, `max`, optional `step` (1), `default` (`min`), `freeze` | Left / Right step it and write it |
-
-`type = "bytes"` takes `on = "90 90 EB"` or `on = [0x90, 0x90, 0xEB]` (1 to 256 bytes); `off`
-must be as long. Integers may be written in hex (`0x...`), binary (`0b...`) or with `_`;
-a u64 above i64's range is written as its bits (`0xFFFF_FFFF_FFFF_FFFF`).
-
-The address is worked out when the entry is first used: the pattern is searched in the image
-once and kept; pointers are followed at every use (the game may move what they point at). An
-address that cannot be found, read or written gives a message on the menu's line, never a
-crash. The menu cannot tell game builds apart: a file made for another build usually fails at
-its patterns ("not in the image", "more than one place").
-
-A table of the game's functions by hash, for `native =` entries:
-
-```toml
-[natives]
-pattern = "..."      # or rva; how to find the table's start (pointers allowed)
-offset = 3
-rip_relative = true
-stride = 16          # bytes per entry
-hash_at = 0          # where in an entry its 8-byte hash is
-function_at = 8      # and its 8-byte function address
-count = 6000         # entries
-```
-
-**Calls** run on the menu's thread (the input poll's) the moment the button is selected. Many
-game functions expect to be called from the game's own threads; calling one from elsewhere may
-crash the game. This has not been tried on GTA VI. Prefer memory writes where possible.
-
-## What needs the game files
-
-Everything here was built and tested without GTA VI on the PC. Still to do with the game:
-
-1. **Every cheat address.** Each placeholder in `cheats.toml` (god mode, never wanted, wanted
-   level, stamina, super jump, fast run, no ragdoll, refill health, story-mode cash, vehicle god
-   mode, repair, speed boost, stay on bikes, spawn vehicle, hour of day, freeze clock, weather,
-   infinite ammo, no reload, give all weapons) needs its pattern or offset, pointer chain, type
-   and values found in the game. None was invented.
-2. **The natives table**: whether GTA VI has one the `[natives]` description can find, and its
-   layout. Until then `native =` entries are refused.
-3. **Calls**: whether a function can be called from the menu's thread, or needs a hook on a game
-   thread.
-4. **Game speed**: which clocks the game reads (the World & Time row says whether it called
-   ours at all), whether its simulation and animation follow them, and what audio does at
-   other speeds.
-5. **The menu in the game**: its size and place on screen at 1080p / 1440p / 4K, the open key
-   and pad combination against the game's own bindings, and that the game gets no input while
-   it is open.
-6. **Memory search**: how long a full search of the game's memory takes (the game uses many
-   gigabytes), and whether the 2,000,000-result cap needs raising.
-
-## Not done
-
-- The panel is opaque: the overlay copies its picture over the frame, it does not blend. A
-  see-through panel needs a drawing pass of its own.
-- No AmericasLauncher setting: the menu needs none (it has its own settings file).
+Also unknown until then: the panel's look in the game (it is blended over the picture where the
+overlay's blend pass is available, and drawn opaque where it is not), and the open key and pad
+combination against the game's own bindings.

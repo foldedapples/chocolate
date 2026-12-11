@@ -1,8 +1,8 @@
 """Chocolate Menu's pictures for the docs.
 
 The menu's pages are drawn by the overlay's own code (the ignored test
-`trainer::menu::tests::previews` in larp-hle writes each as raw RGB); this
-puts each on an abstract 1920x1080 background where the game's picture would
+`trainer::menu::tests::previews` in larp-hle writes each as raw RGBA, at the
+scales it is drawn at); this puts each on an abstract background where the game's picture would
 be, at the side the menu is drawn on, and writes PNGs.
 
     set CHOCOLATE_MENU_PREVIEW=<folder>
@@ -22,6 +22,21 @@ W, H = 1920, 1080
 # Where the overlay puts the side's panel: inset 16 (at scale 1), a fifth
 # of the way down.
 INSET = 16
+# The outputs a page is shown on, and the scale the overlay draws the side
+# panel at on each (a display at 100%).
+OUTPUTS = [
+    ("1440p", (2560, 1440), 1),
+    ("1080p", (1920, 1080), 0.75),
+    ("4k", (3840, 2160), 1.5),
+    ("ultrawide", (3440, 1440), 1),
+]
+
+
+def panel(path: Path) -> Image.Image:
+    """A picture the test wrote: width and height (little-endian), then RGBA."""
+    data = path.read_bytes()
+    w, h = int.from_bytes(data[:4], "little"), int.from_bytes(data[4:8], "little")
+    return Image.frombytes("RGBA", (w, h), data[8:])
 
 
 def background(seed: int) -> Image.Image:
@@ -49,17 +64,21 @@ def background(seed: int) -> Image.Image:
 def main() -> None:
     src, out = Path(sys.argv[1]), Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
-    names = sorted(p.stem for p in src.glob("*.rgb"))
+    names = sorted(p.stem for p in src.glob("*.rgba") if "@" not in p.stem)
     if not names:
-        sys.exit(f"no .rgb pictures in {src}")
+        sys.exit(f"no .rgba pictures in {src}")
     for n, name in enumerate(names):
-        w, h = map(int, (src / f"{name}.txt").read_text().split())
-        panel = Image.frombytes("RGB", (w, h), (src / f"{name}.rgb").read_bytes())
-        pic = background(n + 3)
-        x, y = W - w - INSET, max(INSET, (H - h) // 5)
-        pic.paste(panel, (x, y))
-        pic.save(out / f"{name}.png", optimize=True)
-        print(out / f"{name}.png", pic.size)
+        for label, (w, h), scale in OUTPUTS if name == "home" else OUTPUTS[:1]:
+            suffix = "" if scale == 1 else f"@{scale:g}"
+            pic = background(n + 3).resize((w, h), Image.LANCZOS)
+            p = panel(src / f"{name}{suffix}.rgba")
+            inset = round(INSET * scale)
+            x, y = w - p.width - inset, max(inset, (h - p.height) // 5)
+            # Blended as the overlay does: the panel's alpha over the game.
+            pic.paste(p, (x, y), p)
+            to = out / (f"{name}.png" if label == "1440p" else f"{name}-{label}.png")
+            pic.save(to, optimize=True)
+            print(to, pic.size)
 
 
 if __name__ == "__main__":

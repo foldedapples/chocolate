@@ -30,7 +30,8 @@ is from or endorsed by Microsoft.
 |---|---|---|
 | D3D12MA built without the constexpr mutex constructor | tyr0nsur/Darner `3ff9641` | trustno1-coder |
 | Chocolate Menu (F11 trainer for story mode) | Chocolate | foldedapples |
-| Chocolate Menu's live pages: the trainer engine in `third_party/m0-trainer-engine` (source and address tables unchanged; `ORIGIN.md` there) | AntiDajjal/m0-mod-menu `de9cd0e` (v1.7.5), GPL-3.0-or-later | Moiz Chouhan |
+| Chocolate Menu's actions: the trainer engine in `third_party/m0-trainer-engine` (source and address tables unchanged; `ORIGIN.md` there) | AntiDajjal/m0-mod-menu `de9cd0e` (v1.7.5), GPL-3.0-or-later | Moiz Chouhan |
+| Chocolate Menu's controls (Search and Favorites first in a list, Tab / Y for a favorite, number-pad navigation): the interaction patterns described in the project's public docs; no code or text taken | joeplenty/menyoo-dx12 `docs/`, MIT | joeplenty |
 | Series S by default on cards of 8.5 GB or less | VODKA's launcher default; LarpCity's own figures (2-12 fps on 8 GB as Series X) | foldedapples |
 | Runtime installer: the pinned download addresses and SHA-256s of `packaging/windows/bin/runtimes.json` | skuza-oss/vodka `scripts/get-runtimes.ps1` at `8c65543` (v0.5.5); each re-checked against its publisher | skuza-oss |
 | Release builds with fat LTO, one codegen unit | skuza-oss/vodka `scripts/build-release.ps1` | skuza-oss |

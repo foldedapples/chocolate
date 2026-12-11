@@ -107,6 +107,12 @@ const GLYPHS: [&str; 95] = [
 pub(crate) const WIDTH: usize = 5;
 pub(crate) const HEIGHT: usize = 9;
 
+/// Whether `c`, not ASCII, is one the font has its own glyph for (the
+/// marks of Chocolate Menu), drawn the same on every system.
+pub(super) fn own(c: char) -> bool {
+    matches!(c, '\u{25CF}' | '\u{25B8}')
+}
+
 /// The glyph of `c` as rows of bits (bit 4 the left column), a box for
 /// what the font does not have. Besides ASCII: a filled dot (U+25CF, the
 /// on and off marks of Chocolate Menu) and a right-pointing triangle

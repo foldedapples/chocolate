@@ -33,15 +33,13 @@ impl Table {
     }
 
     /// The line `key` was set on.
+    #[cfg(test)]
     pub fn line_of(&self, key: &str) -> Option<usize> {
         self.entries.iter().find(|(k, _, _)| k == key).map(|(_, _, l)| *l)
     }
 
-    pub fn keys(&self) -> impl Iterator<Item = &str> {
-        self.entries.iter().map(|(k, _, _)| k.as_str())
-    }
-
     /// The tables of the array of tables `key` (`[[key]]`).
+    #[cfg(test)]
     pub fn tables(&self, key: &str) -> Vec<&Table> {
         match self.get(key) {
             Some(Value::Array(items)) => items
@@ -55,6 +53,7 @@ impl Table {
         }
     }
 
+    #[cfg(test)]
     pub fn table(&self, key: &str) -> Option<&Table> {
         match self.get(key) {
             Some(Value::Table(t)) => Some(t),
@@ -72,17 +71,6 @@ impl Table {
 }
 
 impl Value {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Value::Str(_) => "a string",
-            Value::Int(_) => "an integer",
-            Value::Float(_) => "a number",
-            Value::Bool(_) => "true or false",
-            Value::Array(_) => "an array",
-            Value::Table(_) => "a table",
-        }
-    }
-
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Value::Str(s) => Some(s),

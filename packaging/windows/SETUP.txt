@@ -56,23 +56,23 @@ Chocolate Menu (in-game trainer, story mode only)
 --------------------------------------------------
 Off until you open it: F11, or RB + d-pad left on a pad (held together).
 Up/Down move, Left/Right change a value, Enter or A selects, Esc or B goes
-back (and closes it from the first page). While it is open the game gets no
-keyboard or pad input. F9 (performance panel) and F10 (settings menu) work
-as before.
-  World & Time   game speed (0.1x to 4x), and world cheats
-  Memory tools   search the game's memory for a value, narrow it down,
-                 write it, freeze it, view the memory
-  Settings       open key, pad buttons, frame-rate cap, upscaler,
-                 performance panel, save and load the menu's settings
-The Player, Vehicle, World and Weapons cheats come from cheats.toml, written
-beside settings.ini in data\ the first time the menu runs. Every entry in it
-is a placeholder (shown grey) until its address in your copy of the game is
-filled in: see docs/CHOCOLATE-MENU.md in the source repository. The menu has
-nothing for online play and never connects to anything.
+back (and closes it from the first page), Tab or Y marks a favorite. While
+it is open the game gets no keyboard or pad input. F9 (performance panel)
+and F10 (settings menu) work as before.
+The first page does these with one press of Enter:
+  Add to BuckMe Bank          Change Outfit          Spawn Vehicle
+  Duplicate Current Vehicle   Clear Wanted Level
+and opens Player, Money & Banking, Wardrobe, Vehicles, Weapons, Teleport,
+World & Weather, Favorites and Settings. It is built in: there is no
+trainer DLL, cheat file or address to set up. It works with game build
+1.0.2.1; on another build, or while the game loads, a row says
+"unavailable" and nothing is changed. Green text means the game's own state
+confirmed the change. The menu has nothing for online play and never
+connects to anything. More: docs/CHOCOLATE-MENU.md in the source repository.
 
 Where your files are
 --------------------
-  data\     saves, the game's settings, chocolate-menu.toml, cheats.toml
+  data\     saves, the game's settings, chocolate-menu.toml
   mods\     your mods
   cache\    shader and streaming caches (safe to delete; rebuilt on start)
 These are inside this folder, so they are kept apart from CNF Larp, LarpCity

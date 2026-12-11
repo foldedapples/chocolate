@@ -6,11 +6,13 @@
 //! Drawn on the host side, at the output size, after the title's frame is
 //! copied into the swap chain's buffer.
 //!
-//! A panel is opaque. It is drawn into pixels on the processor once per
-//! change of its content, into an upload buffer of its own, and each
-//! present while it shows copies that buffer into the back buffer
-//! (`CopyTextureRegion`), on either path a picture reaches the swap chain
-//! by (`Host::present`, and frame generation's own presents). With none
+//! A panel is opaque, but for the side's (Chocolate Menu's), whose ground
+//! lets the game show through where the blend pass can be made (`blend`).
+//! It is drawn into pixels on the processor once per change of its
+//! content, into an upload buffer of its own, and each present while it
+//! shows copies that buffer into the back buffer (`CopyTextureRegion`), or
+//! blends it over, on either path a picture reaches the swap chain by
+//! (`Host::present`, and frame generation's own presents). With none
 //! shown, the present reads one flag and nothing else is done; nothing runs
 //! on the recording threads.
 
@@ -48,6 +50,8 @@ pub enum Band {
     Title,
     /// The row the cursor is on.
     Selected,
+    /// A plain row with a hairline under it (a list's rows).
+    Lined,
     /// A thin row with a line across.
     Rule,
     /// A bar graph across the row, oldest bar first, the newest against
@@ -313,22 +317,71 @@ struct Look {
     row: u32,
     /// A line around the panel.
     border: bool,
+    /// The panel's colours.
+    palette: &'static Palette,
+    /// How solid the panel's ground is over the frame, of 255 (255: the
+    /// panel is opaque). Its bands, lines, pictures and text are solid.
+    ground: u8,
 }
+
+/// A panel's colours.
+#[derive(Debug, PartialEq)]
+struct Palette {
+    background: [u8; 3],
+    border: [u8; 3],
+    title: [u8; 3],
+    selected: [u8; 3],
+    rule: [u8; 3],
+    heading: [u8; 3],
+    text: [u8; 3],
+    dim: [u8; 3],
+    value: [u8; 3],
+}
+
+/// The layer's own panels.
+const STEEL: Palette = Palette {
+    background: [16, 18, 24],
+    border: [58, 74, 102],
+    title: [26, 32, 46],
+    selected: [36, 54, 86],
+    rule: [46, 54, 70],
+    heading: [238, 241, 246],
+    text: [214, 220, 230],
+    dim: [128, 138, 152],
+    value: [146, 210, 255],
+};
+
+/// Chocolate Menu's: dark chocolate, a caramel cursor, cream text.
+const COCOA: Palette = Palette {
+    background: [24, 14, 9],
+    border: [112, 70, 40],
+    title: [62, 35, 19],
+    selected: [176, 98, 36],
+    rule: [74, 46, 28],
+    heading: [255, 244, 228],
+    text: [236, 222, 204],
+    dim: [166, 142, 120],
+    value: [244, 196, 128],
+};
+
+/// How solid the side panel's ground is where it is blended over the game.
+const SIDE_GROUND: u8 = 214;
 
 impl Look {
     /// The settings menu's, at a whole scale.
     fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
+        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true, palette: &STEEL, ground: 255 }
     }
 
     /// The corner panel's: closer set, with no line around it.
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 22, border: false }
+        Look { scale, margin: 12, row: 22, border: false, palette: &STEEL, ground: 255 }
     }
 
-    /// The side panel's: as the corner's, with a line around it.
+    /// The side panel's (Chocolate Menu's): close-set rows in its own
+    /// colours, a line around it, the game showing through its ground.
     fn side(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 24, border: true }
+        Look { scale, margin: 10, row: 22, border: true, palette: &COCOA, ground: SIDE_GROUND }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -337,19 +390,14 @@ impl Look {
     }
 }
 
-const BACKGROUND: [u8; 3] = [16, 18, 24];
-const BORDER: [u8; 3] = [58, 74, 102];
-const TITLE_BAND: [u8; 3] = [26, 32, 46];
-const SELECTED_BAND: [u8; 3] = [36, 54, 86];
-const RULE: [u8; 3] = [46, 54, 70];
 const MARK: [u8; 3] = [238, 241, 246];
 
-fn tone(tone: Tone) -> [u8; 3] {
+fn tone(tone: Tone, palette: &Palette) -> [u8; 3] {
     match tone {
-        Tone::Heading => [238, 241, 246],
-        Tone::Text => [214, 220, 230],
-        Tone::Dim => [128, 138, 152],
-        Tone::Value => [146, 210, 255],
+        Tone::Heading => palette.heading,
+        Tone::Text => palette.text,
+        Tone::Dim => palette.dim,
+        Tone::Value => palette.value,
         Tone::Fixed => [228, 182, 100],
         Tone::Now => [132, 204, 148],
         Tone::Later => [212, 170, 112],
@@ -364,7 +412,7 @@ fn row_height(band: &Band, look: &Look) -> u32 {
         Band::Bars(_) | Band::Head => 2 * look.row,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
         Band::Image { height, .. } => u32::from(*height),
-        Band::Plain | Band::Selected => look.row,
+        Band::Plain | Band::Selected | Band::Lined => look.row,
     }
 }
 
@@ -412,21 +460,27 @@ fn raster(panel: &Panel, look: Look) -> Picture {
     let px = |v: u32| look.px(v);
     let (width, height) = (px(w).max(1), px(h).max(1));
     let one = px(1).max(1);
-    let mut pixels = vec![BACKGROUND; (width * height) as usize];
+    let palette = look.palette;
+    let mut pixels = vec![palette.background; (width * height) as usize];
+    // How solid each pixel is over the frame, where the ground is not.
+    let mut solid = if look.ground < 255 { vec![look.ground; (width * height) as usize] } else { Vec::new() };
     let mut fill = |x0: u32, y0: u32, x1: u32, y1: u32, colour: [u8; 3]| {
         let (x0, x1) = (x0.min(width), x1.min(width));
         for y in y0..y1.min(height) {
             let row = (y * width) as usize;
             if x0 < x1 {
                 pixels[row + x0 as usize..row + x1 as usize].fill(colour);
+                if !solid.is_empty() {
+                    solid[row + x0 as usize..row + x1 as usize].fill(255);
+                }
             }
         }
     };
     if look.border {
-        fill(0, 0, width, one, BORDER);
-        fill(0, height - one, width, height, BORDER);
-        fill(0, 0, one, height, BORDER);
-        fill(width - one, 0, width, height, BORDER);
+        fill(0, 0, width, one, palette.border);
+        fill(0, height - one, width, height, palette.border);
+        fill(0, 0, one, height, palette.border);
+        fill(width - one, 0, width, height, palette.border);
     }
     let mut y = top(panel, &look);
     // Text, drawn once the bands are down: column, top before scaling, the
@@ -438,23 +492,24 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         let rh = row_height(&row.band, &look);
         let (y0, y1) = (px(y), px(y + rh));
         match &row.band {
-            Band::Title => fill(one, y0, width - one, y1, TITLE_BAND),
-            Band::Selected => fill(px(look.margin / 2), y0, width - px(look.margin / 2), y1, SELECTED_BAND),
+            Band::Title => fill(one, y0, width - one, y1, palette.title),
+            Band::Selected => fill(px(look.margin / 2), y0, width - px(look.margin / 2), y1, palette.selected),
+            Band::Lined => fill(px(look.margin), y1.saturating_sub(one), width - px(look.margin), y1, palette.rule),
             Band::Rule => {
                 let line = px(y + rh / 2);
-                fill(px(look.margin), line, width - px(look.margin), line + one, RULE);
+                fill(px(look.margin), line, width - px(look.margin), line + one, palette.rule);
             }
             Band::Bars(bars) => {
                 // A baseline, and the bars standing on it in slots of three
                 // (two of bar, one of gap) before scaling.
                 let (left, right) = (look.margin, w - look.margin);
                 let base = y + rh - 1;
-                fill(px(left), px(base), px(right), y1, RULE);
+                fill(px(left), px(base), px(right), y1, palette.rule);
                 let shown = bars.len().min(((right - left) / 3) as usize);
                 let mut x = right - shown as u32 * 3;
                 for &(tall, tone_of) in &bars[bars.len() - shown..] {
                     let bar = (u32::from(tall) * (rh - 2) / 255).max(u32::from(tall > 0));
-                    fill(px(x), px(base - bar), px(x + 2), px(base), tone(tone_of));
+                    fill(px(x), px(base - bar), px(x + 2), px(base), tone(tone_of, palette));
                     x += 3;
                 }
                 y += rh;
@@ -464,7 +519,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 let (left, right) = (px(look.margin), px(w - look.margin));
                 let (top, bottom) = (px(y + 1), px(y + 1 + u32::from(*thick)));
                 let bottom = bottom.max(top + 1);
-                fill(left, top, right, bottom, RULE);
+                fill(left, top, right, bottom, palette.rule);
                 let along = |at: u64| left + (at * u64::from(right - left) / u64::from(u16::MAX)) as u32;
                 let mut at = 0u64;
                 for &(len, colour) in parts {
@@ -493,7 +548,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 (true, _) => (1, first + 14),
                 (false, _) => (1, first),
             };
-            texts.push((u32::from(span.column), at, big, span.text.as_str(), tone(span.tone)));
+            texts.push((u32::from(span.column), at, big, span.text.as_str(), tone(span.tone, palette)));
         }
         y += rh;
     }
@@ -515,6 +570,9 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 pixels[row + xx as usize] = std::array::from_fn(|n| {
                     ((u16::from(over[n]) * a + u16::from(under[n]) * (255 - a) + 127) / 255) as u8
                 });
+                if let Some(s) = solid.get_mut(row + xx as usize) {
+                    *s = (*s).max(a as u8);
+                }
             }
         }
     }
@@ -530,7 +588,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 col += cw;
                 continue;
             }
-            if c.is_ascii() {
+            if c.is_ascii() || font::own(c) {
                 let glyph = font::glyph(c);
                 let left = look.margin + col * CELL_W + big;
                 // The picture's pixels for one of the glyph's.
@@ -558,6 +616,9 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                             pixels[at] = std::array::from_fn(|n| {
                                 (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round() as u8
                             });
+                            if let Some(s) = solid.get_mut(at) {
+                                *s = (*s).max((f32::from(*s) + (255.0 - f32::from(*s)) * cover).round() as u8);
+                            }
                         }
                     }
                 }
@@ -582,6 +643,9 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                                     (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round()
                                         as u8
                                 });
+                                if let Some(s) = solid.get_mut(at) {
+                                    *s = (*s).max((f32::from(*s) + (255.0 - f32::from(*s)) * cover).round() as u8);
+                                }
                             }
                         }
                     }
@@ -590,20 +654,18 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             col += cw;
         }
     }
-    Picture {
-        width,
-        height,
-        pixels,
-        rgba: None,
-    }
+    let rgba = (!solid.is_empty()).then(|| pixels.iter().zip(&solid).map(|(&[r, g, b], &a)| [r, g, b, a]).collect());
+    Picture { width, height, pixels, rgba }
 }
 
 /// `panel` drawn as the side's panel is, at `scale`: its width, its height
-/// and its pixels (RGB, rows top to bottom). For pictures of a panel made
-/// outside the game (Chocolate Menu's in the docs).
-pub fn preview(panel: &Panel, scale: f32) -> (u32, u32, Vec<[u8; 3]>) {
+/// and its pixels (RGBA, rows top to bottom; the alpha is how solid each is
+/// over the game). For pictures of a panel made outside the game
+/// (Chocolate Menu's in the docs).
+pub fn preview(panel: &Panel, scale: f32) -> (u32, u32, Vec<[u8; 4]>) {
     let p = raster(panel, Look::side(scale));
-    (p.width, p.height, p.pixels)
+    let rgba = p.rgba.unwrap_or_else(|| p.pixels.iter().map(|&[r, g, b]| [r, g, b, 255]).collect());
+    (p.width, p.height, rgba)
 }
 
 /// How a back buffer's texel is laid out.
@@ -1160,6 +1222,15 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
+    /// The side panel's scale on an output `back_height` high whose other
+    /// panels are drawn at `corner`: no smaller than keeps its rows the same
+    /// share of the picture as at 1080 lines (0.75 there, 1 at 1440, 1.5 at
+    /// 2160), so it reads the same on a 4K display left at 100%.
+    pub(super) fn side_scale(corner: f32, back_height: u32) -> f32 {
+        let by_height = (back_height as f32 / 1440.0 * 8.0).round() / 8.0;
+        corner.max(by_height).clamp(0.5, 4.0)
+    }
+
     static DRAWN: [Mutex<Option<Drawn>>; 4] = [const { Mutex::new(None) }; 4];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
@@ -1230,7 +1301,7 @@ mod copy {
                     (raster(panel, Look::menu(s)), 0)
                 }
                 Place::Corner | Place::Top | Place::Side => {
-                    let look = if place == Place::Side { Look::side(corner_scale(height)) } else { Look::corner(corner_scale(height)) };
+                    let look = if place == Place::Side { Look::side(side_scale(corner_scale(height), height)) } else { Look::corner(corner_scale(height)) };
                     let (w, h) = size(panel, &look);
                     (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(())?;
                     (raster(panel, look), look.px(CORNER_INSET))
@@ -1257,7 +1328,7 @@ mod copy {
                 };
                 d.buffer = Some((slot, footprint));
                 d.number = number;
-                d.inset = 0;
+                d.inset = inset;
                 d.blend = true;
                 return blended(host, list, back, format, width, height, d, place);
             }
@@ -1296,11 +1367,7 @@ mod copy {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), inset),
             Place::Top => ((width - f.Width) / 2, inset),
-            // A fifth of the way down, or the inset where that is less.
-            Place::Side => {
-                let y = ((height - f.Height) / 5).max(inset);
-                if SIDE_RIGHT.load(std::sync::atomic::Ordering::Acquire) { (width - f.Width - inset, y) } else { (inset, y) }
-            }
+            Place::Side => side_at((f.Width, f.Height), (width, height), inset, SIDE_RIGHT.load(std::sync::atomic::Ordering::Acquire))?,
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
@@ -1321,7 +1388,19 @@ mod copy {
         Some(Held(Arc::clone(slot)))
     }
 
-    /// The painted picture in `d`, blended over the middle of the output.
+    /// Where the side's panel (`size`) stands on an output: `inset` from its
+    /// side (the right one if `right`), a fifth of the way down or the inset
+    /// where that is less; nowhere on an output it does not fit.
+    pub(super) fn side_at(size: (u32, u32), output: (u32, u32), inset: u32, right: bool) -> Option<(u32, u32)> {
+        if size.0 + inset > output.0 || size.1 + inset > output.1 {
+            return None;
+        }
+        let y = ((output.1 - size.1) / 5).max(inset);
+        Some(if right { (output.0 - size.0 - inset, y) } else { (inset, y) })
+    }
+
+    /// The picture in `d` (a painted one, or the side's panel), blended
+    /// over the output at its place.
     fn blended(
         host: &crate::host::Host,
         list: &ID3D12GraphicsCommandList,
@@ -1339,6 +1418,7 @@ mod copy {
         }
         let at = match place {
             Place::Corner => super::panels::place((f.Width, f.Height), (width, height), (14 * height).div_ceil(941)),
+            Place::Side => side_at((f.Width, f.Height), (width, height), d.inset, SIDE_RIGHT.load(std::sync::atomic::Ordering::Acquire))?,
             _ => ((width - f.Width) / 2, (height - f.Height) / 2),
         };
         super::blend::draw(host, list, back, format, (width, height), &slot.resource, f.RowPitch, at, (f.Width, f.Height))
@@ -1360,6 +1440,37 @@ mod tests {
 
     fn columns(row: &Row) -> Vec<u16> {
         row.spans.iter().map(|s| s.column).collect()
+    }
+
+    /// How many of a picture's pixels are exactly `colour`.
+    fn count(pixels: &[[u8; 4]], colour: [u8; 4]) -> usize {
+        pixels.iter().filter(|&&p| p == colour).count()
+    }
+
+    #[test]
+    fn the_side_panel_is_chocolate_glass_with_solid_bands() {
+        let empty = |band| Row { band, spans: Vec::new() };
+        let draw = |rows| super::preview(&Panel { columns: 20, rows }, 1.0);
+        let (w, h, plain) = draw(vec![empty(Band::Plain), empty(Band::Plain)]);
+        assert_eq!(plain.len(), (w * h) as usize);
+        // The ground lets the game through; the border does not.
+        assert_eq!(plain[0], [112, 70, 40, 255]);
+        assert_eq!(plain[(h / 2 * w + w / 2) as usize], [24, 14, 9, super::SIDE_GROUND]);
+        assert_eq!(count(&plain, [176, 98, 36, 255]), 0);
+        assert_eq!(count(&plain, [74, 46, 28, 255]), 0);
+        // The cursor's band and a list row's hairline are solid.
+        let (_, _, chosen) = draw(vec![empty(Band::Selected), empty(Band::Plain)]);
+        assert!(count(&chosen, [176, 98, 36, 255]) > 0);
+        let (w2, h2, lined) = draw(vec![empty(Band::Lined), empty(Band::Plain)]);
+        assert_eq!((w2, h2), (w, h));
+        let hairline = count(&lined, [74, 46, 28, 255]);
+        assert!(hairline > 0 && hairline <= w as usize, "{hairline} of a row {w} wide");
+        // The menu's marks are the font's own, whatever the system's fonts hold.
+        assert!(super::font::own('\u{25CF}') && super::font::own('\u{25B8}') && !super::font::own('\u{4E2D}'));
+        assert_ne!(super::font::glyph('\u{25B8}'), super::font::glyph('\u{4E2D}'));
+        // Text is solid over the glass.
+        let (_, _, text) = draw(vec![row(&[(1, "Chocolate")]), empty(Band::Plain)]);
+        assert!(count(&text, [236, 222, 204, 255]) > 0);
     }
 
     #[test]
@@ -1410,6 +1521,21 @@ mod tests {
         };
         let panel = Panel { columns: 29, rows: vec![head] }.fit(0);
         assert_eq!(panel.columns, 29);
+    }
+
+    #[test]
+    fn the_side_panel_stands_at_its_side_where_it_fits() {
+        use super::copy::{side_at, side_scale};
+        // Its scale follows the output's height, and the display's where that asks more.
+        assert_eq!([1080, 1440, 2160].map(|h| side_scale(0.75, h)), [0.75, 1.0, 1.5]);
+        assert_eq!(side_scale(1.5, 1440), 1.5);
+        assert_eq!(side_scale(0.75, 720), 0.75);
+        assert_eq!(side_at((500, 400), (1920, 1080), 20, true), Some((1400, 136)));
+        assert_eq!(side_at((500, 400), (1920, 1080), 20, false), Some((20, 136)));
+        // Near the output's height it keeps the inset from the top.
+        assert_eq!(side_at((500, 1000), (1920, 1080), 20, true), Some((1400, 20)));
+        assert_eq!(side_at((500, 1070), (1920, 1080), 20, true), None);
+        assert_eq!(side_at((1910, 400), (1920, 1080), 20, false), None);
     }
 
     #[test]

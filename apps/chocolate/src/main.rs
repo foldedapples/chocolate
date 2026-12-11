@@ -22,6 +22,7 @@ mod nvprofile;
 mod pieces;
 mod recommend;
 mod run;
+mod runtimes;
 mod saves;
 mod shader;
 mod startup_report;
@@ -184,6 +185,16 @@ enum Command {
         #[arg(long)]
         apply: bool,
     },
+    /// Show which runtimes are beside chocolate.exe (Direct3D 12 Agility
+    /// SDK, SDL3, DLSS, Streamline, FSR, ...): installed, missing, another
+    /// version, or unsupported. Changes nothing; `bin\runtimes.ps1` (or
+    /// `runtimes.cmd`) installs and repairs them.
+    Runtimes {
+        /// Also load each installed runtime's library and say whether
+        /// Windows could (its code runs: only for files you trust).
+        #[arg(long)]
+        load: bool,
+    },
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs,
     /// Show where the game's save is, the folder to put a save in to use it
@@ -344,6 +355,7 @@ fn main() -> Result<()> {
             recommend::run(exe.as_deref(), apply, heap)
         }
         Command::Config => show_config(),
+        Command::Runtimes { load } => runtimes::command(load),
         Command::ZipLogs => ziplogs::run(),
         Command::Saves { backup } => saves::command(backup),
         Command::StartupReport { log } => startup_report::run(log),

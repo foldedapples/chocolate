@@ -5,7 +5,7 @@
 
 .DESCRIPTION
   Layout (the CNF-Larp FULL layout AmericasLauncher expects, with our exe):
-    configure.cmd  series-s.cmd  series-x.cmd  SETUP.txt  BUILD.txt
+    configure.cmd  series-s.cmd  series-x.cmd  runtimes.cmd  SETUP.txt  BUILD.txt
     LICENSE  NOTICE.md
     bin\chocolate.exe  bin\shader-replace\  bin\configure.ps1  bin\launch.ps1
     bin\options.ps1  bin\options.default.ini
@@ -202,7 +202,7 @@ try {
     Step 'Checking the staged package'
     if (-not $NoAgility -and -not (Test-Path (Join-Path $bin 'D3D12\D3D12Core.dll'))) { Fail 'missing bin\D3D12\D3D12Core.dll' }
     if (-not $NoAgility -and -not (Test-Path (Join-Path $bin 'D3D12\LICENSE-Microsoft-D3D12.txt'))) { Fail 'missing bin\D3D12\LICENSE-Microsoft-D3D12.txt' }
-    foreach ($f in 'configure.cmd', 'series-s.cmd', 'series-x.cmd', 'SETUP.txt', 'BUILD.txt', 'LICENSE', 'NOTICE.md',
+    foreach ($f in 'configure.cmd', 'series-s.cmd', 'series-x.cmd', 'runtimes.cmd', 'bin\runtimes.ps1', 'bin\runtimes.json', 'SETUP.txt', 'BUILD.txt', 'LICENSE', 'NOTICE.md',
                    'bin\chocolate.exe', 'bin\configure.ps1', 'bin\launch.ps1', 'bin\options.ps1', 'bin\options.default.ini') {
         if (-not (Test-Path (Join-Path $stage $f))) { Fail "missing $f" }
     }

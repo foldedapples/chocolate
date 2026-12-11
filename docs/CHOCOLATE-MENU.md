@@ -64,6 +64,7 @@ nothing. **Engine status** says which.
 | Game speed & clock | **game speed** (0.1x to 4x), and the clock found by a memory search ([below](#money-and-time)) |
 | Custom cheats | the cash finder, and your own entries from `cheats.toml` by page (Player, Clothing, Character, Teleport, Vehicles, World & weather, Weapons, Fun & glitches). As shipped these entries are placeholders. |
 | Mods | every `.dll` / `.asi` mod the `mods` folders loaded (or that failed, with Windows' error), and the folders to put mods in |
+| Runtimes | DLSS, FSR, Streamline, the Direct3D 12 runtime, SDL3: installed, missing, version mismatch or unsupported; a dot marks what this run loaded; install or repair opens the installer ([RUNTIMES.md](RUNTIMES.md)) |
 | Memory tools | search, narrow, write, freeze, view the game's memory |
 | Settings | open key, pad combination, side, frame-rate cap, upscaler, performance panel, save / load, reload the cheat file, turn everything off |
 

@@ -61,6 +61,7 @@ enum Page {
     Time,
     Cheats(cheats::Page),
     Mods,
+    Runtimes,
     Memory,
     Results,
     Address,
@@ -83,6 +84,7 @@ impl Page {
             Page::Cheats(cheats::Page::Character) => "Character",
             Page::Cheats(cheats::Page::Teleport) => "Teleport",
             Page::Mods => "Mods",
+            Page::Runtimes => "Runtimes",
             Page::Cheats(cheats::Page::Vehicle) => "Vehicles",
             Page::Cheats(cheats::Page::World) => "World & weather",
             Page::Cheats(cheats::Page::Fun) => "Fun & glitches",
@@ -129,6 +131,10 @@ enum Id {
     Save,
     Load,
     AllOff,
+    /// The Runtimes page: one runtime (repair it), all, hash again.
+    Runtime(&'static str),
+    RuntimesAll,
+    RuntimesRefresh,
     ScanType,
     ScanValue,
     FirstScan,
@@ -447,6 +453,7 @@ fn items(s: &mut State) -> Vec<Item> {
             let mods = super::mods();
             let loaded = mods.iter().filter(|m| m.state == super::ModState::Loaded).count();
             out.push(item("Mods", Show::Opens(loaded.to_string()), Id::Go(Page::Mods), "The .dll and .asi mods loaded from the mods folders, and where to put them."));
+            out.push(item("Runtimes", Show::Opens(String::new()), Id::Go(Page::Runtimes), "DLSS, FSR, Streamline, the Direct3D 12 runtime and SDL3: what is installed, what this run loaded, install or repair."));
             out.push(item("Memory tools", Show::Opens(String::new()), Id::Go(Page::Memory), "Search the game's memory for a value, write and freeze it."));
             out.push(item("Settings", Show::Opens(String::new()), Id::Go(Page::Settings), "Keys, frame-rate cap, upscaler, saving."));
             out
@@ -502,6 +509,7 @@ fn items(s: &mut State) -> Vec<Item> {
         }
         Page::Money => finder_items(s, What::Cash),
         Page::Mods => mods_items(),
+        Page::Runtimes => runtime_items(),
         Page::Time => {
             let mut out = vec![speed_item()];
             out.extend(finder_items(s, What::Hour));
@@ -753,7 +761,17 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
     // A row with choices moves forward on A/Enter too.
     let by = if dir != 0 { dir } else { 1 };
     match &row.id {
+        Id::Go(Page::Runtimes) if confirm => {
+            super::rtpage::refresh();
+            s.menu.stack.push(Page::Runtimes);
+        }
         Id::Go(p) if confirm => s.menu.stack.push(*p),
+        Id::Runtime(id) if confirm => s.menu.note = super::rtpage::installer(Some(id)),
+        Id::RuntimesAll if confirm => s.menu.note = super::rtpage::installer(None),
+        Id::RuntimesRefresh if confirm => {
+            super::rtpage::refresh();
+            s.menu.note = "Checking the files again.".into();
+        }
         Id::Live(page, index, key) => match engine::run(*page, *index, *key, dir, confirm, &mut s.menu.local) {
             engine::Done::Note(note) => s.menu.note = note,
             engine::Done::Open(p) => s.menu.stack.push(Page::Live(p)),
@@ -1165,6 +1183,31 @@ fn mods_items() -> Vec<Item> {
     out
 }
 
+/// The Runtimes page: each runtime's state, then the installer's rows.
+fn runtime_items() -> Vec<Item> {
+    let Some(lines) = super::rtpage::current() else {
+        return vec![item("Checking the files...", Show::Nothing, Id::Info, "Each file's SHA-256 is compared with the pinned one; the big libraries take a moment.")];
+    };
+    let mut out: Vec<Item> = lines
+        .into_iter()
+        .map(|l| {
+            let tone = match l.state {
+                "Installed" => Tone::Rgb(ON),
+                "Version mismatch" => Tone::Rgb(OFF),
+                "Unsupported" => Tone::Rgb(UNUSABLE),
+                _ => Tone::Later,
+            };
+            let state = if l.loaded { format!("{} {DOT}", l.state) } else { l.state.to_owned() };
+            let about = if l.installable { format!("{} A/Enter: install or repair it.", l.about) } else { l.about };
+            let id = if l.installable { Id::Runtime(l.id) } else { Id::Info };
+            Item { label: l.label.to_owned(), show: Show::Text(state, tone), id, about, dim: l.state == "Unsupported" }
+        })
+        .collect();
+    out.push(item("Download all compatible", Show::Nothing, Id::RuntimesAll, "Opens the installer in its own window: everything this card and Chocolate can use, without the optional ones. Each file's SHA-256 is checked before it is put in place."));
+    out.push(item("Check the files again", Show::Nothing, Id::RuntimesRefresh, "After the installer has run. A dot after the state means this run has the library loaded."));
+    out
+}
+
 /// The Time page's game speed.
 fn speed_item() -> Item {
     let about = if clock::called() {
@@ -1287,11 +1330,11 @@ mod tests {
         // Chocolate's banner, with the name over it.
         assert!(matches!(&p.rows[0].band, Band::Image { image, .. } if image.width == 552));
         assert!(t[1].starts_with("Main menu"));
-        for name in ["Player & powers", "Money & cash", "Vehicles", "Weapons", "World, time & weather", "Teleport", "Character swap", "Clothing", "Engine status", "Game speed & clock", "Custom cheats", "Mods", "Memory tools", "Settings"] {
+        for name in ["Player & powers", "Money & cash", "Vehicles", "Weapons", "World, time & weather", "Teleport", "Character swap", "Clothing", "Engine status", "Game speed & clock", "Custom cheats", "Mods", "Runtimes", "Memory tools", "Settings"] {
             assert!(t.iter().any(|r| r.starts_with(name)), "{name}: {t:?}");
         }
         assert!(!t.iter().any(|r| r.starts_with("Other")), "no misc entries, no page");
-        assert!(t.last().unwrap().ends_with("1/14"), "{t:?}");
+        assert!(t.last().unwrap().ends_with("1/15"), "{t:?}");
         assert!(t[1].ends_with("story mode"), "no engine in a test: {t:?}");
         // The cheat file's pages are one page down.
         s.menu.stack.push(Page::Custom);
@@ -1362,7 +1405,7 @@ mod tests {
         let mut s = test_state();
         s.file.cheats[0].name = "A very long name of a cheat that goes on and on".into();
         s.menu.stack.push(Page::Cheats(cheats::Page::Player));
-        for page in [Page::Main, Page::Custom, Page::Live(Live::Player), Page::Live(Live::Engine), Page::Money, Page::Time, Page::Mods, Page::Cheats(cheats::Page::Clothing), Page::Cheats(cheats::Page::Fun), Page::Cheats(cheats::Page::Player), Page::Settings, Page::Memory, Page::Frozen, Page::Viewer] {
+        for page in [Page::Main, Page::Runtimes, Page::Custom, Page::Live(Live::Player), Page::Live(Live::Engine), Page::Money, Page::Time, Page::Mods, Page::Cheats(cheats::Page::Clothing), Page::Cheats(cheats::Page::Fun), Page::Cheats(cheats::Page::Player), Page::Settings, Page::Memory, Page::Frozen, Page::Viewer] {
             s.menu.stack = vec![page];
             let p = panel(&mut s);
             for r in &p.rows {

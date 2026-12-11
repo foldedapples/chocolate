@@ -31,6 +31,7 @@ mod finder;
 mod memory;
 mod menu;
 mod prefs;
+mod rtpage;
 mod toml;
 
 use std::path::{Path, PathBuf};

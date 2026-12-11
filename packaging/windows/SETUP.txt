@@ -20,11 +20,23 @@ First setup
 Each script window shows the settings it used and where each came from,
 then the runner's own lines. "exit N" at the end is the game's exit code.
 
+Runtimes (DLSS, FSR, Streamline)
+--------------------------------
+The zip carries the Direct3D 12 runtime and SDL3. The upscalers are NVIDIA's
+and AMD's to hand out, so they are downloaded from them:
+
+  runtimes.cmd                      what is installed
+  runtimes.cmd -Action All          everything this PC's card can use
+  runtimes.cmd -Action Repair -Components DLSS
+
+Every file's SHA-256 is checked before it is put in place, and what was
+there is put back if anything fails. In the game: F11, Runtimes.
+
 Options
 -------
 options.ini (made by configure.cmd) holds the game's path, the frame-rate
-cap (30, 40 or 60), the streaming and card memory budgets, and the cache and
-data folders. Leave a value empty for the default. A LARP_* environment
+cap (30, 40, 60, 120, any number to 1000, or unlimited), the streaming and
+card memory budgets, and the cache and data folders. Leave a value empty for the default. A LARP_* environment
 variable set outside the scripts wins over options.ini, and the script says so.
 
 Auto-optimize: the first start on a graphics card sets the recommended

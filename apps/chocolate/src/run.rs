@@ -89,10 +89,26 @@ pub fn run(
     larp_hle::modules::files::mount_at('T', &temp);
     larp_hle::runtime::set_title(larp_hle::runtime::Title { storage, ..title });
     // The command line's console, else the one chosen in the settings menu
-    // (kept beside the settings file), else Series X.
+    // (kept beside the settings file), else Series S on a card of 8 GB or
+    // less (Chocolate), else Series X.
     let chosen = larp_hle::settings::chosen_console(&larp_hle::runtime::title().settings_file());
     larp_hle::settings::console_from_command_line(console.is_some());
-    let console = console.unwrap_or(if chosen == Some(true) { Console::SeriesS } else { Console::SeriesX });
+    let console = console.unwrap_or(match chosen {
+        Some(true) => Console::SeriesS,
+        Some(false) => Console::SeriesX,
+        None => {
+            let vram_mb = larp_hle::settings::recommend::hardware().vram_mb;
+            if small_card(vram_mb) {
+                println!(
+                    "console        Series S for this {vram_mb} MB card (players' reports: Series X gives 2 to 12 fps on \
+                     8 GB cards, docs/recommended-settings.md); --console series-x or the F10 menu's console picks Series X"
+                );
+                Console::SeriesS
+            } else {
+                Console::SeriesX
+            }
+        }
+    });
     larp_hle::console::set(match console {
         Console::SeriesX => larp_hle::console::Console::SeriesX,
         Console::SeriesS => larp_hle::console::Console::SeriesS,
@@ -1225,4 +1241,25 @@ mod quiet_title_watchdog_tests {
         });
         assert!(finished.load(Ordering::Acquire));
     }
+}
+
+/// Cards whose own memory is at most this run as Series S when nothing
+/// chose the console: 8 GB cards report 8,192 MiB or a little less.
+const SMALL_CARD_MB: u64 = 8 * 1024 + 512;
+
+/// Whether a card of `vram_mb` MiB (0: not known) is one [`SMALL_CARD_MB`]
+/// covers.
+fn small_card(vram_mb: u64) -> bool {
+    vram_mb > 0 && vram_mb <= SMALL_CARD_MB
+}
+
+#[cfg(test)]
+#[test]
+fn eight_gb_cards_and_smaller_are_small_and_unknown_is_not() {
+    assert!(small_card(8192));
+    assert!(small_card(8188));
+    assert!(small_card(6144));
+    assert!(!small_card(10240));
+    assert!(!small_card(12288));
+    assert!(!small_card(0));
 }

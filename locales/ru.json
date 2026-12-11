@@ -283,6 +283,7 @@
     "recommend.why.card_default": "A VRAM limit above the card's memory limits nothing; the default follows the card.",
     "recommend.why.console_s": "On a card with 12 GB or less, the Series S profile (1080p output, smaller pools) keeps card memory free; Series X fills it and the frame rate collapses.",
     "recommend.why.fg_2x": "The game runs at about 25 to 30 frames a second on any card; built-in frame generation shows 50 to 60. Turn it off if you notice input delay.",
+    "recommend.why.frame_60": "Raises the game's cap from the console's 30 to 60 frames a second: this card renders past 30, so the cap was holding it back. Set it back to 30 in F10 if the frame rate swings too much.",
     "recommend.why.gi_high": "Global illumination on ultra shows triangle artifacts on cars on RX 9000 cards; high does not.",
     "recommend.why.mode_balanced": "The mode barely changes the frame rate (the processor is the limit); balanced is the sharpest that keeps an 8 GB card's memory free.",
     "recommend.why.mode_quality": "The mode barely changes the frame rate (the processor is the limit), and this card has the memory for the sharper picture.",

@@ -15688,7 +15688,13 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | Chocolate {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
+        // With frame generation on, the frames shown too: the title's
+        // frames are what it draws, the screen gets the generated ones as well.
+        let shown = match crate::dlssfg::generated_each() {
+            0 => String::new(),
+            n => format!(" ({:.0} shown)", fps * f64::from(n + 1)),
+        };
+        let text = format!(" | Chocolate {} {fps:.0} fps{shown} {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,

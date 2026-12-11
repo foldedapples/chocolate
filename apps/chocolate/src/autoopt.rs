@@ -8,7 +8,8 @@
 //! ([`MARKER`]) keeps the card it ran for. Later starts on the same card
 //! change nothing, so what the player sets afterwards (F10) stays. A
 //! different card runs it again. `CHOCOLATE_AUTO_OPTIMIZE=0` (or `off`)
-//! turns it off; so does `off` as the marker file's first line.
+//! turns it off; so does `off` as the marker file's first line. A card done
+//! by an older version gets the settings added since, once ([`ADDED`]).
 //!
 //! A variable or command-line option that sets the same thing (for example
 //! AmericasLauncher's `--console`) still wins over what is written here.
@@ -19,6 +20,13 @@ use larp_hle::settings::recommend;
 
 /// Beside `settings.ini`: the card auto-optimize last ran for.
 const MARKER: &str = "chocolate-auto-optimize.txt";
+
+/// The auto-optimize's version, written in the marker. A card done by an
+/// older one gets only what was added since ([`ADDED`]), once.
+const VERSION: u32 = 2;
+
+/// The keys each version added (index 0: version 2's).
+const ADDED: [&[&str]; 1] = [&["frame_rate"]];
 
 /// What the marker keeps of a card: its name and memory.
 fn card_key(gpu: &str, vram_mb: u64) -> String {
@@ -34,10 +42,24 @@ fn switched_off(value: Option<&str>) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 enum Plan {
     Run,
+    /// Ran for this card, by an older version: only the keys added since.
+    Upgrade(Vec<&'static str>),
     /// Already ran for this card.
     Done,
     /// The marker says off.
     Off,
+}
+
+/// The version a marker names (`version <n>`); 1 where it names none.
+fn marker_version(text: &str) -> u32 {
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("version ").and_then(|v| v.trim().parse().ok()))
+        .unwrap_or(1)
+}
+
+/// The keys added after version `from`.
+fn added_since(from: u32) -> Vec<&'static str> {
+    ADDED.iter().enumerate().filter(|(i, _)| *i as u32 + 2 > from).flat_map(|(_, keys)| keys.iter().copied()).collect()
 }
 
 fn plan(marker: Option<&str>, card: &str) -> Plan {
@@ -46,7 +68,8 @@ fn plan(marker: Option<&str>, card: &str) -> Plan {
     if first.eq_ignore_ascii_case("off") {
         Plan::Off
     } else if first == card {
-        Plan::Done
+        let keys = added_since(marker_version(text));
+        if keys.is_empty() { Plan::Done } else { Plan::Upgrade(keys) }
     } else {
         Plan::Run
     }
@@ -67,7 +90,7 @@ pub fn run(settings: &Path) {
     let card = card_key(&hw.gpu, hw.vram_mb);
     let Some(dir) = settings.parent() else { return };
     let marker = dir.join(MARKER);
-    match plan(std::fs::read_to_string(&marker).ok().as_deref(), &card) {
+    let only = match plan(std::fs::read_to_string(&marker).ok().as_deref(), &card) {
         Plan::Off => {
             println!("auto-optimize  off ({})", marker.display());
             return;
@@ -76,10 +99,17 @@ pub fn run(settings: &Path) {
             println!("auto-optimize  already done for {card}; F10 keeps your own changes");
             return;
         }
-        Plan::Run => {}
-    }
+        Plan::Upgrade(keys) => Some(keys),
+        Plan::Run => None,
+    };
     let proposal = recommend::propose(hw, None);
-    let changes = recommend::changes(&proposal, &recommend::current_in_files(settings));
+    let mut changes = recommend::changes(&proposal, &recommend::current_in_files(settings));
+    if let Some(keys) = &only {
+        // Done before: only the new settings, each only where it is still
+        // at its default (the recommendation's own guard).
+        changes.retain(|c| keys.contains(&c.line.key));
+        println!("auto-optimize  updating for {card}: {}", keys.join(", "));
+    }
     println!("auto-optimize  {} ({:?}, {:?})", recommend::hardware_line(hw), proposal.family, proposal.tier);
     for c in &changes {
         println!("auto-optimize    {} : {} -> {}", c.line.key, c.from, c.line.value);
@@ -94,7 +124,7 @@ pub fn run(settings: &Path) {
         Ok(n) => {
             println!("auto-optimize  {n} setting(s) set for this PC; it does not run again on this card (F10 to change them)");
             let text = format!(
-                "{card}\n; Chocolate auto-optimize ran for the card above. Delete this file to run it again,\n\
+                "{card}\nversion {VERSION}\n; Chocolate auto-optimize ran for the card above. Delete this file to run it again,\n\
                  ; or put `off` on the first line to never run it.\n"
             );
             if let Err(e) = std::fs::write(&marker, text) {
@@ -114,8 +144,11 @@ mod tests {
         let card = card_key(" NVIDIA GeForce RTX 3060 ", 8192);
         assert_eq!(card, "NVIDIA GeForce RTX 3060 8192 MB");
         assert_eq!(plan(None, &card), Plan::Run);
-        assert_eq!(plan(Some("NVIDIA GeForce RTX 3060 8192 MB\n; note\n"), &card), Plan::Done);
-        assert_eq!(plan(Some("NVIDIA GeForce RTX 3060 8192 MB\r\n"), &card), Plan::Done);
+        assert_eq!(plan(Some("NVIDIA GeForce RTX 3060 8192 MB\nversion 2\n; note\n"), &card), Plan::Done);
+        assert_eq!(plan(Some("NVIDIA GeForce RTX 3060 8192 MB\r\nversion 2\r\n"), &card), Plan::Done);
+        // Done by the first version: only what was added since, once.
+        assert_eq!(plan(Some("NVIDIA GeForce RTX 3060 8192 MB\n; note\n"), &card), Plan::Upgrade(vec!["frame_rate"]));
+        assert_eq!(plan(Some("NVIDIA GeForce RTX 3060 8192 MB\nversion 9\n"), &card), Plan::Done);
         assert_eq!(plan(Some("NVIDIA GeForce RTX 4070 12282 MB\n"), &card), Plan::Run);
         assert_eq!(plan(Some(" OFF \n"), &card), Plan::Off);
         assert_eq!(plan(Some(""), &card), Plan::Run);

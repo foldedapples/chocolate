@@ -278,6 +278,11 @@ pub fn propose(hw: &Hardware, heap: Option<Option<u32>>) -> Proposal {
         if tier >= Tier::Gb12 && matches!(family, Family::Rtx40 | Family::Rtx50 | Family::Rdna2 | Family::Rdna3 | Family::Rdna4) {
             lines.push(line(Settings, "frame_generation", "2x", Is("default"), "recommend.why.fg_2x", "settings-by-spec: 6 reports (RTX 4070, 4070 Super, 4070 Ti Super, 4090, RX 6700, RX 9070 XT); on 8 GB cards 2 reports of a lower base rate, so not there"));
         }
+        // The frame-rate cap: the title keeps the console's 30, and a card
+        // of 12 GB or more renders past it, so 60 lets it.
+        if tier >= Tier::Gb12 {
+            lines.push(line(Settings, "frame_rate", "60", Is("default"), "recommend.why.frame_60", "docs/recommended-settings.md: reports split between 30 (3) and 60 (pinned preset, 5); Chocolate on an RTX 5070 Ti held at exactly 30 by the cap"));
+        }
         // The budgets: never above what the card has.
         if tier <= Tier::Gb8 {
             lines.push(line(Menu, "stream_budget", "default", Always, "recommend.why.stream_default", "larp findings (stream budget above the card's share ends in eviction and a frame-rate collapse; one under the title's pool starves streaming, #4320); settings-by-spec values from 2000 to 4500 disagree"));
@@ -838,6 +843,7 @@ mod tests {
             assert_eq!(value(&p, "console"), None, "{name}");
             assert_eq!(value(&p, "upscaler_mode"), Some("quality"), "{name}");
             assert_eq!(value(&p, "frame_generation"), Some("2x"), "{name}");
+            assert_eq!(value(&p, "frame_rate"), Some("60"), "{name}");
             assert_eq!(value(&p, "resolution"), Some("2560x1440"), "{name}");
         }
     }

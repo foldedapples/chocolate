@@ -35,6 +35,8 @@ const REPEAT_EVERY: Duration = Duration::from_millis(80);
 /// game, an action's answer) when it changed.
 const REFRESH: Duration = Duration::from_millis(250);
 /// The game is looked at this often for the actions under way.
+/// How long the game's state read for the abilities is used.
+const POWER_FACTS: Duration = Duration::from_millis(50);
 const POLL: Duration = Duration::from_millis(100);
 
 /// The most rows of a page in view: the list scrolls past that.
@@ -180,6 +182,8 @@ pub(super) struct Menu {
     /// The actions awaiting the game's answer.
     actions: Actions,
     polled: Option<Instant>,
+    /// The game's state as the abilities last read it, and when.
+    power_facts: Option<(Instant, super::actions::Facts)>,
     /// The game: the engine's, or a test's.
     world: Box<dyn World + Send>,
 }
@@ -208,6 +212,7 @@ impl Default for Menu {
             local: engine::Local::default(),
             actions: Actions::default(),
             polled: None,
+            power_facts: None,
             world: Box::new(engine::Real),
         }
     }
@@ -377,7 +382,40 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
     }
     s.menu.keys_after.retain(|k| keys.contains(k));
     taken.keys = s.menu.keys_after.clone();
+    // The abilities of the pack played as: their keys are theirs, not the
+    // game's, and are read here with the menu closed.
+    if s.menu.local.packs.powers.pack().is_some() {
+        let facts = match &s.menu.power_facts {
+            Some((at, f)) if now.duration_since(*at) < POWER_FACTS => f.clone(),
+            _ => {
+                let f = s.menu.world.facts();
+                s.menu.power_facts = Some((now, f.clone()));
+                f
+            }
+        };
+        let buttons = pads.iter().flatten().fold(0, |all, p| all | p.buttons);
+        let mine = s.menu.local.packs.powers.keys();
+        let held: Vec<u8> = keys.iter().copied().filter(|k| mine.contains(k) && !taken.keys.contains(k)).collect();
+        if let Some(text) = s.menu.local.packs.powers.step(&held, buttons, &facts, now, s.menu.world.as_mut()) {
+            println!("menu           {text}");
+            s.menu.note = Some(Outcome { mark: Mark::Confirmed, text });
+        }
+        taken.keys.extend(mine);
+    }
     taken
+}
+
+/// The packs folder, told at the start: listed at once, so that the
+/// menu's first opening shows what is there.
+pub(super) fn packs_folder(s: &mut State, dir: Option<std::path::PathBuf>) {
+    s.menu.local.packs.dir = dir;
+    s.menu.local.packs.list();
+}
+
+/// How many packs the folder holds, and how many of them read.
+pub(super) fn packs_found(s: &State) -> (usize, usize) {
+    let found = &s.menu.local.packs.found;
+    (found.len(), found.iter().filter(|f| f.pack.is_ok()).count())
 }
 
 /// The game's answers to the actions under way, taken; true if there
@@ -952,6 +990,18 @@ mod tests {
         fn weapons(&self) -> Vec<super::super::engine::Weapon> {
             self.stage().weapons()
         }
+
+        fn tune(&mut self, tune: super::super::packs::Tune) {
+            self.stage().tune(tune);
+        }
+
+        fn pack_outfits(&self, folder: &std::path::Path) -> Vec<String> {
+            self.stage().pack_outfits(folder)
+        }
+
+        fn wear_pack(&mut self, folder: &std::path::Path, outfit: usize) -> Result<String, String> {
+            self.stage().wear_pack(folder, outfit)
+        }
     }
 
     /// A menu over a made-up game that is in the world.
@@ -1124,12 +1174,12 @@ mod tests {
         press(&mut s, CONFIRM);
         assert_eq!(note(&s), (Mark::Working, "Boxer Dog: loading the model..."));
         let t = texts(&panel(&mut s));
-        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|QUEUED|03/14"));
+        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|QUEUED|03/15"));
         settle(&mut s, &game);
         assert_eq!(note(&s).0, Mark::Confirmed);
         let t = texts(&panel(&mut s));
         assert_eq!(t[2], "Playing As|Boxer Dog");
-        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|APPLIED|03/14"));
+        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|APPLIED|03/15"));
         s.menu.place(Page::Live(Live::PlayAs)).1 = 1;
         press(&mut s, CONFIRM);
         settle(&mut s, &game);
@@ -1582,13 +1632,18 @@ mod tests {
             ]);
             g.vehicles.extend([v("Grotti Spyder", "Sports", 0xD0), v("Karin Sedan", "Sedans", 0xD1), v("Pegassi Moto", "Bikes", 0xD2), v("Shitzu Jetski", "Boats", 0xD3)]);
         }
+        let packs = std::env::temp_dir().join(format!("chocolate-pack-previews-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&packs);
+        std::fs::create_dir_all(packs.join("nova-flare")).unwrap();
+        std::fs::write(packs.join("nova-flare").join(super::super::packs::FILE), super::super::packs::tests::SAMPLE).unwrap();
+        packs_folder(&mut s, Some(packs.clone()));
         s.menu.open = true;
         let mut shots: Vec<(&str, side::Menu)> = vec![("home", panel(&mut s))];
         press(&mut s, CONFIRM);
         settle(&mut s, &game);
         shots.push(("deposit", panel(&mut s)));
         s.menu.note = None;
-        for (name, page, at) in [("player", Live::Player, 2), ("money", Live::Money, 4), ("wardrobe", Live::Wardrobe, 0), ("vehicles", Live::Vehicle, 6), ("spawn", Live::VehicleClasses, 0), ("play-as", Live::PlayAs, 2), ("animals", Live::Actors(3), 0), ("actor", Live::Actor(0xD06), 0), ("weapons", Live::Weapons, 9), ("fun", Live::Fun, 1)] {
+        for (name, page, at) in [("player", Live::Player, 2), ("money", Live::Money, 4), ("wardrobe", Live::Wardrobe, 0), ("vehicles", Live::Vehicle, 6), ("spawn", Live::VehicleClasses, 0), ("play-as", Live::PlayAs, 2), ("animals", Live::Actors(3), 0), ("actor", Live::Actor(0xD06), 0), ("weapons", Live::Weapons, 9), ("fun", Live::Fun, 1), ("packs", Live::Packs, 4), ("pack", Live::Pack(0), 0)] {
             s.menu.stack = vec![Page::Live(page)];
             s.menu.place(Page::Live(page)).1 = at;
             shots.push((name, panel(&mut s)));

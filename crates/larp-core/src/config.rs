@@ -101,6 +101,13 @@ pub fn cache_dir_at(dir: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// A folder of the user's that is the same however the layer was
+/// started: [`default_dir`], whatever `LARP_DATA_DIR` and `LARP_CACHE_DIR`
+/// say. Not made here.
+pub fn shared_dir(name: &str) -> Result<PathBuf> {
+    default_dir(name)
+}
+
 /// `%LOCALAPPDATA%/chocolate/<name>` (elsewhere the XDG or home cache).
 fn default_dir(name: &str) -> Result<PathBuf> {
     let base = default_base(
@@ -109,7 +116,13 @@ fn default_dir(name: &str) -> Result<PathBuf> {
         std::env::var_os("HOME").as_deref(),
     )
     .context("cannot determine a user directory; set LARP_CACHE_DIR and LARP_DATA_DIR")?;
-    Ok(base.join("chocolate").join(name))
+    Ok(under(&base, name))
+}
+
+/// `<base>/chocolate/<name>`: where a folder of the user's is, from the
+/// user's own base folder and nothing else.
+fn under(base: &Path, name: &str) -> PathBuf {
+    base.join("chocolate").join(name)
 }
 
 /// The folder [`default_dir`] is under: `LOCALAPPDATA`, else
@@ -133,6 +146,20 @@ mod tests {
 
     fn env(v: &str) -> Option<&OsStr> {
         Some(OsStr::new(v))
+    }
+
+    /// A shared folder (the menu's community packs) is a sibling of the
+    /// default data and cache folders, so it is the same for every way of
+    /// starting the layer, and nothing a launcher points the data or cache
+    /// at, or an update of the runner replaces, holds it.
+    #[test]
+    fn a_shared_folder_comes_from_the_users_base_folder_alone() {
+        let home = if cfg!(windows) { r"C:\Users\p\AppData\Local" } else { "/home/p/.cache" };
+        let base = default_base(env(home), None, None).expect("an absolute folder is taken");
+        let packs = under(&base, "packs");
+        assert_eq!(packs, Path::new(home).join("chocolate").join("packs"));
+        assert_eq!(packs.parent(), under(&base, "data").parent());
+        assert!(!packs.starts_with(under(&base, "data")) && !packs.starts_with(under(&base, "cache")));
     }
 
     #[test]

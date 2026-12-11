@@ -13,7 +13,7 @@
 //! so a run in which the menu stays shut is a run without it.
 //! `LARP_NO_MENU_ENGINE=1` keeps it from starting at all.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,7 @@ use m0_trainer_engine::{MainThreadCmd as Cmd, protag_swap};
 
 use super::actions::{Actions, Facts, Game, Lead, Mark, Outcome, Session, dollars};
 use super::actions::Custom;
+use super::packs::{self, Base, Stopped, Tune};
 use super::prefs::{Build, DEPOSITS, Fav, FavKind, MOST_BUILDS, MOST_FAVORITES, MOST_LOADOUT, MOST_RECENT, Prefs};
 
 /// The engine's address table and names, written beside the menu's files
@@ -74,6 +75,10 @@ pub(super) enum Live {
     /// The vehicles saved with what this menu gave them.
     Builds,
     Fun,
+    /// The community packs in the player's packs folder.
+    Packs,
+    /// One pack, by its place in the list.
+    Pack(u16),
 }
 
 impl Live {
@@ -106,6 +111,8 @@ impl Live {
             Live::WeaponSearch => "Weapon Search",
             Live::Builds => "Saved Builds",
             Live::Fun => "Glitches & Fun",
+            Live::Packs => "Community Packs",
+            Live::Pack(_) => "Pack",
             Live::Teleport => "Teleport",
             Live::Places(_) => "Places",
             Live::Character => "Story Lead Swap",
@@ -121,7 +128,8 @@ impl Live {
             Live::Wardrobe => "Outfits worn at once, saved looks, Restore Original.",
             Live::Vehicle => "Spawn, duplicate, repair, paint, upgrades, fuel.",
             Live::Weapons => "Give any weapon, a saved loadout, ammo, no reload.",
-            Live::Fun => "Low gravity, moon jump, slow motion, rainbow cars; Reset All Effects.",
+            Live::Fun => "Low gravity, moon jump, super speed, car jump, random traffic; Reset All Effects.",
+            Live::Packs => "Characters made by players: data-only packs with looks and abilities.",
             Live::PlayAs => "Play as another character or an animal, or spawn one nearby.",
             Live::Character => "Which story character each lead is, through the game's own swap.",
             Live::Teleport => "To your map waypoint, or to a named place.",
@@ -190,6 +198,8 @@ pub(super) struct Local {
     randomizer: bool,
     /// A count mixed into the random picks.
     rolls: u64,
+    /// The community packs, and the abilities of the one played as.
+    pub packs: PackState,
 }
 
 impl Default for Local {
@@ -218,7 +228,28 @@ impl Default for Local {
             slow: false,
             randomizer: false,
             rolls: 0,
+            packs: PackState::default(),
         }
+    }
+}
+
+/// The packs folder as last listed, and the pack played as.
+#[derive(Debug, Clone, Default)]
+pub(super) struct PackState {
+    /// The packs folder (none: no folder of the player's could be found).
+    pub dir: Option<PathBuf>,
+    pub found: Vec<packs::Found>,
+    pub powers: packs::Powers,
+    /// A pack's look was put on a story lead: Restore undoes it as well.
+    look: bool,
+    /// What the last Import said, a line a folder.
+    imported: Vec<String>,
+}
+
+impl PackState {
+    /// Lists the packs folder anew.
+    pub fn list(&mut self) {
+        self.found = self.dir.as_deref().map(packs::discover).unwrap_or_default();
     }
 }
 
@@ -348,6 +379,13 @@ pub(super) trait World: Game {
     fn weapons(&self) -> Vec<Weapon>;
     /// Outfits: handle, name, and whose ("F", "M", "U").
     fn outfits(&self) -> Vec<(u32, String, String)>;
+    /// A setting of the engine's that a pack's ability tunes.
+    fn tune(&mut self, tune: Tune);
+    /// The names of the looks the engine's loader reads from a pack's folder.
+    fn pack_outfits(&self, folder: &Path) -> Vec<String>;
+    /// Puts look `outfit` of the pack in `folder` on the player, through
+    /// the engine's loader and its game-thread applier: what was queued.
+    fn wear_pack(&mut self, folder: &Path, outfit: usize) -> Result<String, String>;
 }
 
 /// What a row shows on its right.
@@ -429,6 +467,12 @@ enum Run {
     Randomizer,
     ResetFun,
     SpawnRandom,
+    PackImport,
+    PackReload,
+    PackPlay(u16),
+    PackSpawn(u16),
+    PackOn(u16),
+    PackOutfit(u16, u16),
 }
 
 #[derive(Clone, Copy)]
@@ -639,6 +683,7 @@ impl Game for Real {
             animal: hook::is_animal_player(),
             actors: hook::ped_spawn_success_count(),
             props: hook::prop_spawn_success_count(),
+            dead: s.health.is_some_and(|(hp, _)| hp <= 0.5),
         }
     }
 
@@ -671,6 +716,25 @@ impl World for Real {
 
     fn outfits(&self) -> Vec<(u32, String, String)> {
         eng::live_or_catalog_outfits()
+    }
+
+    fn tune(&mut self, tune: Tune) {
+        match tune {
+            Tune::FlightSpeed(speed) => hook::set_noclip_speed(speed),
+            Tune::Damage(mult) => hook::set_weapon_damage_mult(mult),
+        }
+    }
+
+    fn pack_outfits(&self, folder: &Path) -> Vec<String> {
+        eng::custom_chars::load_pack_from_dir(folder).map(|p| p.outfits.into_iter().map(|o| o.name).collect()).unwrap_or_default()
+    }
+
+    fn wear_pack(&mut self, folder: &Path, outfit: usize) -> Result<String, String> {
+        let pack = eng::custom_chars::load_pack_from_dir(folder).ok_or("the engine's loader could not read the pack")?;
+        let spec = pack.build_apply_spec(outfit, false).ok_or("the pack has no such look")?;
+        let label = spec.label.clone();
+        hook::enqueue_custom_character(spec);
+        Ok(label)
     }
 
     fn actors(&self) -> Vec<Actor> {
@@ -1235,6 +1299,7 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             let favorites = p.favorites.iter().filter(|x| x.kind == FavKind::Actor).count();
             out.push(entry("Favorites", "The actors you marked with Tab or Y.", Shown::Opens(Live::ActorFavorites, favorites.to_string()), Run::Open(Live::ActorFavorites)));
             out.push(entry("Recently Used", "The actors you played as or spawned last.", Shown::Opens(Live::ActorRecent, p.recent.len().to_string()), Run::Open(Live::ActorRecent)));
+            out.push(opens(Live::Packs, l.packs.found.iter().filter(|x| x.on && x.pack.is_ok()).count().to_string()));
             out.push(opens(Live::Character, ""));
             out
         }
@@ -1336,6 +1401,74 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                 entry("Clean Up Spawned", "Removes the actors and props this menu spawned, and nothing else of the world.", Shown::Info(format!("{} spawned", f.actors + f.props)), Run::Cleanup),
                 entry("Reset All Effects", "Every effect of this page off: gravity, jump, speed, paint and traffic as the game has them.", Shown::Button, Run::ResetFun),
             ]);
+            out
+        }
+        Live::Packs => {
+            let folder = l.packs.dir.as_ref().map_or_else(|| "none".to_owned(), |d| d.display().to_string());
+            let mut out = vec![
+                entry("Packs Folder", format!("{folder} (the same however the game is started; a runner update leaves it alone)."), Shown::Info(l.packs.found.len().to_string()), Run::Nothing),
+                entry(
+                    "Import Packs",
+                    format!("Put a pack's folder in {}\\{} and press: it is checked, copied in, and listed. {}", folder, packs::IMPORT, l.packs.imported.join(" ")),
+                    Shown::Button,
+                    Run::PackImport,
+                ),
+                entry("Reload", "Reads the packs folder again.", Shown::Button, Run::PackReload),
+                entry(
+                    "Restore Original Character",
+                    "The character you were, with every ability off and the pack's look undone.",
+                    Shown::Info(l.packs.powers.pack().map_or_else(|| "original".to_owned(), str::to_owned)),
+                    Run::RestoreCharacter,
+                ),
+            ];
+            for (i, found) in l.packs.found.iter().enumerate() {
+                let (name, about, state) = match &found.pack {
+                    Ok(p) => (p.name.clone(), if p.about.is_empty() { format!("By {}.", p.author) } else { format!("{} By {}.", p.about, p.author) }, if found.on { "on" } else { "off" }),
+                    Err(why) => (found.id.clone(), format!("Not usable: {why}"), "error"),
+                };
+                let mut e = entry(name, about, Shown::Opens(Live::Pack(i as u16), state.into()), Run::Open(Live::Pack(i as u16)));
+                e.key = key_of(&found.id);
+                out.push(e);
+            }
+            out
+        }
+        Live::Pack(at) => {
+            let Some(found) = l.packs.found.get(usize::from(at)) else {
+                return vec![entry("Not in the folder", "The packs folder changed; go back and Reload.", Shown::Info(String::new()), Run::Nothing)];
+            };
+            let pack = match &found.pack {
+                Ok(p) => p,
+                Err(why) => return vec![entry("Not usable", why.clone(), Shown::Info(found.id.clone()), Run::Nothing)],
+            };
+            let built_on = match &pack.base {
+                Base::Rig(lead) => format!("{} (story lead)", lead.name()),
+                Base::Actor(model) => model.clone(),
+            };
+            let mut out = vec![
+                entry(format!("Play As {}", pack.name), "YOU become this character, and its abilities are armed (all off). Restore Original Character undoes it.", Shown::Button, Run::PackPlay(at)),
+                entry("Spawn Nearby", "A SEPARATE actor of the pack's base model beside you, without the pack's look or abilities. Clean Up removes it.", Shown::Button, Run::PackSpawn(at)),
+                entry("Enabled", "Off: the pack stays in the folder but cannot be played as.", Shown::Toggle(found.on), Run::PackOn(at)),
+                entry("Restore Original Character", "The character you were, with every ability off.", Shown::Button, Run::RestoreCharacter),
+                entry("Built On", "The story lead or the game's model the pack is built on.", Shown::Info(built_on), Run::Nothing),
+            ];
+            if matches!(pack.base, Base::Rig(_)) {
+                for (o, name) in g.pack_outfits(&pack.folder).into_iter().enumerate() {
+                    out.push(entry(format!("Look: {name}"), "Enter wears this look of the pack.", Shown::Button, Run::PackOutfit(at, o as u16)));
+                }
+            }
+            let playing = l.packs.powers.pack() == Some(pack.id.as_str());
+            let on = l.packs.powers.on();
+            for a in &pack.abilities {
+                let state = if playing && on.contains(&a.name.as_str()) { " (on)" } else { "" };
+                let how = match a.mode {
+                    packs::Mode::Toggle => "press to turn on, again for off",
+                    packs::Mode::Hold => "on while held",
+                    packs::Mode::Press => "once a press",
+                };
+                let cool = if a.cooldown.is_zero() { String::new() } else { format!(", {} s between uses", a.cooldown.as_secs_f32()) };
+                out.push(entry(a.name.clone(), format!("{}: {how}{cool}. Works with the menu closed, while you play as this pack.", a.power.word()), Shown::Info(format!("{}{state}", a.binding())), Run::Nothing));
+            }
+            out.push(entry("Version", format!("By {}. Licence: {}.", pack.author, if pack.license.is_empty() { "not stated" } else { &pack.license }), Shown::Info(pack.version.clone()), Run::Nothing));
             out
         }
         Live::World => {
@@ -1442,6 +1575,7 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                     let (value, about) = row_state(&f.session, "Wardrobe", &[]);
                     info("Restore Outfit", value, &about)
                 },
+                info("Packs", l.packs.found.len().to_string(), &l.packs.dir.as_ref().map_or_else(|| "No folder of yours was found for packs.".to_owned(), |d| format!("Community packs in {}.", d.display()))),
                 info("Places", s.location_count.to_string(), "Named places to teleport to."),
                 info("Toggles On", toggles_on(g, l).to_string(), "Toggles that are on."),
             ]
@@ -1468,6 +1602,11 @@ fn row_state(session: &Session, page: &str, keys: &[&str]) -> (String, String) {
         Session::Loading => ("standby".into(), format!("Listed on {page} and bound; the game is loading or paused, so it answers Not now.")),
         Session::Ready => ("ready".into(), format!("Listed on {page} and bound{}; the engine is attached and the game's tick runs.", if keys.is_empty() { String::new() } else { format!(" ({})", keys.join(", ")) })),
     }
+}
+
+/// The pack at place `at` of the list, if it read.
+fn pack_at(l: &Local, at: u16) -> Option<&packs::Pack> {
+    l.packs.found.get(usize::from(at)).and_then(|f| f.pack.as_ref().ok())
 }
 
 fn weapon_entry(w: &Weapon) -> Entry {
@@ -1852,7 +1991,20 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             }
             None => said(Mark::Unavailable, "The running game does not have this model."),
         },
-        Run::RestoreCharacter if confirm => Done::Said(cx.a.restore_character(cx.g)),
+        Run::RestoreCharacter if confirm => {
+            let stopped = cx.l.packs.powers.stop(cx.g, Stopped::Restored);
+            if std::mem::take(&mut cx.l.packs.look) && !f.playing_as_another() {
+                // A pack's look on the lead themself: the engine's own clean restore.
+                return match sent(cx.g, Cmd::RestoreOriginalCharacterClean { restore_default_outfit: true }, "Restore of the pack's look") {
+                    Done::Said(o) => said(o.mark, format!("{} {}", stopped.unwrap_or_default(), o.text).trim().to_owned()),
+                    other => other,
+                };
+            }
+            match (cx.a.restore_character(cx.g), stopped) {
+                (o, Some(stopped)) => said(o.mark, format!("{stopped} {}", o.text)),
+                (o, None) => Done::Said(o),
+            }
+        }
         Run::SpawnRandom if confirm => {
             let list: Vec<Actor> = cx.g.actors().into_iter().filter(|a| a.kind == Kind::Civilian).collect();
             if list.is_empty() {
@@ -1861,6 +2013,86 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             cx.l.rolls += 1;
             let actor = &list[pick(f.ticks ^ cx.l.rolls, list.len())];
             Done::Said(cx.a.spawn_actor(cx.g, actor.hash64, &actor.name))
+        }
+        Run::PackImport if confirm => {
+            let Some(dir) = cx.l.packs.dir.clone() else { return said(Mark::Unavailable, "No packs folder could be found for this user.") };
+            cx.l.packs.imported = packs::import(&dir);
+            cx.l.packs.list();
+            let lines = &cx.l.packs.imported;
+            for line in lines {
+                println!("menu           pack {line}");
+            }
+            let taken = lines.iter().filter(|l| l.contains(": imported")).count();
+            match (lines.len(), taken) {
+                (0, _) => said(Mark::Unavailable, format!("Nothing waits in {}.", dir.join(packs::IMPORT).display())),
+                (n, t) if n == t => said(Mark::Confirmed, format!("{t} pack{} imported.", if t == 1 { "" } else { "s" })),
+                (n, t) => said(Mark::Failed, format!("{t} imported, {} refused: {}", n - t, lines.iter().find(|l| !l.contains(": imported")).cloned().unwrap_or_default())),
+            }
+        }
+        Run::PackReload if confirm => {
+            cx.l.packs.list();
+            said(Mark::Confirmed, format!("{} pack{} in the folder.", cx.l.packs.found.len(), if cx.l.packs.found.len() == 1 { "" } else { "s" }))
+        }
+        Run::PackOn(at) => {
+            let (Some(dir), Some(found)) = (cx.l.packs.dir.clone(), cx.l.packs.found.get(usize::from(at))) else { return Done::Quiet };
+            let (id, on) = (found.id.clone(), !found.on);
+            if !on && cx.l.packs.powers.pack() == Some(id.as_str()) {
+                cx.l.packs.powers.stop(cx.g, Stopped::AllOff);
+            }
+            match packs::set_on(&dir, &id, on) {
+                Ok(()) => {
+                    cx.l.packs.list();
+                    said(Mark::Confirmed, format!("{id} {}.", if on { "enabled" } else { "disabled" }))
+                }
+                Err(e) => said(Mark::Failed, format!("Not kept: {e}.")),
+            }
+        }
+        Run::PackPlay(at) | Run::PackOutfit(at, _) if confirm => {
+            let Some(found) = cx.l.packs.found.get(usize::from(at)) else { return Done::Quiet };
+            let Ok(pack) = found.pack.clone() else { return Done::Quiet };
+            if !found.on {
+                return said(Mark::Unavailable, format!("{} is disabled: turn Enabled on first.", pack.name));
+            }
+            if let Some(why) = f.session.why_not() {
+                return said(Mark::Unavailable, why);
+            }
+            let outfit = if let Run::PackOutfit(_, o) = run { usize::from(o) } else { 0 };
+            let outcome = match &pack.base {
+                Base::Rig(_) => {
+                    if f.vehicle != 0 {
+                        return said(Mark::Unavailable, "Leave the vehicle first: a character is changed on foot.");
+                    }
+                    match cx.g.wear_pack(&pack.folder, outfit) {
+                        Ok(label) => {
+                            cx.l.packs.look = true;
+                            Outcome { mark: Mark::Working, text: format!("{label}: queued for the game.") }
+                        }
+                        Err(why) => return said(Mark::Failed, format!("{}: {why}.", pack.name)),
+                    }
+                }
+                Base::Actor(model) => match cx.g.actors().into_iter().find(|a| a.model.eq_ignore_ascii_case(model)) {
+                    Some(actor) => cx.a.play_as(cx.g, actor.hash64, &pack.name, actor.kind == Kind::Animal, actor.aquatic()),
+                    None => return said(Mark::Unavailable, format!("{}: the running game has no model named {model}.", pack.name)),
+                },
+            };
+            if matches!(outcome.mark, Mark::Working | Mark::Confirmed) && cx.l.packs.powers.pack() != Some(pack.id.as_str()) {
+                cx.l.packs.powers.start(&pack, cx.g, Instant::now());
+            }
+            Done::Said(outcome)
+        }
+        Run::PackSpawn(at) if confirm => {
+            let Some(pack) = pack_at(cx.l, at).cloned() else { return Done::Quiet };
+            let actor = match &pack.base {
+                Base::Rig(lead) => {
+                    let hash = eng::custom_chars::default_model_hash_for_mp_type(if *lead == Lead::Lucia { 1 } else { 0 });
+                    cx.g.actors().into_iter().find(|a| a.hash64 == hash)
+                }
+                Base::Actor(model) => cx.g.actors().into_iter().find(|a| a.model.eq_ignore_ascii_case(model)),
+            };
+            match actor {
+                Some(actor) => Done::Said(cx.a.spawn_actor(cx.g, actor.hash64, &pack.name)),
+                None => said(Mark::Unavailable, format!("{}: the running game does not list its base model.", pack.name)),
+            }
         }
         Run::Dog if confirm => match dog(&cx.g.actors()) {
             Some(actor) => play_as(cx, &actor),
@@ -2064,7 +2296,7 @@ pub(super) fn favorite(fav: &Fav, p: &mut Prefs) -> String {
 /// Every toggle off, and the clock running; how many were on. A flag is
 /// the engine's own, so this needs no session.
 pub(super) fn all_off(g: &mut dyn World, l: &mut Local) -> usize {
-    let mut n = 0;
+    let mut n = usize::from(l.packs.powers.stop(g, Stopped::AllOff).is_some());
     for (flag, with) in TOGGLES {
         if g.flag(flag) {
             n += 1;
@@ -2092,6 +2324,9 @@ pub(super) mod tests {
     pub(in super::super) struct Stage {
         pub game: Fake,
         pub flags: Vec<Flag>,
+        /// What the abilities tuned, and the packs' looks worn.
+        pub tuned: Vec<Tune>,
+        pub worn: Vec<(PathBuf, usize)>,
         pub vehicles: Vec<Vehicle>,
         pub outfits: Vec<(u32, String, String)>,
         pub actors: Vec<Actor>,
@@ -2104,6 +2339,8 @@ pub(super) mod tests {
             Stage {
                 game: Fake::ready(),
                 flags: Vec::new(),
+                tuned: Vec::new(),
+                worn: Vec::new(),
                 vehicles: vec![v("Bravado Coupe", "bcoupe", "Sports", 0xC0), v("Vapid Truck", "vtruck", "Trucks", 0xC1), v("Dinka Bike", "dbike", "Bikes", 0xC2)],
                 outfits: vec![(7, "Casual".into(), "F".into()), (21, "Beach".into(), "F".into()), (30, "Suit".into(), "M".into()), (40, "Raincoat".into(), "U".into())],
                 actors: {
@@ -2163,6 +2400,19 @@ pub(super) mod tests {
 
         fn weapons(&self) -> Vec<Weapon> {
             self.weapons.clone()
+        }
+
+        fn tune(&mut self, tune: Tune) {
+            self.tuned.push(tune);
+        }
+
+        fn pack_outfits(&self, _folder: &Path) -> Vec<String> {
+            vec!["Signature Look".into(), "Night".into()]
+        }
+
+        fn wear_pack(&mut self, folder: &Path, outfit: usize) -> Result<String, String> {
+            self.worn.push((folder.to_owned(), outfit));
+            Ok(format!("pack look {outfit}"))
         }
     }
 
@@ -2400,6 +2650,75 @@ pub(super) mod tests {
         assert!(b.stage.game.sent.iter().any(|c| matches!(c, Cmd::RestoreDefaultOutfit)));
     }
 
+    /// A packs folder with the sample pack in it, listed.
+    fn with_sample_pack(b: &mut Bench, name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("chocolate-pack-pages-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("nova-flare")).unwrap();
+        std::fs::write(dir.join("nova-flare").join(packs::FILE), packs::tests::SAMPLE).unwrap();
+        b.l.packs.dir = Some(dir.clone());
+        b.l.packs.list();
+        dir
+    }
+
+    #[test]
+    fn a_community_pack_is_played_as_armed_restored_and_switched_off() {
+        let mut b = Bench::new();
+        let dir = with_sample_pack(&mut b, "play");
+        assert_eq!(b.row(Live::PlayAs, "Community Packs").show, Shown::Opens(Live::Packs, "1".into()));
+        assert_eq!(b.labels(Live::Packs), ["Packs Folder", "Import Packs", "Reload", "Restore Original Character", "Nova Flare"]);
+        assert_eq!(
+            b.labels(Live::Pack(0)),
+            ["Play As Nova Flare", "Spawn Nearby", "Enabled", "Restore Original Character", "Built On", "Look: Signature Look", "Look: Night", "Flight", "Hover", "Super Speed", "Super Strength", "Energy Beam", "Version"]
+        );
+        assert_eq!(b.row(Live::Pack(0), "Flight").show, Shown::Info("F / LB+A".into()));
+        // Played as: the engine's loader is given the pack's folder, the abilities are armed and off.
+        assert_eq!(text(b.press(Live::Pack(0), "Play As Nova Flare", 0)), "pack look 0: queued for the game.");
+        assert_eq!(b.stage.worn, [(dir.join("nova-flare"), 0)]);
+        assert_eq!(b.l.packs.powers.pack(), Some("nova-flare"));
+        assert!(b.l.packs.powers.on().is_empty() && b.stage.flags.is_empty());
+        let f = b.stage.facts();
+        b.l.packs.powers.step(&[b'F'], 0, &f, Instant::now(), &mut b.stage);
+        assert_eq!(b.row(Live::Pack(0), "Flight").show, Shown::Info("F / LB+A (on)".into()));
+        // Another look of the pack keeps the abilities as they are.
+        b.press(Live::Pack(0), "Look: Night", 0);
+        assert_eq!(b.stage.worn.last(), Some(&(dir.join("nova-flare"), 1)));
+        assert_eq!(b.l.packs.powers.on(), ["Flight"]);
+        // Restore: powers off, and the look undone by the engine's clean restore.
+        let said = text(b.press(Live::Packs, "Restore Original Character", 0));
+        assert_eq!(said, "Nova Flare: powers off (the original character is back), 1 stopped. Restore of the pack's look: queued for the game.");
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::RestoreOriginalCharacterClean { restore_default_outfit: true })));
+        assert!(b.stage.flags.is_empty() && b.l.packs.powers.pack().is_none());
+        // Disabled: kept in the folder, not played; All Toggles Off stops a pack's powers too.
+        assert_eq!(text(b.press(Live::Pack(0), "Enabled", 0)), "nova-flare disabled.");
+        assert_eq!(text(b.press(Live::Pack(0), "Play As Nova Flare", 0)), "Nova Flare is disabled: turn Enabled on first.");
+        b.press(Live::Pack(0), "Enabled", 0);
+        b.press(Live::Pack(0), "Play As Nova Flare", 0);
+        assert_eq!(all_off(&mut b.stage, &mut b.l), 1);
+        assert!(b.l.packs.powers.pack().is_none());
+        // Not in a game that is loading.
+        b.stage.game.facts.session = Session::Loading;
+        assert!(text(b.press(Live::Pack(0), "Play As Nova Flare", 0)).starts_with("Not now"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn packs_are_imported_from_the_menu_and_a_broken_one_is_listed_with_why() {
+        let mut b = Bench::new();
+        let dir = with_sample_pack(&mut b, "import");
+        assert_eq!(text(b.press(Live::Packs, "Import Packs", 0)), format!("Nothing waits in {}.", dir.join(packs::IMPORT).display()));
+        let waiting = dir.join(packs::IMPORT).join("broken");
+        std::fs::create_dir_all(&waiting).unwrap();
+        std::fs::write(waiting.join(packs::FILE), "{}").unwrap();
+        assert_eq!(text(b.press(Live::Packs, "Import Packs", 0)), "0 imported, 1 refused: broken: refused: schema_version: missing (1)");
+        std::fs::create_dir_all(dir.join("broken")).unwrap();
+        std::fs::write(dir.join("broken").join(packs::FILE), "{}").unwrap();
+        assert_eq!(text(b.press(Live::Packs, "Reload", 0)), "2 packs in the folder.");
+        assert_eq!(b.row(Live::Packs, "broken").show, Shown::Opens(Live::Pack(0), "error".into()));
+        assert_eq!(b.labels(Live::Pack(0)), ["Not usable"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn toggles_go_on_and_all_off_turns_them_off() {
         let mut b = Bench::new();
@@ -2472,6 +2791,7 @@ pub(super) mod tests {
                 "Animals",
                 "Favorites",
                 "Recently Used",
+                "Community Packs",
                 "Story Lead Swap",
             ]
         );

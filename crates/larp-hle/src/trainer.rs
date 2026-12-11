@@ -26,7 +26,9 @@ mod actions;
 mod banner;
 pub(crate) mod clock;
 mod engine;
+mod json;
 mod menu;
+mod packs;
 mod pads;
 mod prefs;
 mod rtpage;
@@ -36,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub use menu::{PADS, Pad, Prompts, Taken, input, is_open};
+pub use packs::{Report as PackReport, check as check_pack};
 use prefs::Prefs;
 
 /// The menu's version, shown in its footer.
@@ -123,7 +126,24 @@ pub fn load(dir: &Path) {
         Err(e) => println!("menu           banner: {} not used ({e}); the menu's own header is shown", banner::FILE),
     }
     println!("menu           Chocolate Menu {VERSION}: {} opens it, or on a pad {} (PlayStation: {}); {note}", s.prefs.key_name(), s.prefs.shortcut_name(false), s.prefs.shortcut_name(true));
+    let packs = packs_dir();
+    menu::packs_folder(&mut s, packs.clone());
+    match &packs {
+        Some(dir) => {
+            let (all, good) = menu::packs_found(&s);
+            println!("menu           community packs: {good} of {all} usable in {}", dir.display());
+        }
+        None => println!("menu           community packs: no folder of this user's was found"),
+    }
     *state() = Some(s);
+}
+
+/// The community packs' folder: `%LOCALAPPDATA%\chocolate\packs`, the
+/// same whether the game was started from the zip or from a launcher
+/// (which give the layer different data folders), and not under the
+/// runner's own files, which an update replaces.
+pub fn packs_dir() -> Option<PathBuf> {
+    larp_core::config::shared_dir("packs").ok()
 }
 
 /// The menu's settings from its file; what it says of them.

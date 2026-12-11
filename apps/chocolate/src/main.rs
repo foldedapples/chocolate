@@ -204,6 +204,14 @@ enum Command {
         #[arg(long)]
         backup: bool,
     },
+    /// Check a Chocolate Menu community pack (a folder with `character.json`)
+    /// as the game would read it, and say everything that is wrong with it.
+    /// With no folder: show where packs are kept and what is there.
+    PackCheck {
+        /// The pack's folder.
+        #[arg(value_name = "FOLDER")]
+        folder: Option<PathBuf>,
+    },
     /// Report startup timings from the latest play.log without starting the game.
     StartupReport {
         /// Use a specific log instead of looking in the usual logs folders.
@@ -358,6 +366,7 @@ fn main() -> Result<()> {
         Command::Runtimes { load } => runtimes::command(load),
         Command::ZipLogs => ziplogs::run(),
         Command::Saves { backup } => saves::command(backup),
+        Command::PackCheck { folder } => pack_check(folder),
         Command::StartupReport { log } => startup_report::run(log),
         #[cfg(windows)]
         Command::NvProfile { mb, remove, exes } => {
@@ -370,6 +379,35 @@ fn main() -> Result<()> {
                 nvprofile::status(&exes)
             }
         }
+    }
+}
+
+/// `chocolate.exe pack-check [FOLDER]`: the reader the menu uses, from the
+/// command line. Fails when the pack has a mistake.
+fn pack_check(folder: Option<PathBuf>) -> Result<()> {
+    let Some(folder) = folder else {
+        match larp_hle::trainer::packs_dir() {
+            Some(dir) => {
+                println!("Community packs are kept in {}", dir.display());
+                println!("Put a pack's folder in {} and choose Play As > Community Packs > Import Packs in the game.", dir.join("import").display());
+            }
+            None => println!("No folder of this user's was found for community packs."),
+        }
+        return Ok(());
+    };
+    let report = larp_hle::trainer::check_pack(&folder);
+    for w in &report.warnings {
+        println!("note   {w}");
+    }
+    for e in &report.errors {
+        println!("wrong  {e}");
+    }
+    match report.title() {
+        Some(title) if report.ok() => {
+            println!("ok     {title}");
+            Ok(())
+        }
+        _ => anyhow::bail!("{}: {} mistake(s); the pack would be refused", folder.display(), report.errors.len()),
     }
 }
 

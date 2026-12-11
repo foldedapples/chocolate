@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "nova-flare",
+  "name": "Nova Flare",
+  "author": "Chocolate",
+  "version": "1.0.0",
+  "tier": 1,
+  "rig": "lucia",
+  "body_profile": {
+    "muscle": 0.6,
+    "height_cm": 178
+  },
+  "chocolate": {
+    "format": 1,
+    "license": "CC0-1.0",
+    "description": "An original flying hero: flight, hover, speed, strength and an energy beam.",
+    "abilities": [
+      {
+        "id": "flight",
+        "name": "Flight",
+        "power": "flight",
+        "mode": "toggle",
+        "key": "F",
+        "button": "LB+A",
+        "params": { "speed": 2.5 }
+      },
+      {
+        "id": "hover",
+        "name": "Hover",
+        "power": "hover",
+        "mode": "toggle",
+        "key": "H",
+        "button": "LB+B"
+      },
+      {
+        "id": "super-speed",
+        "name": "Super Speed",
+        "power": "super_speed",
+        "mode": "hold",
+        "key": "CapsLock",
+        "button": "LB+X",
+        "params": { "jump": 0 }
+      },
+      {
+        "id": "super-strength",
+        "name": "Super Strength",
+        "power": "super_strength",
+        "mode": "toggle",
+        "key": "G",
+        "button": "LB+Y",
+        "params": { "damage": 8 }
+      },
+      {
+        "id": "energy-beam",
+        "name": "Energy Beam",
+        "power": "energy_beam",
+        "mode": "press",
+        "key": "B",
+        "button": "LB+RB",
+        "cooldown_s": 3
+      }
+    ]
+  }
+}

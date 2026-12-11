@@ -64,7 +64,11 @@ The first page does these with one press of Enter:
   Add to BuckMe Bank   Change Outfit       Play As
   Spawn & Enter        Duplicate & Enter   Clear Wanted Level
 Play As lists the game's own characters and animals (search by name);
-Restore Original Character puts you back. The pages are Player & Movement,
+Restore Original Character puts you back. Play As, Community Packs lists
+character packs (a look and abilities; data only, made by players) from
+%LOCALAPPDATA%\chocolate\packs: put a pack's folder in packs\import and
+choose Import Packs. "chocolate.exe pack-check <folder>" checks one. The
+format is at github.com/foldedapples/chocolate, docs/packs. The pages are Player & Movement,
 Money & Banking, Wardrobe, Vehicles, Weapons & Ammo, Teleport, World &
 Weather, Glitches & Fun, Favorites and Settings. It is built in: there is
 no trainer DLL, cheat file or address to set up. It works with game build

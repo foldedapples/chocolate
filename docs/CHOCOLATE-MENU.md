@@ -191,7 +191,7 @@ Motion) are left out of the menu, not shown greyed.
 | **Weapons & Ammo** | Give Weapon (Search by name or model, or by kind), **Save Loadout** and **Give Saved Loadout** (the weapons this menu gave), Ammo Amount (30 to 999) and Add Ammo, Refill Equipped Weapon, Refill All Weapons, **Unlimited Ammo** and **No Reload** (two separate switches), One-Hit Kill, Explosive and Fire Ammo, Explosive Melee, No Weapon Wear, Remove All Weapons (asked twice) |
 | **Teleport** | To Map Waypoint, named places by area, Save This Place |
 | **World & Weather** | Hour, Freeze Clock, Weather, Next Weather, Lock Weather, Gravity, Traffic, Pedestrians, Spawn Actor, Spawn Prop, **Clean Up** (removes only the actors and props this menu spawned) |
-| **Glitches & Fun** | Low Gravity, Moon Jump, Ragdoll Now, Slow Motion, Rainbow Cars, Rainbow Paint, Horn Boost, Bounce Cars, Traffic Randomizer, and **Reset All Effects**, which turns each of them off and puts gravity and time back |
+| **Glitches & Fun** | Low Gravity, Moon Jump, **Super Speed**, Ragdoll Now, Slow Motion, Rainbow Cars, Rainbow Paint, Horn Boost, Bounce Cars, **Car Jump** (Space or RB while driving), Traffic Randomizer, **Spawn Random Actor**, **Clean Up Spawned** (only what this menu spawned, with the count), and **Reset All Effects**, which turns each effect off and puts gravity and time back |
 | **Favorites** | the vehicles, outfits, weapons, places, actors and switches you marked with Tab or Y, each used with Enter |
 | **Settings** | Open Key, Pad Shortcut, Shortcut Button 1 and 2, Menu Side, Frame-rate cap, Upscaler, Performance Panel, Game Speed, Keep Game Speed at Start, Mods, Runtimes, Engine Status |
 
@@ -204,14 +204,31 @@ undoes it), and reading paint or upgrades that were not set from this menu.
 | ![Player](images/chocolate-menu/player.png) | ![Money & Banking](images/chocolate-menu/money.png) |
 | ![Wardrobe](images/chocolate-menu/wardrobe.png) | ![Vehicles](images/chocolate-menu/vehicles.png) |
 | ![Spawn Vehicle](images/chocolate-menu/spawn.png) | ![Weapons & Ammo](images/chocolate-menu/weapons.png) |
-| ![Glitches & Fun](images/chocolate-menu/fun.png) | |
+| ![Glitches & Fun](images/chocolate-menu/fun.png) | ![A community pack](images/chocolate-menu/pack.png) |
 
 The pictures are the game's own menu renderer (`larp_gpu::overlay::side`) drawing the menu's own
 pages, placed where the game would place them over an abstract background, with a stand-in for
 the game supplying example values. The game was not running: `tools/menu-preview`.
 
 **Engine Status** (Settings) lists what the engine found in the game and each first-page
-action's binding, for a report when something says unavailable.
+action's binding, for a report when something says unavailable. Its **Remove All Clothing** and
+**Restore Outfit** rows say `ready`, or the one reason the Wardrobe row is missing or grey, in
+this order: the engine is switched off; the engine did not attach to this build of the game
+(with the engine's own message); the game is not in the world yet; the session is not offline
+story mode; you play as an animal; or the build's address table has no `strip_base_outfit_hash`,
+which is the only binding Remove All Clothing needs (the row is then left out of Wardrobe).
+
+## Community packs
+
+**Play As > Community Packs** lists the character packs in `%LOCALAPPDATA%\chocolate\packs`:
+Import Packs, Reload, Restore Original Character, and a page for each pack with Play As, Spawn
+Nearby, Enabled, its looks and its abilities with their keys. A pack is data only: a look on
+Lucia or Jason (or a model of the game's) and abilities picked from flight, hover, super speed,
+super strength and an energy beam, each with a key, a pad pair, a cooldown and its numbers.
+Abilities work with the menu closed and stop, with everything put back, on Restore, death, a
+change of session or of model, and All Toggles Off. The format, its schema, the checker
+(`chocolate.exe pack-check <folder>`) and a sample hero, Nova Flare, are in
+[`docs/packs`](packs/README.md). The engine's own built-in sample characters are not shown.
 
 ### Game speed
 
@@ -322,6 +339,14 @@ mode, in the world, title line showing a green `LIVE`):
     - With DS4Windows or Steam Input showing a virtual Xbox pad beside the DualSense: one
       opening per press, one row per press, and nothing in the game while the menu is open.
 14. **Refusals.** Open the menu during a loading screen: rows are grey and say `Not now`.
+15. **Clothing on both leads.** As Lucia, then as Jason: Wardrobe > Remove All Clothing; note
+    exactly which pieces come off and which stay (the row promises only that the model's own
+    body layers stay). Restore Original Outfit: the outfit worn before is back, piece for piece.
+    If the row is missing, read Settings > Engine Status > Remove All Clothing and report it.
+16. **New effects.** Super Speed, Car Jump (Space, and RB on a pad, while driving), Spawn Random
+    Actor three times, Clean Up Spawned: the count goes to 0 and only those three are gone.
+17. **A community pack** (`docs/packs/sample/nova-flare`, imported from the menu): the checks
+    listed at the end of `docs/packs/README.md`.
 
 Also unknown until then: the panel's look in the game (it is blended over the picture where the
 overlay's blend pass is available, and drawn opaque where it is not), and the open key and pad

@@ -117,6 +117,8 @@ pub(super) struct Facts {
     /// How many actors, and props, the engine has spawned.
     pub actors: u64,
     pub props: u64,
+    /// The character has no health left.
+    pub dead: bool,
 }
 
 impl Facts {

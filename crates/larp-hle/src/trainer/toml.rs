@@ -109,6 +109,9 @@ impl fmt::Display for Error {
     }
 }
 
+/// The most arrays and inline tables a value may sit inside.
+const DEEPEST: usize = 32;
+
 struct Reader<'a> {
     text: &'a [u8],
     at: usize,
@@ -230,7 +233,12 @@ impl Reader<'_> {
         String::from_utf8(self.text[from..self.at - 1].to_vec()).or_else(|_| self.error("a string that is not UTF-8"))
     }
 
-    fn value(&mut self) -> Result<Value, Error> {
+    fn value(&mut self, depth: usize) -> Result<Value, Error> {
+        // Arrays and inline tables nest by recursion: a file of `[[[[…` would
+        // overflow the stack at every start, before the title runs.
+        if depth > DEEPEST {
+            return self.error(format!("values nest more than {DEEPEST} deep"));
+        }
         self.skip(false);
         match self.peek() {
             Some(b'"') => self.basic().map(Value::Str),
@@ -244,7 +252,7 @@ impl Reader<'_> {
                         self.bump();
                         break;
                     }
-                    items.push(self.value()?);
+                    items.push(self.value(depth + 1)?);
                     self.skip(true);
                     match self.bump() {
                         Some(b',') => {}
@@ -268,7 +276,7 @@ impl Reader<'_> {
                     if self.bump() != Some(b'=') {
                         return self.error(format!("`=` was expected after `{key}`"));
                     }
-                    let v = self.value()?;
+                    let v = self.value(depth + 1)?;
                     let line = self.line;
                     table.set(key, v, line)?;
                     self.skip(false);
@@ -389,7 +397,7 @@ pub fn parse(text: &str) -> Result<Table, Error> {
         if r.bump() != Some(b'=') {
             return Err(Error { line, what: format!("`=` was expected after `{key}`") });
         }
-        let value = r.value()?;
+        let value = r.value(0)?;
         r.end_of_line()?;
         let table = match &into {
             Into::Root => &mut root,
@@ -469,6 +477,16 @@ mod tests {
         };
         assert_eq!(call.get("rva"), Some(&Value::Int(16)));
         assert_eq!(call.get("args"), Some(&Value::Array(Vec::new())));
+    }
+
+    #[test]
+    fn deep_nesting_is_an_error_not_a_stack_overflow() {
+        let deep = format!("x = {}1{}", "[".repeat(200_000), "]".repeat(200_000));
+        assert!(parse(&deep).unwrap_err().what.contains("nest"));
+        let tables = format!("x = {}1{}", "{a = ".repeat(100_000), "}".repeat(100_000));
+        assert!(parse(&tables).is_err());
+        let ok = format!("x = {}1{}", "[".repeat(DEEPEST), "]".repeat(DEEPEST));
+        assert!(parse(&ok).is_ok());
     }
 
     #[test]

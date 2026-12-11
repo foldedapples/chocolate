@@ -8,6 +8,29 @@ happened, and a runner is not called better until its cells are.
 
 **Status: nothing below has been run yet.** Every cell reads *not tested*.
 
+## Playability ladder
+
+Each runner and machine gets exactly one rung, the highest whose every condition was seen in a
+recorded run (log and route named). A rung is never given on reports alone.
+
+| Rung | Condition |
+|---|---|
+| 0. Does not boot | the process exits or hangs before the first picture |
+| 1. Boots | a picture (logo, loading screen), no menu |
+| 2. Reaches menus | the title menu takes input |
+| 3. Loads into gameplay | a save loads and the player moves |
+| 4. Partially playable | some missions finish; a blocker (crash, softlock, missing draw that hides the way) is known |
+| 5. Mostly playable | missions finish in a row; problems are cosmetic or have a workaround |
+| 6. Fully playable | every behaviour row below *works* on the machine, including a one-hour session and save/reload |
+| 7. Story completed | the story played to its end on this build, missions listed |
+
+| Runner | Machine A | Machine B |
+|---|---|---|
+| chocolate | not rated | not rated |
+| chocolate-candidate | not rated | not rated |
+| vodka-v0.5.5 | not rated | not rated |
+| vodka-v0.5.4 | not rated | not rated |
+
 ## Runners (pinned)
 
 | Label | Build | Notes |

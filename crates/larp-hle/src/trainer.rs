@@ -152,6 +152,27 @@ fn load_prefs(s: &mut State) -> String {
         return "no folder for the menu's files".into();
     };
     match std::fs::read_to_string(&path) {
+        // A file that does not parse at all is moved aside, so the next save
+        // (from the defaults) does not overwrite the favorites in it.
+        Ok(text) if toml::parse(&text).is_err() => {
+            let (p, wrong) = Prefs::parse(&text);
+            let kept = set_aside(&path);
+            for w in &wrong {
+                tracing::warn!("menu: {} {w}", path.display());
+            }
+            s.prefs = p.clone();
+            s.saved = p;
+            match kept {
+                Ok(bad) => {
+                    tracing::warn!("menu: {} does not read, kept as {} and the defaults used", path.display(), bad.display());
+                    format!("its settings at their defaults ({} did not read; kept as {})", path.display(), bad.display())
+                }
+                Err(e) => {
+                    tracing::warn!("menu: {} does not read and could not be kept aside ({e})", path.display());
+                    format!("its settings at their defaults ({} did not read)", path.display())
+                }
+            }
+        }
         Ok(text) => {
             let (p, wrong) = Prefs::parse(&text);
             for w in &wrong {
@@ -169,12 +190,33 @@ fn load_prefs(s: &mut State) -> String {
     }
 }
 
+/// Moves the settings file at `path` aside to the first free of
+/// `<name>.bad`, `<name>.bad.1` … `<name>.bad.9` (the last is reused);
+/// where it went.
+fn set_aside(path: &std::path::Path) -> std::io::Result<PathBuf> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".bad");
+    let first = PathBuf::from(name);
+    let to = std::iter::once(first.clone())
+        .chain((1..=9).map(|n| first.with_extension(format!("bad.{n}"))))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| first.with_extension("bad.9"));
+    std::fs::rename(path, &to)?;
+    Ok(to)
+}
+
 fn save_prefs(s: &mut State) -> String {
     let Some(path) = s.dir.as_ref().map(|d| d.join(PREFS_FILE)) else {
         return "No folder for the menu's files.".into();
     };
     let new = path.with_extension("toml.new");
-    match std::fs::write(&new, s.prefs.text()).and_then(|()| std::fs::rename(&new, &path)) {
+    // Flushed before the rename: a power cut leaves the old file or the new one, never an empty one.
+    let written = std::fs::File::create(&new).and_then(|mut f| {
+        use std::io::Write;
+        f.write_all(s.prefs.text().as_bytes())?;
+        f.sync_all()
+    });
+    match written.and_then(|()| std::fs::rename(&new, &path)) {
         Ok(()) => {
             s.saved = s.prefs.clone();
             format!("Saved to {PREFS_FILE}.")
@@ -247,6 +289,32 @@ mod tests {
         load_prefs(&mut t);
         assert_eq!(t.prefs, s.prefs);
         assert_eq!(t.prefs.key_name(), "F6");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A file that does not parse is moved aside before anything is saved
+    /// over it, so the favorites in it can be recovered.
+    #[test]
+    fn a_settings_file_that_does_not_read_is_kept_aside() {
+        let d = folder("bad-prefs");
+        let file = d.join(PREFS_FILE);
+        let broken = "favorites = [ { kind = \"vehicle\", key = 192, name = \"Bravado\" }\nopen_key = ";
+        std::fs::write(&file, broken).unwrap();
+        let mut s = State::new();
+        s.dir = Some(d.clone());
+        let said = load_prefs(&mut s);
+        assert!(said.contains("did not read"), "{said}");
+        assert!(!file.exists());
+        let mut bad = file.as_os_str().to_owned();
+        bad.push(".bad");
+        assert_eq!(std::fs::read_to_string(PathBuf::from(&bad)).unwrap(), broken);
+        s.prefs.key = 2;
+        assert!(save_prefs(&mut s).contains("Saved"));
+        assert_eq!(std::fs::read_to_string(PathBuf::from(&bad)).unwrap(), broken);
+        // A second bad file goes beside the first, not over it.
+        std::fs::write(&file, broken).unwrap();
+        load_prefs(&mut s);
+        assert!(file.with_extension("toml.bad.1").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

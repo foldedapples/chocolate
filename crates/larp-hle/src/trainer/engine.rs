@@ -726,7 +726,20 @@ impl World for Real {
     }
 
     fn pack_outfits(&self, folder: &Path) -> Vec<String> {
-        eng::custom_chars::load_pack_from_dir(folder).map(|p| p.outfits.into_iter().map(|o| o.name).collect()).unwrap_or_default()
+        // The pack page asks on every key and every redraw check (4 a second),
+        // under the menu's lock on the input thread: the files are read again
+        // only when one of them changes (`folder_stamp`).
+        static SEEN: Mutex<Vec<(PathBuf, FolderStamp, Vec<String>)>> = Mutex::new(Vec::new());
+        let stamp = folder_stamp(folder);
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, _, names)) = seen.iter().find(|(f, s, _)| f == folder && *s == stamp) {
+            return names.clone();
+        }
+        let names: Vec<String> =
+            eng::custom_chars::load_pack_from_dir(folder).map(|p| p.outfits.into_iter().map(|o| o.name).collect()).unwrap_or_default();
+        seen.retain(|(f, _, _)| f != folder);
+        seen.push((folder.to_owned(), stamp, names.clone()));
+        names
     }
 
     fn wear_pack(&mut self, folder: &Path, outfit: usize) -> Result<String, String> {
@@ -2314,10 +2327,53 @@ pub(super) fn all_off(g: &mut dyn World, l: &mut Local) -> usize {
     n + reset_fun(g, l)
 }
 
+
+/// What changes when a file of a pack's folder (or of a folder in it) is
+/// added, removed or written: each file's path, size and time, sorted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FolderStamp(Vec<(PathBuf, u64, Option<std::time::SystemTime>)>);
+
+fn folder_stamp(folder: &Path) -> FolderStamp {
+    let mut files = Vec::new();
+    let mut dirs = vec![folder.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let Ok(meta) = e.metadata() else { continue };
+            if meta.is_dir() {
+                if dirs.len() < 64 {
+                    dirs.push(e.path());
+                }
+            } else {
+                files.push((e.path(), meta.len(), meta.modified().ok()));
+            }
+        }
+    }
+    files.sort();
+    FolderStamp(files)
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::actions::tests::Fake;
     use super::*;
+
+    /// A pack's folder reads as unchanged until one of its files changes.
+    #[test]
+    fn folder_stamp_moves_only_when_a_file_does() {
+        let d = std::env::temp_dir().join(format!("chocolate-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("outfits")).unwrap();
+        std::fs::write(d.join("character.json"), "{}").unwrap();
+        let a = folder_stamp(&d);
+        assert_eq!(a, folder_stamp(&d));
+        std::fs::write(d.join("outfits").join("one.json"), "{\"name\":\"x\"}").unwrap();
+        let b = folder_stamp(&d);
+        assert_ne!(a, b);
+        std::fs::write(d.join("character.json"), "{ }").unwrap();
+        assert_ne!(b, folder_stamp(&d));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// The made-up game with what the pages list.
     #[derive(Default)]

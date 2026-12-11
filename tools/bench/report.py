@@ -71,30 +71,47 @@ def percentile(sorted_values: list[float], p: float) -> float:
     return sorted_values[i]
 
 
-def measure_rows(rows: list[dict], spike_ms: float = 50.0) -> dict:
-    """bench.ps1's Measure-Capture, for the metrics a report carries."""
+def frame_time_column(rows: list[dict]) -> str:
+    """PresentMon 2.x: FrameTime (ms); 1.x: MsBetweenPresents."""
     if not rows:
         raise ValueError("the capture has no frames")
     cols = rows[0].keys()
     if "FrameTime" in cols:
-        ft_col = "FrameTime"
-    elif "MsBetweenPresents" in cols:
-        ft_col = "MsBetweenPresents"
-    else:
-        raise ValueError("no frame-time column (FrameTime or MsBetweenPresents)")
-    app = rows
-    generated = 0
-    if "FrameType" in cols:
-        app = [r for r in rows if (r.get("FrameType") or "") in APP_FRAME_TYPES]
-        generated = len(rows) - len(app)
+        return "FrameTime"
+    if "MsBetweenPresents" in cols:
+        return "MsBetweenPresents"
+    raise ValueError("no frame-time column (FrameTime or MsBetweenPresents)")
+
+
+def frame_times(rows: list[dict], ft_col: str) -> list[float]:
+    """The positive, finite frame times of `rows`, in capture order."""
     ft = []
-    for r in app:
+    for r in rows:
         try:
             v = float(r[ft_col])
         except (TypeError, ValueError):
             continue
         if v > 0 and math.isfinite(v):
             ft.append(v)
+    return ft
+
+
+def app_frame_times(rows: list[dict]) -> tuple[list[float], int]:
+    """bench.ps1's split: the frames the application rendered (PresentMon 2.x
+    FrameType Application, or every frame of a capture without FrameType),
+    in capture order, and the number of other (generated) frames."""
+    ft_col = frame_time_column(rows)
+    app = rows
+    generated = 0
+    if "FrameType" in rows[0].keys():
+        app = [r for r in rows if (r.get("FrameType") or "") in APP_FRAME_TYPES]
+        generated = len(rows) - len(app)
+    return frame_times(app, ft_col), generated
+
+
+def measure_rows(rows: list[dict], spike_ms: float = 50.0) -> dict:
+    """bench.ps1's Measure-Capture, for the metrics a report carries."""
+    ft, generated = app_frame_times(rows)
     if not ft:
         raise ValueError("the capture has no rendered frame with a frame time")
     total = sum(ft)

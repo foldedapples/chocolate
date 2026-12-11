@@ -44,7 +44,9 @@ sets its own recommended environment.
 Results go into the [compatibility matrix](perf/compatibility-matrix.md): hardware, route,
 three runs each, and what was seen. There is no single playability score.
 
-`tools\bench\bench.ps1` computes all of these. Rendered FPS excludes generated frames, using
+`tools\bench\bench.ps1` computes all of these. For startup and cache timing, memory, audio
+underruns and crashes on one PC, alongside the frame times, see
+[local profiling](perf/local-profiling.md) (`tools\dev\dev.ps1`). Rendered FPS excludes generated frames, using
 PresentMon 2.x's `FrameType`.
 
 ## Matched settings (identical across all runners)

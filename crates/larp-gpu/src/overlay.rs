@@ -1,8 +1,9 @@
 //! Panels of text the layer draws over the frame it presents: the settings
 //! menu (`larp_hle::settings`) in the middle, the performance panel
 //! ([`perf`]) in the top left corner, and the pipelines' progress
-//! (`crate::pipeline`) in the middle of the top, each shown and hidden on
-//! its own.
+//! (`crate::pipeline`) in the middle of the top, and Chocolate Menu
+//! (`larp_hle::trainer`, painted by [`side`]) at a side, each shown and
+//! hidden on its own.
 //! Drawn on the host side, at the output size, after the title's frame is
 //! copied into the swap chain's buffer.
 //!
@@ -16,7 +17,9 @@
 //! uploaded by its own worker, so a present only records the copy.
 
 mod font;
+mod lettering;
 pub mod perf;
+pub mod side;
 
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -66,6 +69,21 @@ pub enum Band {
     Meter { parts: Vec<(u16, [u8; 3])>, mark: Option<u16>, thick: u8 },
 }
 
+/// A picture: RGBA, rows top to bottom (Chocolate Menu's banner,
+/// [`side::Menu::banner`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<[u8; 4]>,
+}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Image({}x{})", self.width, self.height)
+    }
+}
+
 /// Text at a column of the panel's grid.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
@@ -90,24 +108,42 @@ pub struct Panel {
 
 /// A place a panel is drawn at, each with a panel of its own: the middle
 /// of the output (the menu's, [`show`]), its top left corner
-/// ([`show_in_corner`]) and the middle of its top ([`show_at_top`]).
+/// ([`show_in_corner`]), the middle of its top ([`show_at_top`]) and a
+/// side ([`side::show`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Middle = 0,
     Corner = 1,
     Top = 2,
+    Side = 3,
 }
 
-const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Top];
+const PLACES: [Place; 4] = [Place::Middle, Place::Corner, Place::Top, Place::Side];
 
 /// A place's panel: whether it shows, and the panel with its number (one
 /// more at each show, over all places).
 struct Slot {
     shown: AtomicBool,
-    panel: Mutex<Option<(u64, Panel)>>,
+    panel: Mutex<Option<(u64, Content)>>,
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
+/// Paints a picture for an output `width` x `height`: its size and its
+/// pixels (RGBA in display values, rows top to bottom), or none if it does
+/// not fit. Here the picture is copied opaque, as the panels are: its alpha
+/// is not used (Chocolate's blend pass, which lets the frame show through
+/// it, is not on this branch).
+pub type Painter = std::sync::Arc<dyn Fn(u32, u32) -> Option<(u32, u32, Vec<[u8; 4]>)> + Send + Sync>;
+
+/// What a place shows: a panel of text, or a picture painted by its owner.
+#[derive(Clone)]
+enum Content {
+    Panel(Panel),
+    Painted(Painter),
+}
+
+static SLOTS: [Slot; 4] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 4];
+/// The side's panel is on the right (else the left).
+static SIDE_RIGHT: AtomicBool = AtomicBool::new(true);
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -116,6 +152,10 @@ static CHANGING: Mutex<()> = Mutex::new(());
 static NUMBER: AtomicU64 = AtomicU64::new(0);
 
 fn put(place: Place, panel: Panel) {
+    put_content(place, Content::Panel(panel));
+}
+
+fn put_content(place: Place, panel: Content) {
     let slot = &SLOTS[place as usize];
     let number = NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
     *slot.panel.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, panel));
@@ -166,6 +206,11 @@ pub(crate) fn show_at_top(panel: Panel) {
 /// Shows no panel at the top from the next present on.
 pub(crate) fn hide_top() {
     take_away(Place::Top);
+}
+
+/// Shows no panel at the side from the next present on.
+pub fn hide_side() {
+    take_away(Place::Side);
 }
 
 /// Whether a panel is to be drawn.
@@ -725,12 +770,18 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
     }
 }
 
-/// The panel to draw at `place`: its number, its picture and the look it
-/// was drawn with (`look_of` gives it, or none if the panel does not fit),
-/// unless it is the one numbered `drawn`. Drawn outside the place's lock,
-/// which [`show`] takes.
-fn picture(place: Place, drawn: u64, look_of: impl FnOnce(&Panel) -> Option<Look>) -> Option<(u64, Picture, Look)> {
-    let (number, panel) = {
+/// The panel to draw at `place` for an output `output`: its number, its
+/// picture and the look it was drawn with (`look_of` gives it, or none if
+/// the panel does not fit; none for a painted picture), unless it is the
+/// one numbered `drawn`. Drawn outside the place's lock, which [`show`]
+/// takes.
+fn picture(
+    place: Place,
+    drawn: u64,
+    output: (u32, u32),
+    look_of: impl FnOnce(&Panel) -> Option<Look>,
+) -> Option<(u64, Picture, Option<Look>)> {
+    let (number, content) = {
         let panel = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner());
         let (number, panel) = panel.as_ref()?;
         if *number == drawn {
@@ -738,8 +789,22 @@ fn picture(place: Place, drawn: u64, look_of: impl FnOnce(&Panel) -> Option<Look
         }
         (*number, panel.clone())
     };
-    let look = look_of(&panel)?;
-    Some((number, raster(&panel, look), look))
+    match content {
+        Content::Panel(panel) => {
+            let look = look_of(&panel)?;
+            Some((number, raster(&panel, look), Some(look)))
+        }
+        Content::Painted(paint) => Some((number, painted(paint(output.0, output.1)?)?, None)),
+    }
+}
+
+/// A painted picture as the copy takes it: opaque, its alpha dropped.
+/// `None` for one whose pixels do not match its size.
+fn painted((width, height, rgba): (u32, u32, Vec<[u8; 4]>)) -> Option<Picture> {
+    if width == 0 || height == 0 || rgba.len() != width as usize * height as usize {
+        return None;
+    }
+    Some(Picture { width, height, pixels: rgba.into_iter().map(|[r, g, b, _]| [r, g, b]).collect() })
 }
 
 pub(crate) use copy::record;
@@ -752,7 +817,7 @@ mod copy {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
 
-    use super::{Look, PLACES, Panel, Picture, Place, SLOTS, Texel, encode, perf, picture, raster, scale, size};
+    use super::{Look, PLACES, Panel, Picture, Place, SIDE_RIGHT, SLOTS, Texel, encode, perf, picture, raster, scale, side, size};
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
     /// back buffer's format, for one output, and the number of the panel in
@@ -789,7 +854,7 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 3] = [const { Mutex::new(None) }; 3];
+    static DRAWN: [Mutex<Option<Drawn>>; 4] = [const { Mutex::new(None) }; 4];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -888,10 +953,13 @@ mod copy {
                 let s = scale(panel, width, height);
                 (s > 0).then(|| Look::menu(s))
             }
-            Place::Corner | Place::Top => corner_look(panel, width, height),
+            Place::Corner | Place::Top | Place::Side => corner_look(panel, width, height),
         };
-        if let Some((number, picture, look)) = picture(place, d.number, look_of) {
-            let inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
+        if let Some((number, picture, look)) = picture(place, d.number, (width, height), look_of) {
+            let inset = match (place, look) {
+                (Place::Middle, _) | (_, None) => 0,
+                (_, Some(look)) => look.px(CORNER_INSET),
+            };
             d.panel = Some(prepare(host, &picture, format, texel, inset)?);
             d.number = number;
         }
@@ -916,6 +984,7 @@ mod copy {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => (inset, inset),
             Place::Top => ((width - f.Width) / 2, inset),
+            Place::Side => side::place((f.Width, f.Height), (width, height), SIDE_RIGHT.load(std::sync::atomic::Ordering::Acquire))?,
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
@@ -953,5 +1022,19 @@ mod theme_tests {
         assert_eq!(custom.accent, [0xff, 0x55, 0x00]);
         assert_eq!(custom.ok, [0x00, 0xff, 0x88]);
         assert_eq!(custom.fg, OverlayPalette::OBSIDIAN.fg);
+    }
+}
+
+#[cfg(test)]
+mod painted_tests {
+    use super::painted;
+
+    #[test]
+    fn a_painted_picture_is_copied_opaque_and_one_of_the_wrong_size_is_refused() {
+        let p = painted((2, 1, vec![[1, 2, 3, 0], [4, 5, 6, 200]])).unwrap();
+        assert_eq!((p.width, p.height), (2, 1));
+        assert_eq!(p.pixels, vec![[1, 2, 3], [4, 5, 6]]);
+        assert!(painted((2, 2, vec![[0; 4]; 3])).is_none());
+        assert!(painted((0, 1, Vec::new())).is_none());
     }
 }

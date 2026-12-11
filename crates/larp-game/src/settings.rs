@@ -390,7 +390,15 @@ pub const SETTINGS: &[Setting] = &[
         // `unlimited` is 1000 in the title's field (its smallest interval
         // and clock step, 1 ms) and no wait in ours
         // (`larp_gpu::frame::UNLIMITED`).
-        choices: &[c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0), c("unlimited", 1000.0)],
+        choices: &[
+            c("30", 30.0),
+            c("40", 40.0),
+            c("45", 45.0),
+            c("60", 60.0),
+            c("90", 90.0),
+            c("120", 120.0),
+            c("unlimited", 1000.0),
+        ],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
     },

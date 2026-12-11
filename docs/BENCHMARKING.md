@@ -161,7 +161,7 @@ No switch: compare against LarpCity v1.3.1-rc.4 built the same way. CPU busy (Pr
 `CPUBusy`) should be lower or equal; on a laptop, check the clock does not drop while the game
 is in the background.
 
-### Frame cap (30, 40, 60, 120 FPS, unlimited)
+### Frame cap (30, 40, 45, 60, 90, 120 FPS, unlimited)
 
 What sets the cap, the Unlimited choice and the commands to compare capped and uncapped builds
 are in [FRAME-CAP.md](FRAME-CAP.md).

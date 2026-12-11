@@ -21,29 +21,62 @@ that is offline, always.
 
 ## Opening it
 
-| | Keyboard | Pad |
-|---|---|---|
-| Open / close | **F11** | **RB + d-pad left** (held together) |
-| Move | Up / Down, or number pad 8 / 2 | d-pad or left stick |
-| Change a value | Left / Right, or number pad 4 / 6 | d-pad left / right |
-| Select | Enter, or number pad 5 | A |
-| Back (closes on the first page) | Esc, Backspace, or number pad 0 | B |
-| Page up / down a list | Page Up / Page Down | LB / RB |
-| Mark or unmark a favorite | Tab | Y |
-| Type an amount or a search | letters and digits, Backspace erases, Enter sets, Esc cancels | |
+| | Keyboard | Xbox pad | PlayStation pad |
+|---|---|---|---|
+| Open / close | **F11** | **View + RS** (pressed together) | **Create + R3** |
+| Move | Up / Down, or number pad 8 / 2 | d-pad or left stick | d-pad or left stick |
+| Change a value | Left / Right, or number pad 4 / 6 | d-pad left / right | d-pad left / right |
+| Select | Enter, or number pad 5 | A | ✕ |
+| Back (closes on the first page) | Esc, Backspace, or number pad 0 | B | ○ |
+| Page up / down a list | Page Up / Page Down | LB / RB | L1 / R1 |
+| Mark or unmark a favorite | Tab | Y | △ |
+| Type an amount or a search | letters and digits, Backspace erases, Enter sets, Esc cancels | | |
 
 Holding a direction scrolls: it moves again after a third of a second, then twelve times a
 second, until you let go. Each page remembers the row you left it on, for as long as the game
-runs.
+runs. The line above the footer names the buttons of the device used last: a keyboard's, an Xbox
+pad's, or a PlayStation pad's.
 
-The key and the pad combination can be changed on the **Settings** page: F11, F12, F6 to F1,
-Insert, Home, End or Delete, and RB + Left, LB + RB + Down, View + RS, View + LB, or none.
-F7 to F10 are never offered: the layer uses them (F9 the performance panel, F10 the settings
-menu, F7/F8 in diagnostics builds). The menu's key is never passed to the game. The pad
-combination is: the game sees those buttons pressed for the moment it takes to open.
+The key can be changed on the **Settings** page: F11, F12, F6 to F1, Insert, Home, End or
+Delete. F7 to F10 are never offered: the layer uses them (F9 the performance panel, F10 the
+settings menu, F7/F8 in diagnostics builds). The menu's key is never passed to the game.
 
-While the menu is open the game gets no keyboard or pad input. F10's settings menu can be opened
-over it and takes the input while it is open.
+### The pad shortcut
+
+Two buttons pressed together, in either order, within 0.06 s of each other, open and close the
+menu. The default is **View + RS** (Create + R3). It is not the two stick clicks: the game has
+Focus / Special on LS + RS. Settings has **Pad Shortcut** (on or off) and **Shortcut Button 1**
+and **2**: View, RS, LS, LB, RB, Menu, the d-pad's four, A, B, X, Y; any two different ones but
+View with Menu, which is the F10 settings menu's. F11 always works.
+
+- **When the two are pressed together the game sees neither**, not the press and not the hold,
+  until both are let go. It fires once: holding does not toggle again, and both must be let go
+  before it can fire again.
+- **One of the two alone keeps its use in the game**, 0.06 s late (plus up to 8 ms, one poll of
+  the pad): that is how long the menu waits for the other. A tap shorter than that is given to
+  the game as a 0.08 s press from the moment it is let go. A button held past 0.06 s and then
+  joined by the other is the game's, both of them. **No other button, stick or trigger is ever
+  delayed.**
+- A pad that Windows lists twice (its own interface and a virtual XInput copy) opens the menu
+  once and moves one row per press.
+
+| | |
+|---|---|
+| ![Xbox prompts](images/chocolate-menu/pad-xbox.png) | ![PlayStation prompts](images/chocolate-menu/pad-playstation.png) |
+
+### While it is open, and after
+
+While the menu is open the game gets no keyboard, mouse or pad input: each pad stays connected
+and reads at rest (no buttons, sticks centred, triggers up), and a DualSense's touchpad is not
+passed on. Opening it with the throttle, aim or a stick held lets that go in the game at once.
+
+When it closes, whatever is still held stays at rest for the game, each control on its own: a
+button until it is let go, a trigger or a stick until it is back at rest, a key until it is up.
+So the B or ○ that closed it is never a crouch, and a trigger held through the close does not
+fire. Anything pressed fresh after the close is the game's at once.
+
+F10's settings menu is asked first on every poll: while it is open, or still holding back the
+press that closed it, Chocolate Menu gets no input at all, so one press never works both.
 
 The panel is drawn at a size that follows the picture's height (and the display's scaling where
 that asks for more), so its rows take the same share of the screen at 1080p, 1440p, 4K and on an
@@ -145,7 +178,7 @@ Motion) are left out of the menu, not shown greyed.
 | **World & Weather** | Hour, Freeze Clock, Weather, Next Weather, Lock Weather, Gravity, Traffic, Pedestrians, Spawn Actor, Spawn Prop, **Clean Up** (removes only the actors and props this menu spawned) |
 | **Glitches & Fun** | Low Gravity, Moon Jump, Ragdoll Now, Slow Motion, Rainbow Cars, Rainbow Paint, Horn Boost, Bounce Cars, Traffic Randomizer, and **Reset All Effects**, which turns each of them off and puts gravity and time back |
 | **Favorites** | the vehicles, outfits, weapons, places, actors and switches you marked with Tab or Y, each used with Enter |
-| **Settings** | Open Key, Pad Combination, Menu Side, Frame-rate cap, Upscaler, Performance Panel, Game Speed, Keep Game Speed at Start, Mods, Runtimes, Engine Status |
+| **Settings** | Open Key, Pad Shortcut, Shortcut Button 1 and 2, Menu Side, Frame-rate cap, Upscaler, Performance Panel, Game Speed, Keep Game Speed at Start, Mods, Runtimes, Engine Status |
 
 Not in the menu, because the engine gives no verified way to do them: weapon attachments,
 previewing a clothing piece before wearing it (a slot is worn at once; Restore Original Outfit
@@ -188,7 +221,9 @@ is written when a page or the menu closes after a change; there is nothing to sa
 
 ```toml
 open_key = "F11"          # F11 F12 F6 F5 F4 F3 F2 F1 Insert Home End Delete
-pad_combo = "RB + Left"   # RB + Left, LB + RB + Down, View + RS, View + LB, none
+pad_shortcut = true       # the two buttons below, pressed together, open and close it
+pad_button_1 = "View"     # View RS LS LB RB Menu, D-pad Up/Down/Left/Right, A B X Y
+pad_button_2 = "RS"       # (L3, R1, Create and the like are read too)
 side = "right"            # or "left"
 keep_game_speed = false
 game_speed = 1
@@ -223,7 +258,8 @@ the menu has no placeholder rows, memory search or cash finder any more.
 
 Tested without the game (it is not on the build machine): navigation by keyboard and pad, every
 action's dispatch, refusal and confirmation against a stand-in for the game, the settings file,
-hold-to-scroll, Play As (swap, failure to load, the game putting the original back, restore),
+hold-to-scroll, the pad shortcut (one button alone, both orders, held, a pad listed twice), the
+menu's hold on the whole pad while open, what stays at rest after the close, Play As (swap, failure to load, the game putting the original back, restore),
 loadouts, builds, the effects and their reset, and the drawing at each scale. **Nothing on this page has been run in GTA VI yet**; every live
 action is unverified until this checklist is done on a PC with the game (build 1.0.2.1, story
 mode, in the world, title line showing a green `LIVE`):
@@ -257,8 +293,22 @@ mode, in the world, title line showing a green `LIVE`):
 12. **Swaps and the save.** While playing as another character: die, start a mission, watch a
     cutscene. Then save, load that save: you are the story's character, with the same
     inventory, money and story progress as before the swap.
-13. **Refusals.** Open the menu during a loading screen: rows are grey and say `Not now`.
+13. **Pads**, each with an Xbox pad and a DualSense, over USB and Bluetooth:
+    - View alone opens the map and R3 alone looks behind, as before.
+    - View + RS opens the menu on foot and while driving; no map, no look behind.
+    - With the menu open: the d-pad and left stick move it; both sticks and both triggers do
+      nothing in the game. The hint line names the pad's own buttons.
+    - Close with B / ○ while holding a trigger or a stick: no crouch, no shot, no movement until
+      each is let go; then they work.
+    - F10 over the menu takes the input; closing F10 does not act on Chocolate Menu.
+    - Alt-tab away and back, unplug and plug the pad while the menu is open: it stays open and
+      the game stays at rest.
+    - With DS4Windows or Steam Input showing a virtual Xbox pad beside the DualSense: one
+      opening per press, one row per press, and nothing in the game while the menu is open.
+14. **Refusals.** Open the menu during a loading screen: rows are grey and say `Not now`.
 
 Also unknown until then: the panel's look in the game (it is blended over the picture where the
 overlay's blend pass is available, and drawn opaque where it is not), and the open key and pad
-combination against the game's own bindings.
+shortcut against the game's own bindings: View + RS was chosen from the controls table in
+`docs/controls-and-input.md` (View is the map, R3 looks behind, LS + RS is Focus), not from a
+run of the game's on-foot and vehicle layouts.

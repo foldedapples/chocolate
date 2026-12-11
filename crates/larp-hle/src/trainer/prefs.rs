@@ -25,7 +25,6 @@ pub const KEYS: [(&str, u8); 12] = [
 ];
 
 /// Pad buttons (GameInput's bits).
-#[allow(dead_code)] // the whole set, for combinations to come
 pub mod pad {
     pub const MENU: u32 = 0x1;
     pub const VIEW: u32 = 0x2;
@@ -43,15 +42,42 @@ pub mod pad {
     pub const RS: u32 = 0x2000;
 }
 
-/// The pad combinations that may open the menu: held together. `0` is
-/// none (the pad does not open it).
-pub const COMBOS: [(&str, u32); 5] = [
-    ("RB + Left", pad::RB | pad::LEFT),
-    ("LB + RB + Down", pad::LB | pad::RB | pad::DOWN),
-    ("View + RS", pad::VIEW | pad::RS),
-    ("View + LB", pad::VIEW | pad::LB),
-    ("none", 0),
+/// The buttons the pad shortcut may be made of: the name on an Xbox pad
+/// (and in the file), the name on a PlayStation pad, the bit.
+pub const BUTTONS: [(&str, &str, u32); 14] = [
+    ("View", "Create", pad::VIEW),
+    ("RS", "R3", pad::RS),
+    ("LS", "L3", pad::LS),
+    ("LB", "L1", pad::LB),
+    ("RB", "R1", pad::RB),
+    ("Menu", "Options", pad::MENU),
+    ("D-pad Up", "D-pad Up", pad::UP),
+    ("D-pad Down", "D-pad Down", pad::DOWN),
+    ("D-pad Left", "D-pad Left", pad::LEFT),
+    ("D-pad Right", "D-pad Right", pad::RIGHT),
+    ("A", "\u{2715}", pad::A),
+    ("B", "\u{25CB}", pad::B),
+    ("X", "\u{25A1}", pad::X),
+    ("Y", "\u{25B3}", pad::Y),
 ];
+
+/// The shortcut's two buttons at first, indexes into [`BUTTONS`]: View
+/// and the right stick's click. Not the two sticks' clicks: the game has
+/// its Focus / Special on those two together.
+pub const SHORTCUT: (usize, usize) = (0, 1);
+
+/// Whether the two of [`BUTTONS`] may be the shortcut: two buttons, and
+/// not View with Menu, which opens the layer's settings menu (F10's).
+pub fn pair_allowed(first: usize, second: usize) -> bool {
+    let bits = BUTTONS[first].2 | BUTTONS[second].2;
+    first != second && bits != pad::VIEW | pad::MENU
+}
+
+/// The button of [`BUTTONS`] with this name, on either pad.
+fn button_named(name: &str) -> Option<usize> {
+    let squash = |t: &str| t.replace([' ', '-'], "").to_ascii_lowercase();
+    BUTTONS.iter().position(|b| squash(b.0) == squash(name) || squash(b.1) == squash(name))
+}
 
 /// The game speeds offered.
 pub const SPEEDS: [f64; 11] = [0.1, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0];
@@ -155,8 +181,11 @@ pub const DEPOSITS: [i64; 7] = [1_000, 10_000, 50_000, 100_000, 500_000, 1_000_0
 pub struct Prefs {
     /// Index into [`KEYS`].
     pub key: usize,
-    /// Index into [`COMBOS`].
-    pub combo: usize,
+    /// The pad shortcut opens and closes the menu.
+    pub shortcut: bool,
+    /// Its two buttons, indexes into [`BUTTONS`].
+    pub first: usize,
+    pub second: usize,
     /// On the right of the screen (else the left).
     pub right: bool,
     /// Start at `speed` (else at 1x).
@@ -179,7 +208,7 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { key: 0, combo: 0, right: true, keep_speed: false, speed: 1.0, deposit: 100_000, enter: true, vehicle: None, favorites: Vec::new(), recent: Vec::new(), builds: Vec::new(), loadout: Vec::new() }
+        Prefs { key: 0, shortcut: true, first: SHORTCUT.0, second: SHORTCUT.1, right: true, keep_speed: false, speed: 1.0, deposit: 100_000, enter: true, vehicle: None, favorites: Vec::new(), recent: Vec::new(), builds: Vec::new(), loadout: Vec::new() }
     }
 }
 
@@ -192,12 +221,18 @@ impl Prefs {
         KEYS[self.key].1
     }
 
-    pub fn combo_name(&self) -> &'static str {
-        COMBOS[self.combo].0
+    /// The shortcut's two bits; `None` when it is off.
+    pub fn pair(&self) -> Option<(u32, u32)> {
+        self.shortcut.then_some((BUTTONS[self.first].2, BUTTONS[self.second].2))
     }
 
-    pub fn combo_bits(&self) -> u32 {
-        COMBOS[self.combo].1
+    /// The shortcut as shown: `View + RS`, on a PlayStation pad
+    /// `Create + R3`; `off` when it is off.
+    pub fn shortcut_name(&self, playstation: bool) -> String {
+        if !self.shortcut {
+            return "off".into();
+        }
+        format!("{} + {}", button_name(self.first, playstation), button_name(self.second, playstation))
     }
 
     /// The file's text.
@@ -206,8 +241,12 @@ impl Prefs {
             "# Chocolate Menu settings: written by the menu (Settings > Save menu settings).\n\
              # open_key: {keys}\n\
              open_key = {}\n\
-             # pad_combo: {combos}\n\
-             pad_combo = {}\n\
+             # The pad shortcut: two buttons pressed together open and close the menu.\n\
+             # pad_button_1, pad_button_2: {buttons}\n\
+             # (not View with Menu: that is the F10 settings menu's)\n\
+             pad_shortcut = {}\n\
+             pad_button_1 = {}\n\
+             pad_button_2 = {}\n\
              # side: right or left\n\
              side = {}\n\
              # Start at game_speed (else at 1x); 0.1 to 4.\n\
@@ -226,7 +265,9 @@ impl Prefs {
              vehicle_builds = [{builds}]\n\
              loadout = [{loadout}]\n",
             toml::quote(self.key_name()),
-            toml::quote(self.combo_name()),
+            self.shortcut,
+            toml::quote(BUTTONS[self.first].0),
+            toml::quote(BUTTONS[self.second].0),
             toml::quote(if self.right { "right" } else { "left" }),
             self.keep_speed,
             format_speed(self.speed),
@@ -238,7 +279,7 @@ impl Prefs {
             builds = self.builds.iter().map(|b| toml::quote(&b.text())).collect::<Vec<_>>().join(", "),
             loadout = self.loadout.iter().map(|f| toml::quote(&f.text())).collect::<Vec<_>>().join(", "),
             keys = KEYS.iter().map(|k| k.0).collect::<Vec<_>>().join(", "),
-            combos = COMBOS.iter().map(|c| c.0).collect::<Vec<_>>().join(", "),
+            buttons = BUTTONS.iter().map(|b| b.0).collect::<Vec<_>>().join(", "),
         )
     }
 
@@ -258,11 +299,16 @@ impl Prefs {
                     Some(i) => p.key = i,
                     None => bad("not one of the keys offered"),
                 },
+                ("pad_shortcut", Value::Bool(b)) => p.shortcut = *b,
+                ("pad_button_1" | "pad_button_2", Value::Str(s)) => match button_named(s) {
+                    Some(i) if key == "pad_button_1" => p.first = i,
+                    Some(i) => p.second = i,
+                    None => bad("not one of the buttons offered"),
+                },
+                // An older file's combination: only its "none" still says something.
                 ("pad_combo", Value::Str(s)) => {
-                    let squash = |t: &str| t.replace(' ', "").to_ascii_lowercase();
-                    match COMBOS.iter().position(|c| squash(c.0) == squash(s)) {
-                        Some(i) => p.combo = i,
-                        None => bad("not one of the combinations offered"),
+                    if s.trim().eq_ignore_ascii_case("none") {
+                        p.shortcut = false;
                     }
                 }
                 ("side", Value::Str(s)) if s == "right" || s == "left" => p.right = s == "right",
@@ -316,7 +362,7 @@ impl Prefs {
                     }
                 }
                 (
-                    "open_key" | "pad_combo" | "side" | "keep_game_speed" | "enter_after_spawn" | "spawn_vehicle" | "favorites" | "recent_actors"
+                    "open_key" | "pad_combo" | "pad_shortcut" | "pad_button_1" | "pad_button_2" | "side" | "keep_game_speed" | "enter_after_spawn" | "spawn_vehicle" | "favorites" | "recent_actors"
                     | "vehicle_builds" | "loadout",
                     _,
                 ) => {
@@ -325,8 +371,17 @@ impl Prefs {
                 _ => bad("not a setting of the menu"),
             }
         }
+        if !pair_allowed(p.first, p.second) {
+            wrong.push("pad_button_1, pad_button_2: two different buttons, and not View with Menu".into());
+            (p.first, p.second) = SHORTCUT;
+        }
         (p, wrong)
     }
+}
+
+/// The name of a button of [`BUTTONS`] on an Xbox or a PlayStation pad.
+pub fn button_name(button: usize, playstation: bool) -> &'static str {
+    if playstation { BUTTONS[button].1 } else { BUTTONS[button].0 }
 }
 
 pub fn format_speed(s: f64) -> String {
@@ -342,7 +397,9 @@ mod tests {
     fn round_trip() {
         let p = Prefs {
             key: 8,
-            combo: 2,
+            shortcut: false,
+            first: 3,
+            second: 7,
             right: false,
             keep_speed: true,
             speed: 0.5,
@@ -370,11 +427,11 @@ mod tests {
 
     #[test]
     fn mistakes_keep_defaults() {
-        let (p, wrong) = Prefs::parse("open_key = \"F9\"\npad_combo = \"rb+left\"\ngame_speed = 9\nside = 3\nfoo = 1\n");
+        let (p, wrong) = Prefs::parse("open_key = \"F9\"\npad_button_1 = \"guide\"\ngame_speed = 9\nside = 3\nfoo = 1\n");
         assert_eq!(p.key, 0);
-        assert_eq!(p.combo, 0);
+        assert_eq!((p.shortcut, p.first, p.second), (true, SHORTCUT.0, SHORTCUT.1));
         assert_eq!(p.speed, 1.0);
-        assert_eq!(wrong.len(), 4, "{wrong:?}");
+        assert_eq!(wrong.len(), 5, "{wrong:?}");
         assert!(wrong[0].contains("line 1"));
         let (_, wrong) = Prefs::parse("open_key = ");
         assert_eq!(wrong.len(), 1);
@@ -400,6 +457,36 @@ mod tests {
         assert_eq!(p.loadout.len(), 1);
         assert!(p.builds.is_empty());
         assert_eq!(wrong.len(), 2, "{wrong:?}");
+    }
+
+    #[test]
+    fn the_pad_shortcut_is_two_buttons_by_either_pads_names_and_never_f10s() {
+        let d = Prefs::default();
+        assert_eq!(d.pair(), Some((pad::VIEW, pad::RS)), "not the two stick clicks: the game's Focus");
+        assert_eq!((d.shortcut_name(false), d.shortcut_name(true)), ("View + RS".to_owned(), "Create + R3".to_owned()));
+        // PlayStation names are read too; the file is written with Xbox's.
+        let (p, wrong) = Prefs::parse("pad_button_1 = \"L3\"\npad_button_2 = \"d-pad down\"\n");
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(p.pair(), Some((pad::LS, pad::DOWN)));
+        assert!(p.text().contains("pad_button_1 = \"LS\"\npad_button_2 = \"D-pad Down\"\n"));
+        // Off; and an older file's "none".
+        let (p, _) = Prefs::parse("pad_shortcut = false\n");
+        assert_eq!((p.pair(), p.shortcut_name(true)), (None, "off".to_owned()));
+        let (p, wrong) = Prefs::parse("pad_combo = \"none\"\n");
+        assert!(wrong.is_empty() && p.pair().is_none());
+        let (p, wrong) = Prefs::parse("pad_combo = \"RB + Left\"\n");
+        assert!(wrong.is_empty());
+        assert_eq!(p.pair(), d.pair());
+        // The same button twice, or F10's View with Menu: the default, and said.
+        for text in ["pad_button_1 = \"RS\"\n", "pad_button_1 = \"Menu\"\npad_button_2 = \"View\"\n"] {
+            let (p, wrong) = Prefs::parse(text);
+            assert_eq!(p.pair(), d.pair(), "{text}");
+            assert_eq!(wrong.len(), 1, "{text}");
+        }
+        assert!(!pair_allowed(0, 5) && !pair_allowed(5, 0) && !pair_allowed(2, 2) && pair_allowed(2, 1));
+        // Each button once, each a single bit.
+        let all = BUTTONS.iter().fold(0, |all, b| all | b.2);
+        assert_eq!(all.count_ones() as usize, BUTTONS.len());
     }
 
     #[test]

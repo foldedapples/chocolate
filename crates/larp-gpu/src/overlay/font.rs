@@ -110,7 +110,7 @@ pub(crate) const HEIGHT: usize = 9;
 /// Whether `c`, not ASCII, is one the font has its own glyph for (the
 /// marks of Chocolate Menu), drawn the same on every system.
 pub(super) fn own(c: char) -> bool {
-    matches!(c, '\u{25CF}' | '\u{25B8}')
+    matches!(c, '\u{25CF}' | '\u{25B8}' | '\u{2715}' | '\u{25CB}' | '\u{25A1}' | '\u{25B3}')
 }
 
 /// The glyph of `c` as rows of bits (bit 4 the left column), a box for
@@ -121,6 +121,11 @@ fn rows(c: char) -> [u8; HEIGHT] {
     match c {
         '\u{25CF}' => return [0x00, 0x0E, 0x1F, 0x1F, 0x1F, 0x0E, 0x00, 0x00, 0x00],
         '\u{25B8}' => return [0x00, 0x08, 0x0C, 0x0E, 0x0C, 0x08, 0x00, 0x00, 0x00],
+        // A PlayStation pad's cross, circle, square and triangle.
+        '\u{2715}' => return [0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x00, 0x00, 0x00],
+        '\u{25CB}' => return [0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E, 0x00, 0x00, 0x00],
+        '\u{25A1}' => return [0x00, 0x1F, 0x11, 0x11, 0x11, 0x1F, 0x00, 0x00, 0x00],
+        '\u{25B3}' => return [0x00, 0x04, 0x0A, 0x0A, 0x11, 0x1F, 0x00, 0x00, 0x00],
         _ => {}
     }
     let code = c as u32;

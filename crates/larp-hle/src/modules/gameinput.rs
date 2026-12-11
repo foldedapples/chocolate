@@ -609,20 +609,45 @@ fn menu_poll_state(pads: &[Option<PadState>; PADS], keys: &[KeyState]) -> (u32, 
 }
 
 /// Chocolate Menu's share of a poll (`crate::trainer`), after the settings
-/// menu's: its key (F11 by default) is never given to the title, and while
-/// the menu is open the title's input is blocked (true).
-fn trainer_input(pads: &[Option<PadState>; PADS], mut keys: Vec<KeyState>) -> (bool, Vec<KeyState>) {
+/// menu's. Its key (F11 by default) is never given to the title; nor are
+/// the two buttons of its pad shortcut when pressed together, nor what
+/// has been held since it closed, each control until it is let go. While
+/// the menu is open the title's input is blocked (true): its pads stay
+/// connected and read at rest.
+fn trainer_input(pads: &mut [Option<PadState>; PADS], mut keys: Vec<KeyState>) -> (bool, Vec<KeyState>) {
+    use crate::trainer::{Pad, Prompts};
     let held: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
-    let menu_pads: Vec<crate::trainer::Pad> = pads
-        .iter()
-        .flatten()
-        .map(|p| crate::trainer::Pad { buttons: p.buttons, left_x: p.left_x, left_y: p.left_y })
-        .collect();
-    let anything = !keys.is_empty() || pads.iter().flatten().any(PadState::pressed);
-    let taken = crate::trainer::input(&held, &menu_pads, anything);
-    if taken.key != 0 {
-        keys.retain(|k| k.virtual_key != taken.key);
+    let mut seen: [Option<Pad>; PADS] = pads.map(|p| {
+        p.map(|p| Pad {
+            buttons: p.buttons,
+            left_trigger: p.left_trigger,
+            right_trigger: p.right_trigger,
+            left_x: p.left_x,
+            left_y: p.left_y,
+            right_x: p.right_x,
+            right_y: p.right_y,
+        })
+    });
+    let prompts = match last_input() {
+        Some(LastInput::PlayStationPad) => Prompts::PlayStation,
+        Some(LastInput::Pad) => Prompts::Xbox,
+        Some(LastInput::KeyboardMouse) | None => Prompts::Keyboard,
+    };
+    let taken = crate::trainer::input(&held, &mut seen, prompts);
+    for (pad, seen) in pads.iter_mut().zip(seen) {
+        if let (Some(pad), Some(seen)) = (pad, seen) {
+            *pad = PadState {
+                buttons: seen.buttons,
+                left_trigger: seen.left_trigger,
+                right_trigger: seen.right_trigger,
+                left_x: seen.left_x,
+                left_y: seen.left_y,
+                right_x: seen.right_x,
+                right_y: seen.right_y,
+            };
+        }
     }
+    keys.retain(|k| k.virtual_key != taken.key && !taken.keys.contains(&k.virtual_key));
     (taken.all, keys)
 }
 
@@ -1088,7 +1113,8 @@ impl Hub {
         // Neutralise mapped mouse buttons as well as host keys/pads while
         // the settings overlay, Chocolate Menu or pipeline prewarm owns input.
         let settings = menu_input(&pads, &keys);
-        let (trainer, keys) = if settings { (false, keys) } else { trainer_input(&pads, keys) };
+        let mut pads = pads;
+        let (trainer, keys) = if settings { (false, keys) } else { trainer_input(&mut pads, keys) };
         let blocked = settings || trainer || larp_gpu::pipeline::holding_input();
         let events = self.state().poll(&self.devices, pads, keys, blocked);
         stats::polled();

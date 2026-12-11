@@ -27,6 +27,7 @@ mod banner;
 pub(crate) mod clock;
 mod engine;
 mod menu;
+mod pads;
 mod prefs;
 mod rtpage;
 mod toml;
@@ -34,7 +35,7 @@ mod toml;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-pub use menu::{Pad, Taken, input};
+pub use menu::{PADS, Pad, Prompts, Taken, input, is_open};
 use prefs::Prefs;
 
 /// The menu's version, shown in its footer.
@@ -124,7 +125,7 @@ pub fn load(dir: &Path) {
         Ok(None) => {}
         Err(e) => println!("menu           banner: {} not used ({e}); Chocolate's is shown", banner::FILE),
     }
-    println!("menu           Chocolate Menu {VERSION}: {} or {} on a pad opens it; {note}", s.prefs.key_name(), s.prefs.combo_name());
+    println!("menu           Chocolate Menu {VERSION}: {} opens it, or on a pad {} (PlayStation: {}); {note}", s.prefs.key_name(), s.prefs.shortcut_name(false), s.prefs.shortcut_name(true));
     *state() = Some(s);
 }
 

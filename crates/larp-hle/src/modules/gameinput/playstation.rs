@@ -1871,7 +1871,8 @@ mod host {
                             &packets,
                             click_held,
                             crate::mapmouse::is_map_active(),
-                            crate::settings::is_open(),
+                            // Either menu has the input: the touchpad too.
+                            crate::settings::is_open() || crate::trainer::is_open(),
                             now,
                         );
                         if out.click_as_menu {

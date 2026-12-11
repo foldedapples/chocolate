@@ -13,7 +13,8 @@ use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
 use super::actions::{Actions, Facts, Mark, Outcome, Session};
 use super::engine::{self, Field, Live, World};
-use super::prefs::{self, COMBOS, Fav, KEYS, SPEEDS};
+use super::pads::{self, Chord, Held};
+use super::prefs::{self, BUTTONS, Fav, KEYS, SPEEDS};
 use super::{State, VERSION, clock, state};
 
 /// The menu's actions, as bits of what is held.
@@ -86,7 +87,9 @@ enum Id {
     Live(Live, usize, u64),
     Speed,
     OpenKey,
-    Combo,
+    Shortcut,
+    /// One of the shortcut's two buttons: the first, or the second.
+    Button(bool),
     Side,
     KeepSpeed,
     /// One of the layer's options, by its key in the settings file.
@@ -144,12 +147,25 @@ pub(super) struct Menu {
     places: Vec<(Page, usize, usize)>,
     held: u32,
     keys_held: Vec<u8>,
-    /// The opening key or combination was held at the last poll.
+    /// The opening key was held at the last poll.
     key_held: bool,
-    combo_held: bool,
+    /// The pad shortcut, per host slot.
+    chords: [Chord; PADS],
+    /// A pad held the shortcut at the last poll.
+    chord_held: bool,
+    /// When the shortcut last opened or closed the menu.
+    chord_at: Option<Instant>,
+    /// Closed in this poll: what is held is to be kept from the title.
+    closing: bool,
+    /// Per host slot, what was held when the menu closed and still is.
+    after: [Held; PADS],
+    /// The keys held when the menu closed and since.
+    keys_after: Vec<u8>,
+    /// The device used last, for the names of the buttons.
+    prompts: Prompts,
+    /// The pad used last was a PlayStation one.
+    playstation: bool,
     repeat: Option<(u32, Instant)>,
-    /// Closed, and the title gets nothing until all is let go.
-    swallow: bool,
     /// What the last press, or the game's answer to it, came to.
     note: Option<Outcome>,
     edit: Option<Edit>,
@@ -172,9 +188,15 @@ impl Default for Menu {
             held: 0,
             keys_held: Vec::new(),
             key_held: false,
-            combo_held: false,
+            chords: [Chord::default(); PADS],
+            chord_held: false,
+            chord_at: None,
+            closing: false,
+            after: [Held::default(); PADS],
+            keys_after: Vec::new(),
+            prompts: Prompts::Keyboard,
+            playstation: false,
             repeat: None,
-            swallow: false,
             note: None,
             edit: None,
             drawn: None,
@@ -205,43 +227,93 @@ impl Menu {
     }
 }
 
-/// A pad as the menu reads it: GameInput's button bits and the left
-/// stick (up positive).
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Pad {
-    pub buttons: u32,
-    pub left_x: f32,
-    pub left_y: f32,
+pub use super::pads::Pad;
+
+/// The host's pad slots.
+pub const PADS: usize = 4;
+
+/// The device whose names the menu shows for its buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Prompts {
+    #[default]
+    Keyboard,
+    Xbox,
+    PlayStation,
 }
 
-/// What the title is not to get from a poll.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// What the title is not to get from a poll, besides what was taken out
+/// of the pads.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Taken {
-    /// Nothing at all: pads at rest, no keys.
+    /// Nothing at all: pads at rest, no keys, no mouse.
     pub all: bool,
     /// The key that opens the menu, never given to the title.
     pub key: u8,
+    /// Keys held since the menu closed: not the title's until let go.
+    pub keys: Vec<u8>,
 }
 
 /// The menu's share of a poll of the input: the virtual keys held, the
-/// pads, and whether anything is pressed at all.
-pub fn input(keys: &[u8], pads: &[Pad], anything: bool) -> Taken {
+/// pads by host slot, and the device used last. The pads are left as the
+/// title is to see them: at rest while the menu is open, without the
+/// shortcut's two buttons when it was pressed, without what has been held
+/// since the menu closed.
+pub fn input(keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Prompts) -> Taken {
     let mut guard = state();
     let Some(s) = guard.as_mut() else { return Taken::default() };
+    let taken = poll(s, keys, pads, prompts, Instant::now());
+    OPEN.store(s.menu.open, std::sync::atomic::Ordering::Relaxed);
+    taken
+}
+
+/// The menu is open (and has the input). For readers on other threads
+/// (the touchpad's, the map's): no lock is taken.
+pub fn is_open() -> bool {
+    OPEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Prompts, now: Instant) -> Taken {
     let key = s.prefs.virtual_key();
-    let mut taken = Taken { all: false, key };
+    let mut taken = Taken { all: false, key, keys: Vec::new() };
     let key_now = keys.contains(&key);
-    let combo = s.prefs.combo_bits();
-    let combo_now = combo != 0 && pads.iter().any(|p| p.buttons & combo == combo);
-    let toggled = (key_now && !s.menu.key_held) || (combo_now && !s.menu.combo_held);
+    // The shortcut, on each pad: its two buttons are neither the title's
+    // nor the menu's when pressed together.
+    let pair = s.prefs.pair();
+    let mut fired = false;
+    for (slot, pad) in pads.iter_mut().enumerate() {
+        match pad {
+            Some(pad) => {
+                let (buttons, now_fired) = s.menu.chords[slot].step(pair, pad.buttons, now);
+                pad.buttons = buttons;
+                fired |= now_fired;
+            }
+            // Gone: a pad that comes back starts anew.
+            None => (s.menu.chords[slot], s.menu.after[slot]) = (Chord::default(), Held::default()),
+        }
+    }
+    // Once for a pad listed twice, and not again while it is held.
+    let chord = fired && !s.menu.chord_held && s.menu.chord_at.is_none_or(|at| now.duration_since(at) >= pads::AGAIN);
+    s.menu.chord_held = s.menu.chords.iter().any(Chord::fired);
+    if chord {
+        s.menu.chord_at = Some(now);
+    }
+    let toggled = (key_now && !s.menu.key_held) || chord;
     s.menu.key_held = key_now;
-    s.menu.combo_held = combo_now;
-    let held = held(keys, pads, s.menu.edit.is_some());
+    let seen: Vec<Pad> = pads.iter().flatten().copied().collect();
+    let held = held(keys, &seen, s.menu.edit.is_some());
     let typed: Vec<u8> = keys.iter().copied().filter(|k| !s.menu.keys_held.contains(k)).collect();
     s.menu.keys_held = keys.to_vec();
     let pressed = held & !s.menu.held;
     s.menu.held = held;
-    let now = Instant::now();
+    if prompts != s.menu.prompts {
+        s.menu.prompts = prompts;
+        s.menu.drawn = None;
+        if prompts != Prompts::Keyboard {
+            s.menu.playstation = prompts == Prompts::PlayStation;
+        }
+    }
     // An action's answer is looked for whether the menu shows or not, so
     // that one sent just before it closed is known when it opens again.
     let mut changed = false;
@@ -249,47 +321,57 @@ pub fn input(keys: &[u8], pads: &[Pad], anything: bool) -> Taken {
         s.menu.polled = Some(now);
         changed = answers(s);
     }
-    if toggled {
+    if toggled && s.menu.open {
+        close(s);
+    } else if toggled {
+        s.menu.open = true;
+        s.menu.repeat = None;
+        s.menu.drawn = None;
+        // The engine starts with the menu's first opening: a run with
+        // the menu shut is a run without it.
+        #[cfg(not(test))]
+        engine::start(s.dir.as_deref());
+        engine::menu_open(true);
+        draw(s);
+    } else if s.menu.open {
+        let act = pressed | repeated(&mut s.menu.repeat, pressed, held, now);
+        if s.menu.edit.is_some() && !typed.is_empty() {
+            changed |= type_keys(s, &typed);
+        }
+        if act != 0 {
+            act_on(s, act);
+            changed = true;
+        }
         if s.menu.open {
-            close(s);
-        } else {
-            s.menu.open = true;
-            s.menu.swallow = false;
-            s.menu.repeat = None;
-            s.menu.drawn = None;
-            // The engine starts with the menu's first opening: a run with
-            // the menu shut is a run without it.
-            #[cfg(not(test))]
-            engine::start(s.dir.as_deref());
-            engine::menu_open(true);
-            draw(s);
+            let due = s.menu.drawn.as_ref().is_none_or(|(_, at)| now.duration_since(*at) >= REFRESH);
+            if changed || due {
+                draw(s);
+            }
         }
-        taken.all = s.menu.open || s.menu.swallow;
-        return taken;
     }
-    if !s.menu.open {
-        if s.menu.swallow && anything {
-            taken.all = true;
-            return taken;
+    if std::mem::take(&mut s.menu.closing) {
+        // Closed in this poll: what is held now stays at rest for the
+        // title, each control until it is let go.
+        for (slot, pad) in pads.iter().enumerate() {
+            s.menu.after[slot] = pad.as_ref().map(Held::of).unwrap_or_default();
         }
-        s.menu.swallow = false;
-        return taken;
-    }
-    taken.all = true;
-    let act = pressed | repeated(&mut s.menu.repeat, pressed, held, now);
-    if s.menu.edit.is_some() && !typed.is_empty() {
-        changed |= type_keys(s, &typed);
-    }
-    if act != 0 {
-        act_on(s, act);
-        changed = true;
+        s.menu.keys_after = keys.to_vec();
     }
     if s.menu.open {
-        let due = s.menu.drawn.as_ref().is_none_or(|(_, at)| now.duration_since(*at) >= REFRESH);
-        if changed || due {
-            draw(s);
+        // The title's pads are there, and at rest.
+        for pad in pads.iter_mut().flatten() {
+            *pad = Pad::default();
+        }
+        taken.all = true;
+        return taken;
+    }
+    for (slot, pad) in pads.iter_mut().enumerate() {
+        if let Some(pad) = pad {
+            s.menu.after[slot].apply(pad);
         }
     }
+    s.menu.keys_after.retain(|k| keys.contains(k));
+    taken.keys = s.menu.keys_after.clone();
     taken
 }
 
@@ -396,7 +478,7 @@ fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.edit = None;
     s.menu.repeat = None;
-    s.menu.swallow = true;
+    s.menu.closing = true;
     s.menu.drawn = None;
     engine::menu_open(false);
     overlay::hide_side();
@@ -466,7 +548,9 @@ fn items(s: &State, f: &Facts) -> Vec<Item> {
             let loaded = super::mods().iter().filter(|m| m.state == super::ModState::Loaded).count();
             vec![
                 item("Open Key", Show::Choice(p.key_name().into()), Id::OpenKey, "The key that opens and closes this menu."),
-                item("Pad Combination", Show::Choice(p.combo_name().into()), Id::Combo, "Buttons held together to open it on a pad."),
+                item("Pad Shortcut", Show::Dot { on: p.shortcut, usable: true }, Id::Shortcut, format!("Two pad buttons together open and close the menu: {} (Xbox), {} (PlayStation).", shortcut_or(p, false), shortcut_or(p, true))),
+                item("Shortcut Button 1", Show::Choice(prefs::button_name(p.first, s.menu.playstation).into()), Id::Button(true), SHORTCUT_ABOUT),
+                item("Shortcut Button 2", Show::Choice(prefs::button_name(p.second, s.menu.playstation).into()), Id::Button(false), SHORTCUT_ABOUT),
                 item("Menu Side", Show::Choice(if p.right { "right" } else { "left" }.into()), Id::Side, "The side of the screen the menu is on."),
                 layer("frame_rate", "Frame-rate cap"),
                 layer("upscaler", "Upscaler"),
@@ -596,7 +680,18 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
             s.menu.say(Mark::Confirmed, format!("Game speed {}x.", prefs::format_speed(SPEEDS[to])));
         }
         Id::OpenKey => s.prefs.key = step(s.prefs.key, by, KEYS.len()),
-        Id::Combo => s.prefs.combo = step(s.prefs.combo, by, COMBOS.len()),
+        Id::Shortcut => s.prefs.shortcut = !s.prefs.shortcut,
+        Id::Button(first) => {
+            // The next button that makes a pair with the other one.
+            let (mut this, other) = if *first { (s.prefs.first, s.prefs.second) } else { (s.prefs.second, s.prefs.first) };
+            loop {
+                this = step(this, by, BUTTONS.len());
+                if prefs::pair_allowed(this, other) {
+                    break;
+                }
+            }
+            if *first { s.prefs.first = this } else { s.prefs.second = this }
+        }
         Id::Side => s.prefs.right = !s.prefs.right,
         Id::KeepSpeed => s.prefs.keep_speed = !s.prefs.keep_speed,
         Id::Layer(key) => {
@@ -635,6 +730,21 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
 /// The lines under the list: what a press came to, or what the row is.
 const ABOUT_LINES: usize = 3;
+const SHORTCUT_ABOUT: &str = "Alone, each reaches the game 0.06 s late. Not LS + RS (the game's Focus), nor View + Menu (F10).";
+
+/// The shortcut's two buttons by a pad's names, whether it is on or off.
+fn shortcut_or(p: &prefs::Prefs, playstation: bool) -> String {
+    format!("{} + {}", prefs::button_name(p.first, playstation), prefs::button_name(p.second, playstation))
+}
+
+/// How the menu is used with the device in hand.
+fn hints(prompts: Prompts) -> &'static str {
+    match prompts {
+        Prompts::Keyboard => "Arrows Move  Enter Select  Esc Back  PgUp/Dn",
+        Prompts::Xbox => "D-pad/LS Move  A Select  B Back  LB/RB Page",
+        Prompts::PlayStation => "D-pad/LS Move  \u{2715} Select  \u{25CB} Back  L1/R1 Page",
+    }
+}
 
 /// The panel for the menu as it stands.
 fn panel(s: &mut State) -> Panel {
@@ -720,6 +830,7 @@ fn panel(s: &mut State) -> Panel {
     for line in lines.into_iter().take(ABOUT_LINES) {
         rows.push(row(Band::Plain, vec![span(1, line, about.1)]));
     }
+    rows.push(row(Band::Plain, vec![span(1, hints(s.menu.prompts), Tone::Dim)]));
     rows.push(row(Band::Rule, Vec::new()));
     let count = format!("{}/{}", at + 1, list.len());
     rows.push(row(
@@ -1125,7 +1236,145 @@ mod tests {
         press(&mut s, BACK);
         press(&mut s, BACK);
         assert!(!s.menu.open, "back from the first page closes the menu");
-        assert!(s.menu.swallow);
+        assert!(s.menu.closing);
+    }
+
+    /// One pad in the first slot, polled at `at`: what the title gets of it.
+    fn pad_poll(s: &mut State, pad: Pad, at: Instant) -> (Pad, Taken) {
+        let mut pads = [Some(pad), None, None, None];
+        let taken = poll(s, &[], &mut pads, Prompts::Xbox, at);
+        (pads[0].expect("the pad stays connected"), taken)
+    }
+
+    #[test]
+    fn the_pad_shortcut_opens_once_and_the_game_never_sees_its_two_buttons() {
+        use prefs::pad::{A, RS, VIEW};
+        let ms = Duration::from_millis;
+        for (one, other) in [(VIEW, RS), (RS, VIEW)] {
+            let (mut s, _game) = test_state();
+            let t = Instant::now();
+            // Driving: throttle held, the left stick over.
+            let driving = Pad { right_trigger: 1.0, left_x: -0.7, ..Pad::default() };
+            let (got, taken) = pad_poll(&mut s, Pad { buttons: one | A, ..driving }, t);
+            assert_eq!(got, Pad { buttons: A, ..driving }, "one of the two waits; A and the axes do not");
+            assert!(!taken.all && !s.menu.open);
+            let (got, taken) = pad_poll(&mut s, Pad { buttons: one | other, ..driving }, t + ms(32));
+            assert!(s.menu.open && taken.all);
+            assert_eq!(got, Pad::default(), "open: the throttle and the stick are let go for the game at once");
+            // Held on: it does not close again, and nothing reaches the game.
+            for n in 5..60 {
+                let (got, _) = pad_poll(&mut s, Pad { buttons: one | other, ..driving }, t + ms(8 * n));
+                assert_eq!(got, Pad::default());
+                assert!(s.menu.open);
+            }
+            // Let go, pressed again: it closes; the two still never show.
+            pad_poll(&mut s, Pad::default(), t + ms(600));
+            let (got, taken) = pad_poll(&mut s, Pad::of(one | other), t + ms(700));
+            assert!(!s.menu.open && !taken.all);
+            assert_eq!(got, Pad::default());
+            let (got, _) = pad_poll(&mut s, Pad::of(other), t + ms(800));
+            assert_eq!(got, Pad::default(), "one still held after the close");
+        }
+    }
+
+    #[test]
+    fn one_shortcut_button_alone_is_the_games_and_the_shortcut_can_be_off() {
+        use prefs::pad::{RS, VIEW};
+        let ms = Duration::from_millis;
+        let (mut s, _game) = test_state();
+        let t = Instant::now();
+        assert_eq!(pad_poll(&mut s, Pad::of(RS), t).0, Pad::default());
+        assert_eq!(pad_poll(&mut s, Pad::of(RS), t + pads::WINDOW).0, Pad::of(RS));
+        assert_eq!(pad_poll(&mut s, Pad::of(RS | VIEW), t + ms(400)).0, Pad::of(RS | VIEW), "too far apart: the game's");
+        assert!(!s.menu.open);
+        pad_poll(&mut s, Pad::default(), t + ms(500));
+        // Off: both at once are the game's, and F11 still opens.
+        s.prefs.shortcut = false;
+        assert_eq!(pad_poll(&mut s, Pad::of(RS | VIEW), t + ms(600)).0, Pad::of(RS | VIEW));
+        assert!(!s.menu.open);
+        let mut none = [None; PADS];
+        let taken = poll(&mut s, &[0x7A], &mut none, Prompts::Keyboard, t + ms(700));
+        assert!(s.menu.open && taken.all);
+        assert_eq!(taken.key, 0x7A);
+    }
+
+    #[test]
+    fn open_the_menu_has_the_whole_pad_and_closed_it_gives_back_what_is_let_go() {
+        use prefs::pad::{A, B, DOWN, RS, VIEW, X};
+        let ms = Duration::from_millis;
+        let (mut s, _game) = test_state();
+        let t = Instant::now();
+        pad_poll(&mut s, Pad::of(VIEW | RS), t);
+        pad_poll(&mut s, Pad::default(), t + ms(100));
+        assert!(s.menu.open);
+        // Everything on the pad: the game reads a connected pad at rest,
+        // and the menu moves.
+        let all = Pad { buttons: DOWN | X, left_trigger: 1.0, right_trigger: 0.6, left_x: 0.2, left_y: 0.3, right_x: -1.0, right_y: 1.0 };
+        let (got, taken) = pad_poll(&mut s, all, t + ms(200));
+        assert_eq!(got, Pad::default());
+        assert!(taken.all);
+        assert_eq!(s.menu.place(Page::Main).1, 1, "d-pad down moved the cursor");
+        pad_poll(&mut s, Pad::default(), t + ms(300));
+        // B at the first page closes it, with the brake and the left stick held.
+        let closing = Pad { buttons: B, left_trigger: 1.0, left_y: 0.9, ..Pad::default() };
+        pad_poll(&mut s, Pad { buttons: 0, ..closing }, t + ms(392));
+        let (got, taken) = pad_poll(&mut s, closing, t + ms(400));
+        assert!(!s.menu.open && !taken.all);
+        assert_eq!(got, Pad::default(), "the closing press is never the game's");
+        // Still held: at rest. A fresh A and the right stick are the game's at once.
+        let (got, _) = pad_poll(&mut s, Pad { buttons: A | B, right_x: 0.5, ..closing }, t + ms(408));
+        assert_eq!(got, Pad { buttons: A, right_x: 0.5, ..Pad::default() });
+        // B let go, then pressed anew; the trigger still held.
+        pad_poll(&mut s, Pad { buttons: 0, left_y: 0.0, ..closing }, t + ms(500));
+        let (got, _) = pad_poll(&mut s, Pad { left_y: 0.9, ..closing }, t + ms(600));
+        assert_eq!(got, Pad { buttons: B, left_y: 0.9, ..Pad::default() });
+        // The trigger let go and squeezed again.
+        pad_poll(&mut s, Pad::default(), t + ms(700));
+        assert_eq!(pad_poll(&mut s, closing, t + ms(800)).0, closing);
+    }
+
+    #[test]
+    fn keys_held_at_the_close_wait_and_a_pad_listed_twice_presses_once() {
+        use prefs::pad::{DOWN, RS, VIEW};
+        let ms = Duration::from_millis;
+        let (mut s, _game) = test_state();
+        let t = Instant::now();
+        // The same pad in two slots, the copy a poll late: one opening.
+        let mut two = [Some(Pad::of(VIEW | RS)), Some(Pad::default()), None, None];
+        poll(&mut s, &[], &mut two, Prompts::PlayStation, t);
+        assert!(s.menu.open);
+        let mut two = [Some(Pad::of(VIEW | RS)), Some(Pad::of(VIEW | RS)), None, None];
+        poll(&mut s, &[], &mut two, Prompts::PlayStation, t + ms(8));
+        assert!(s.menu.open, "the copy does not close it");
+        assert_eq!(two, [Some(Pad::default()), Some(Pad::default()), None, None]);
+        // The first let go, the copy late by more than a poll.
+        let mut two = [Some(Pad::default()), Some(Pad::of(VIEW | RS)), None, None];
+        poll(&mut s, &[], &mut two, Prompts::PlayStation, t + ms(120));
+        let mut two = [Some(Pad::default()); 2].into_iter().chain([None, None]).collect::<Vec<_>>().try_into().unwrap();
+        poll(&mut s, &[], &mut two, Prompts::PlayStation, t + ms(128));
+        assert!(s.menu.open);
+        // A press on both moves one row.
+        let mut two = [Some(Pad::of(DOWN)), Some(Pad::of(DOWN)), None, None];
+        poll(&mut s, &[], &mut two, Prompts::PlayStation, t + ms(400));
+        let mut two = [Some(Pad::default()), Some(Pad::of(DOWN)), None, None];
+        poll(&mut s, &[], &mut two, Prompts::PlayStation, t + ms(408));
+        assert_eq!(s.menu.place(Page::Main).1, 1);
+        // The names are a PlayStation pad's.
+        let t_rows = texts(&panel(&mut s));
+        assert!(t_rows.iter().any(|r| r == "D-pad/LS Move  \u{2715} Select  \u{25CB} Back  L1/R1 Page"), "{t_rows:?}");
+        // A pad that goes and comes back while open: still at rest, still open.
+        let mut gone = [None; PADS];
+        poll(&mut s, &[], &mut gone, Prompts::PlayStation, t + ms(500));
+        assert!(s.menu.open);
+        // Esc closes it; Esc and W held are not the game's until let go.
+        let mut none = [None; PADS];
+        poll(&mut s, &[], &mut none, Prompts::Keyboard, t + ms(600));
+        let taken = poll(&mut s, &[0x1B, b'W'], &mut none, Prompts::Keyboard, t + ms(700));
+        assert!(!s.menu.open && !taken.all);
+        assert_eq!(taken.keys, [0x1B, b'W']);
+        assert_eq!(poll(&mut s, &[b'W', b'D'], &mut none, Prompts::Keyboard, t + ms(708)).keys, [b'W'], "D is fresh");
+        assert!(poll(&mut s, &[b'D'], &mut none, Prompts::Keyboard, t + ms(716)).keys.is_empty());
+        assert!(poll(&mut s, &[b'W'], &mut none, Prompts::Keyboard, t + ms(724)).keys.is_empty());
     }
 
     #[test]
@@ -1148,7 +1397,7 @@ mod tests {
     #[test]
     fn keys_and_pads_map_to_the_same_actions() {
         use prefs::pad;
-        let pad_of = |buttons| [Pad { buttons, left_x: 0.0, left_y: 0.0 }];
+        let pad_of = |buttons| [Pad::of(buttons)];
         for (vk, button, act) in [(0x26, pad::UP, UP), (0x28, pad::DOWN, DOWN), (0x25, pad::LEFT, LEFT), (0x27, pad::RIGHT, RIGHT)] {
             assert_eq!(held(&[vk], &[], false), act);
             assert_eq!(held(&[], &pad_of(button), false), act);
@@ -1171,8 +1420,8 @@ mod tests {
         assert_eq!(held(&[0x68, 0x62, 0x65, 0x60, 0x08], &[], true), 0);
         assert_eq!(held(&[0x0D, 0x1B], &[], true), CONFIRM | BACK);
         // The stick, past half way.
-        assert_eq!(held(&[], &[Pad { buttons: 0, left_x: 0.8, left_y: -0.9 }], false), RIGHT | DOWN);
-        assert_eq!(held(&[], &[Pad { buttons: 0, left_x: 0.3, left_y: 0.4 }], false), 0);
+        assert_eq!(held(&[], &[Pad { left_x: 0.8, left_y: -0.9, ..Pad::default() }], false), RIGHT | DOWN);
+        assert_eq!(held(&[], &[Pad { left_x: 0.3, left_y: 0.4, ..Pad::default() }], false), 0);
     }
 
     #[test]
@@ -1364,6 +1613,14 @@ mod tests {
             s.menu.place(Page::Live(page)).1 = at;
             shots.push((name, panel(&mut s)));
         }
+        // The pad shortcut's rows, with an Xbox pad's names and a PlayStation pad's.
+        s.menu.stack = vec![Page::Settings];
+        s.menu.place(Page::Settings).1 = 1;
+        s.menu.prompts = Prompts::Xbox;
+        shots.push(("pad-xbox", panel(&mut s)));
+        (s.menu.prompts, s.menu.playstation) = (Prompts::PlayStation, true);
+        shots.push(("pad-playstation", panel(&mut s)));
+        (s.menu.prompts, s.menu.playstation) = (Prompts::Keyboard, false);
         game.stage().game.facts.session = Session::Loading;
         s.menu.stack.clear();
         press(&mut s, CONFIRM);

@@ -1,0 +1,12 @@
+larp           build v0.1.0-alpha.12 (release), commit 0000000000000000000000000000000000000000
+os             Windows 10.0 build 26100
+cpu            Example CPU 16-Core Processor, 32 logical processors
+memory         32000 MB of RAM; commit limit 40000 MB (RAM and page file)
+launch         --execute --console series-x; LARP_CACHE_DIR=<path>
+2026-12-10T17:00:01.000000Z  INFO larp::run: binding the title
+gpu            Example GPU 16GB (vendor 0x10de, device 0x0000), driver 32.0.15.0000 (NVIDIA 600.00), 16000 MB of its own memory, the system's budget for this process 15100 MB
+2026-12-10T17:00:02.800000Z  INFO larp_gpu::host: host device: D3D12 device made
+2026-12-10T17:00:03.000000Z  INFO larp_gpu::pipeline::make: pipelines: those of the title's creations in earlier runs are queued listed=0 queued=0 quad_mask_variants=0 without_a_stored_shader=0 ms=1
+2026-12-10T17:05:00.000000Z  INFO larp_gpu::host: 2.0 fps, 500.0 ms/frame (0.5 ms preparing: copies 0.1 ms 0.1 MB; 0.4 ms on the GPU; 0.0 ms copying back 0.0 MB), 12 draws/frame; dropped per frame: 0 without a host pipeline (41000 being made), 0 indirect executions; the card about 3% busy
+2026-12-10T17:05:00.000100Z  INFO larp_gpu::host:   card memory, the system's count: the card's own in use 2100 MB of a budget of 15100 MB, the PC's shared with the card in use 300 MB of 16000 MB
+2026-12-10T17:28:43.000000Z  INFO larp_gpu::pipeline::make: pipelines: every queued one is made, the title gets its input made=60110 resident_graphics=60000 loaded_with_blob=0 skipped_with_blob=0 created_without_blob=60110 manifest_skipped=0 translating_s=5210.4 waiting_for_translations_s=12.0 workers_making_s=19800.7 pipeline_queue_peak=58000 blob_writer_queue_peak=900 shader_cache_hits=0 shader_cache_misses=31000 worker_priority_boosts=0

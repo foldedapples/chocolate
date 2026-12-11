@@ -94,6 +94,8 @@ def windows(lines, start=None, end=None, *, start_tick=0, end_tick=0):
                 interval_change_p95_ms=number(changes, r"95th percentile ([\d.]+)"),
                 p50=number(timing, r"median ([\d.]+)"),
                 p95=number(timing, r"95th percentile ([\d.]+)"),
+                # host.rs intervals_line: "..., 95th percentile {}, 99th {}, longest {}"; older logs lack it.
+                p99=number(timing, r"99th ([\d.]+)"),
                 worst=number(timing, r"longest ([\d.]+)"),
             )
         elif row and "dropped per frame:" in line:

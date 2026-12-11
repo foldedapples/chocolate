@@ -22,6 +22,7 @@
 //! at the launch by its environment variable and is in neither the file nor
 //! the menu (`larp_game::settings::Setting::at_launch`).
 
+mod bridge;
 mod file;
 mod menu;
 
@@ -32,6 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use larp_game::hooks::SettingsManager;
 use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
 
+pub use bridge::{LayerOption, option, step_option};
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
     input_with_keys,
@@ -125,6 +127,10 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// A change waits for the manager's update: the one thing the update's
 /// hook reads while none does.
 static QUEUED: AtomicBool = AtomicBool::new(false);
+
+/// Held by the tests that set [`STATE`], one at a time.
+#[cfg(test)]
+static TEST_STATE: Mutex<()> = Mutex::new(());
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -1177,6 +1183,7 @@ mod tests {
 
     #[test]
     fn ray_reconstruction_changes_live_and_saves_from_picture_menu() {
+        let _one = TEST_STATE.lock().unwrap_or_else(|e| e.into_inner());
         let def = SETTINGS.iter().find(|setting| setting.target == Target::RayReconstruction).unwrap();
         let path = std::env::temp_dir().join(format!("larp-rr-menu-{}.ini", std::process::id()));
         let contents = "[picture]\nray_reconstruction = off\n";
@@ -1216,5 +1223,43 @@ mod tests {
         *state() = None;
         larp_gpu::rr::ask(None);
         std::fs::remove_file(path).unwrap();
+    }
+
+    /// Chocolate Menu's bridge: an option read by its key and stepped
+    /// through its values (the default first), as the F10 menu sets them.
+    #[test]
+    fn another_menu_reads_and_steps_an_option_by_its_key() {
+        let _one = TEST_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let def = SETTINGS.iter().find(|setting| setting.key == "frame_rate").unwrap();
+        let path = std::env::temp_dir().join(format!("larp-bridge-{}.ini", std::process::id()));
+        let opt = |env| Opt { def, wanted: None, running: None, queued: None, title: None, env };
+        let put = |o: Opt| {
+            *state() = Some(State {
+                path: path.clone(),
+                file: file::File::parse(""),
+                opts: vec![o],
+                menu: menu::Menu::default(),
+                manager: None,
+                live: false,
+                applied: false,
+            })
+        };
+        put(opt(None));
+        let o = option("frame_rate").unwrap();
+        assert_eq!((o.label.as_str(), o.fixed), ("Frame-rate cap", false));
+        assert!(option("no_such_key").is_none());
+        assert!(step_option("frame_rate", 1).unwrap().contains("20"));
+        assert_eq!(state().as_ref().unwrap().opts[0].wanted, Some(0));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("frame_rate = 20"));
+        // Back past the default wraps to the last choice.
+        step_option("frame_rate", -2).unwrap();
+        assert_eq!(state().as_ref().unwrap().opts[0].wanted, Some(def.choices.len() - 1));
+        // One the environment fixes is shown and left as it is.
+        put(opt(Some(("30".into(), 30.0))));
+        assert!(option("frame_rate").unwrap().fixed);
+        assert!(step_option("frame_rate", 1).unwrap().contains("LARP_FRAME_RATE"));
+        assert_eq!(state().as_ref().unwrap().opts[0].wanted, None);
+        *state() = None;
+        let _ = std::fs::remove_file(path);
     }
 }

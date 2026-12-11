@@ -595,7 +595,7 @@ larp_has_native_d3dcompiler() {
 larp_has_win11_appdefault() {
   [[ -f "$1" ]] || return 1
   awk '
-    /^\[/ { inside = (tolower($0) ~ /^\[software\\+wine\\+appdefaults\\+larp\.exe\]/) ; next }
+    /^\[/ { inside = (tolower($0) ~ /^\[software\\+wine\\+appdefaults\\+chocolate\.exe\]/) ; next }
     inside && tolower($0) ~ /^"version"="win11"/ { found = 1 }
     END { exit found ? 0 : 1 }
   ' "$1"

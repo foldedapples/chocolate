@@ -73,13 +73,16 @@ $runArgs = @('run', $exe, '--execute', '--console', $Console)
 Write-Host ("{0,-15}{1} (script)" -f 'console', $Console)
 
 if ($o['frame_rate']) {
-    if ($o['frame_rate'] -notin '30', '40', '60') {
-        Write-Host "options.ini frame_rate=$($o['frame_rate']) is not 30, 40 or 60: left to the title."
+    # The runner takes 1 to 1000 (LARP_FRAME_RATE, settings.ini), not only
+    # the F10 menu's 30, 40 and 60.
+    $fr = 0
+    if (-not [int]::TryParse($o['frame_rate'].Trim(), [ref]$fr) -or $fr -lt 1 -or $fr -gt 1000) {
+        Write-Host "options.ini frame_rate=$($o['frame_rate']) is not a whole number from 1 to 1000: left to the title."
     } elseif ($env:LARP_FRAME_RATE) {
         Write-Host ("{0,-15}{1} (environment, overrides options.ini {2})" -f 'frame rate', $env:LARP_FRAME_RATE, $o['frame_rate'])
     } else {
-        $env:LARP_FRAME_RATE = $o['frame_rate']
-        Write-Host ("{0,-15}{1} (options.ini frame_rate)" -f 'frame rate', $o['frame_rate'])
+        $env:LARP_FRAME_RATE = "$fr"
+        Write-Host ("{0,-15}{1} (options.ini frame_rate)" -f 'frame rate', $fr)
     }
 }
 # Budgets: the runner checks the ranges and refuses a bad value with a

@@ -865,7 +865,7 @@ mod tests {
         f.nv_heap = Some(None);
         let c = nv_heap(&f).expect("NVIDIA");
         let change = c.change.expect("a fix");
-        assert!(change.what.contains("--mb 1024"), "{}", change.what);
+        assert!(change.what.contains("nvprofile; 1024 MiB"), "{}", change.what);
         assert!(!approved(&change, false, None));
         assert!(!approved(&change, false, Some("y")));
         assert!(approved(&change, false, Some("Yes\r\n")));

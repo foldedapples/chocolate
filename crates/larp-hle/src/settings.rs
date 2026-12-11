@@ -130,7 +130,7 @@ static QUEUED: AtomicBool = AtomicBool::new(false);
 
 /// Held by the tests that set [`STATE`], one at a time.
 #[cfg(test)]
-static TEST_STATE: Mutex<()> = Mutex::new(());
+pub(crate) static TEST_STATE: Mutex<()> = Mutex::new(());
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())

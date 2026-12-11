@@ -39,7 +39,10 @@ mod ps5_trigger;
 mod touchpad;
 pub(crate) use mnk::aim_settings;
 
-/// The F10 settings menu has the input.
+/// A layer menu has the input: the F10 settings menu, or Chocolate Menu
+/// (`crate::trainer`). The mouse, the wheel and the layer's own keys
+/// read this one flag ([`mnk::MENU_OPEN`]), so neither menu's input
+/// reaches the title.
 pub(crate) fn f10_open() -> bool {
     mnk::MENU_OPEN.load(Ordering::Relaxed)
 }
@@ -419,10 +422,93 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     keys
 }
 
+/// The layer's menus' share of a poll: the settings menu's first, then
+/// Chocolate Menu's when the settings menu did not take the input. Sets
+/// [`mnk::MENU_OPEN`] to whether either took it.
+fn menus_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
+    let (settings, (pad, keys)) = menu_input(pad, keys);
+    let (trainer, (pad, keys)) = if settings { (false, (pad, keys)) } else { trainer_input(pad, keys) };
+    mnk::MENU_OPEN.store(settings || trainer, Ordering::Relaxed);
+    (pad, keys)
+}
+
+/// Chocolate Menu's share of a poll (`crate::trainer`), after the settings
+/// menu's: whether it has the input, and what the title gets. Its key (F11
+/// by default) is never given to the title; nor are the two buttons of its
+/// pad shortcut when pressed together, nor what has been held since it
+/// closed, each control until it is let go. While the menu is open the
+/// title gets a pad at rest and no keys. The host's pads come here joined
+/// into one (VODKA's poll), so the menu sees them as one pad in slot 0.
+/// From Chocolate main's `gameinput::trainer_input`.
+fn trainer_input(pad: PadState, mut keys: Vec<KeyState>) -> (bool, (PadState, Vec<KeyState>)) {
+    use crate::trainer::{PADS, Pad, Prompts};
+    let held: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    let mut seen: [Option<Pad>; PADS] = [None; PADS];
+    seen[0] = Some(Pad {
+        buttons: pad.buttons,
+        left_trigger: pad.left_trigger,
+        right_trigger: pad.right_trigger,
+        left_x: pad.left_x,
+        left_y: pad.left_y,
+        right_x: pad.right_x,
+        right_y: pad.right_y,
+    });
+    let prompts = match last_input() {
+        Some(LastInput::PlayStationPad) => Prompts::PlayStation,
+        Some(LastInput::Pad) => Prompts::Xbox,
+        Some(LastInput::KeyboardMouse) | None => Prompts::Keyboard,
+    };
+    let taken = crate::trainer::input(&held, &mut seen, prompts);
+    if taken.all {
+        return (true, (PadState::default(), Vec::new()));
+    }
+    let pad = seen[0].map_or(pad, |p| PadState {
+        buttons: p.buttons,
+        left_trigger: p.left_trigger,
+        right_trigger: p.right_trigger,
+        left_x: p.left_x,
+        left_y: p.left_y,
+        right_x: p.right_x,
+        right_y: p.right_y,
+    });
+    keys.retain(|k| k.virtual_key != taken.key && !taken.keys.contains(&k.virtual_key));
+    (false, (pad, keys))
+}
+
+/// F11 opens Chocolate Menu, which then has the input (the title gets a
+/// pad at rest and no keys, and the shared flag is up); F11 never reaches
+/// the title; a key pressed after it closes does.
+#[cfg(test)]
+#[test]
+fn chocolate_menu_takes_the_input_while_open_and_f11_never_reaches_the_title() {
+    // The settings menu's state is process-wide: none while this runs.
+    let _settings = crate::settings::TEST_STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("chocolate-menu-input-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::trainer::load(&dir);
+    let key = |vk: u8| KeyState { virtual_key: vk, ..Default::default() };
+    let pad = PadState { buttons: A, left_x: 0.8, ..Default::default() };
+    // Closed: everything passes but nothing of the menu's.
+    assert_eq!(menus_input(pad, vec![key(b'W')]), (pad, vec![key(b'W')]));
+    assert!(!f10_open());
+    // F11 opens it: the title gets nothing.
+    assert_eq!(menus_input(pad, vec![key(0x7A), key(b'W')]), (PadState::default(), Vec::new()));
+    assert!(f10_open() && crate::trainer::is_open());
+    assert_eq!(menus_input(pad, vec![key(b'W')]), (PadState::default(), Vec::new()));
+    // F11 again closes it; F11 itself is still not the title's.
+    menus_input(PadState::default(), Vec::new());
+    let (_, keys) = menus_input(PadState::default(), vec![key(0x7A)]);
+    assert!(keys.is_empty());
+    assert!(!f10_open() && !crate::trainer::is_open());
+    assert_eq!(menus_input(PadState::default(), vec![key(b'D')]).1, vec![key(b'D')]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The settings menu's share of a poll (`crate::settings`): the actions
 /// held on the host's pads (joined) and keyboard. While the menu takes the
-/// input the title gets a pad at rest and no keys.
-fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
+/// input the title gets a pad at rest and no keys. Returns whether it took
+/// the input ([`menus_input`] sets [`mnk::MENU_OPEN`]).
+fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (bool, (PadState, Vec<KeyState>)) {
     use crate::settings as menu;
     // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
     const KEYS: [(u8, u32); 11] = [
@@ -463,8 +549,7 @@ fn menu_input(pad: PadState, mut keys: Vec<KeyState>) -> (PadState, Vec<KeyState
     let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
     let taken = menu::input_with_keys(held, anything, &raw_vks);
     keys.retain(|key| key.virtual_key != 0x76);
-    mnk::MENU_OPEN.store(taken, Ordering::Relaxed);
-    if taken { (PadState::default(), Vec::new()) } else { (pad, keys) }
+    (taken, if taken { (PadState::default(), Vec::new()) } else { (pad, keys) })
 }
 
 /// While the layer makes the title's pipelines the title gets a pad at
@@ -829,7 +914,7 @@ impl Hub {
         if let Some(ps) = hid_ps_pad {
             host_pad = with_keys(host_pad, &ps);
         }
-        let (pad, keys) = held_at_menu(menu_input(host_pad, perf_key(keys)));
+        let (pad, keys) = held_at_menu(menus_input(host_pad, perf_key(keys)));
         let events = self.state().poll(&self.devices, pad, keys);
         stats::polled();
         self.deliver(events);

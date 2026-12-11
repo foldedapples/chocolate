@@ -27,8 +27,8 @@ use super::{
 };
 use crate::vehicle::{AutoCenterMode, Seat};
 
-/// The settings menu (F10) takes the input: the mouse rests and the cursor
-/// is left free. Set by the poll (`menu_input`).
+/// A layer menu (F10's settings, or Chocolate Menu) takes the input: the
+/// mouse rests and the cursor is left free. Set by the poll (`menus_input`).
 pub(super) static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 /// `F5` toggles Force On-Foot Mode live (disables vehicle/aircraft overrides).
 static FORCE_ON_FOOT_MODE: AtomicBool = AtomicBool::new(false);

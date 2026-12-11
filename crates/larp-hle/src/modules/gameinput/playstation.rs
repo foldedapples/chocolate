@@ -1854,7 +1854,8 @@ mod host {
                             &packets,
                             click_held,
                             crate::mouselook::map_active(),
-                            false, // VODKA: no F10 settings overlay
+                            // Either layer menu has the input: the touchpad too.
+                            super::super::f10_open(),
                             now,
                         );
                         if out.click_as_menu {

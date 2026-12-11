@@ -44,7 +44,7 @@ if (-not $OutDir) { $OutDir = Join-Path $repo 'dist' }
 if (-not $TargetDir) { $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repo 'target' } }
 $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 $TargetDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($TargetDir)
-$buildVars = 'CARGO_ENCODED_RUSTFLAGS', 'RUSTFLAGS', 'CARGO_TARGET_DIR', 'CARGO_PROFILE_RELEASE_LTO', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS', 'VODKA_BUILD_ID', 'DXC'
+$buildVars = 'CARGO_ENCODED_RUSTFLAGS', 'RUSTFLAGS', 'CARGO_TARGET_DIR', 'CARGO_PROFILE_RELEASE_LTO', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS', 'VODKA_BUILD_ID', 'DXC', 'CFLAGS_x86_64_pc_windows_msvc', 'CXXFLAGS_x86_64_pc_windows_msvc'
 $savedEnv = @{}
 foreach ($v in $buildVars) { $savedEnv[$v] = [System.Environment]::GetEnvironmentVariable($v, 'Process') }
 
@@ -128,6 +128,13 @@ try {
             "--remap-path-prefix=$repo=/chocolate-next",
             '-Clink-arg=/PDBALTPATH:%_PDB%'
         )
+        # The vendored C (libopus' asserts) names its files by __FILE__: MSVC's
+        # /d1trimfile drops the checkout's prefix. cc splits these variables on
+        # spaces, so a checkout path with a space is left to the path check below.
+        if ($repo -notmatch '\s') {
+            $env:CFLAGS_x86_64_pc_windows_msvc = "/d1trimfile:$repo\"
+            $env:CXXFLAGS_x86_64_pc_windows_msvc = "/d1trimfile:$repo\"
+        }
         $env:DXC = Find-Dxc
         $env:RUSTFLAGS = $null
         $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f

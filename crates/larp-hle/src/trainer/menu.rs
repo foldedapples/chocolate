@@ -635,6 +635,7 @@ fn items(s: &mut State) -> Vec<Item> {
                 item("Reload cheat file", Show::Nothing, Id::Reload, "Reads cheats.toml again; everything is turned off first."),
                 item("Cheat file", Show::Opens(s.file.problems.len().to_string()), Id::Go(Page::Problems), "What the cheat file says, and its mistakes."),
                 item("Turn everything off", Show::Nothing, Id::AllOff, "Every cheat off, nothing frozen, game speed 1x."),
+                item(Live::Engine.title(), Show::Opens(if engine::state_line().1 { "live" } else { "standby" }.into()), Id::Go(Page::Live(Live::Engine)), Live::Engine.about()),
             ];
             if s.prefs != s.saved {
                 out[7].show = Show::Text("unsaved".into(), Tone::Later);
@@ -1330,11 +1331,12 @@ mod tests {
         // Chocolate's banner, with the name over it.
         assert!(matches!(&p.rows[0].band, Band::Image { image, .. } if image.width == 552));
         assert!(t[1].starts_with("Main menu"));
-        for name in ["Player & powers", "Money & cash", "Vehicles", "Weapons", "World, time & weather", "Teleport", "Character swap", "Clothing", "Engine status", "Game speed & clock", "Custom cheats", "Mods", "Runtimes", "Memory tools", "Settings"] {
+        for name in ["Player & powers", "Money & cash", "Vehicles", "Weapons", "World, time & weather", "Teleport", "Character swap", "Clothing", "Game speed & clock", "Custom cheats", "Mods", "Runtimes", "Memory tools", "Settings"] {
             assert!(t.iter().any(|r| r.starts_with(name)), "{name}: {t:?}");
         }
         assert!(!t.iter().any(|r| r.starts_with("Other")), "no misc entries, no page");
-        assert!(t.last().unwrap().ends_with("1/15"), "{t:?}");
+        assert!(t.last().unwrap().ends_with("1/14"), "{t:?}");
+        assert_eq!(items(&mut s).len(), VISIBLE, "the main page is shown whole");
         assert!(t[1].ends_with("story mode"), "no engine in a test: {t:?}");
         // The cheat file's pages are one page down.
         s.menu.stack.push(Page::Custom);

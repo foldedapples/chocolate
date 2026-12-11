@@ -49,8 +49,10 @@ pub(super) enum Live {
 
 impl Live {
     /// The pages the main menu lists, in its order.
-    pub(super) const MAIN: [Live; 9] =
-        [Live::Player, Live::Money, Live::Vehicle, Live::Weapons, Live::World, Live::Teleport, Live::Character, Live::Clothing, Live::Engine];
+    /// (Engine status is on the Settings page: the main page fits the
+    /// panel without scrolling.)
+    pub(super) const MAIN: [Live; 8] =
+        [Live::Player, Live::Money, Live::Vehicle, Live::Weapons, Live::World, Live::Teleport, Live::Character, Live::Clothing];
 
     pub(super) fn title(self) -> &'static str {
         match self {
@@ -568,7 +570,7 @@ pub(super) fn run(page: Live, index: usize, key: u64, dir: i32, confirm: bool, l
         _ => {}
     }
     if !attached() {
-        return Done::Note("The engine is not attached yet: load into the world, and see Engine status.".into());
+        return Done::Note("The engine is not attached yet: load into the world, and see Settings, Engine status.".into());
     }
     Done::Note(match e.run {
         Run::Loop(bit, with) => {
@@ -712,7 +714,7 @@ mod tests {
     #[test]
     fn pages_say_the_engine_is_not_started_and_presses_do_nothing() {
         let mut l = Local::default();
-        for page in Live::MAIN {
+        for page in Live::MAIN.into_iter().chain([Live::Engine]) {
             let rows = entries(page, &l);
             assert_eq!(rows.len(), 1, "{page:?}");
             assert!(matches!(rows[0].show, Shown::Info(_)), "{page:?}");

@@ -48,7 +48,7 @@ own main thread. Nothing needs filling in.
 
 The engine starts the first time you open the menu. The title line shows a green `● LIVE` once
 it is attached; before that (still loading, or another game build) the live rows say so and do
-nothing. **Engine status** says which.
+nothing. **Settings, Engine status** says which.
 
 | Page | What is on it |
 |---|---|
@@ -60,17 +60,16 @@ nothing. **Engine status** says which.
 | Teleport | to the map waypoint, or to a named place by group |
 | Character swap | play Lucia or Jason as another story character, step looks, trade places |
 | Clothing | random outfit, step each of six wardrobe slots, clean clothes |
-| Engine status | attached or not, the game image, ticks, catalog sizes |
 | Game speed & clock | **game speed** (0.1x to 4x), and the clock found by a memory search ([below](#money-and-time)) |
 | Custom cheats | the cash finder, and your own entries from `cheats.toml` by page (Player, Clothing, Character, Teleport, Vehicles, World & weather, Weapons, Fun & glitches). As shipped these entries are placeholders. |
 | Mods | every `.dll` / `.asi` mod the `mods` folders loaded (or that failed, with Windows' error), and the folders to put mods in |
 | Runtimes | DLSS, FSR, Streamline, the Direct3D 12 runtime, SDL3: installed, missing, version mismatch or unsupported; a dot marks what this run loaded; install or repair opens the installer ([RUNTIMES.md](RUNTIMES.md)) |
 | Memory tools | search, narrow, write, freeze, view the game's memory |
-| Settings | open key, pad combination, side, frame-rate cap, upscaler, performance panel, save / load, reload the cheat file, turn everything off |
+| Settings | open key, pad combination, side, frame-rate cap, upscaler, performance panel, save / load, reload the cheat file, turn everything off, **Engine status** (attached or not, the game image, ticks, catalog sizes) |
 
 **Not run in the game yet.** The live pages are type-checked and their menu logic is tested, but
 nobody has yet opened them in GTA VI under Chocolate. If the engine does not attach, Engine
-status shows its reason; `LARP_NO_MENU_ENGINE=1` keeps it from starting at all. The engine's
+status (on Settings) shows its reason; `LARP_NO_MENU_ENGINE=1` keeps it from starting at all. The engine's
 files are written to a `menu-engine` folder beside `settings.ini`. The pictures on this page
 are of menu 0.3 and show the older layout.
 

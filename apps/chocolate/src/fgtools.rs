@@ -420,7 +420,7 @@ pub fn plan(optiscaler: Option<Option<&OptiScaler>>, run: Run) -> Plan {
                     say(
                         Level::Info,
                         format!(
-                            "OptiScaler is beside chocolate.exe with frame generation off in OptiScaler.ini ([FrameGen] Enabled={}, FGInput={input}, FGOutput={output}): larp's frame generation is as without it",
+                            "OptiScaler is beside chocolate.exe with frame generation off in OptiScaler.ini ([FrameGen] Enabled={}, FGInput={input}, FGOutput={output}): Chocolate's frame generation is as without it",
                             ini.enabled.map_or("auto".to_owned(), |b| b.to_string())
                         ),
                     );
@@ -445,7 +445,7 @@ pub fn plan(optiscaler: Option<Option<&OptiScaler>>, run: Run) -> Plan {
                         say(
                             Level::Warn,
                             format!(
-                                "OptiScaler: LARP_FG_BACKEND={} keeps frame generation on larp's own NGX path, where OptiScaler (FGInput={input}) sees none: unset it, or set it to streamline ({GUIDE})",
+                                "OptiScaler: LARP_FG_BACKEND={} keeps frame generation on Chocolate's own NGX path, where OptiScaler (FGInput={input}) sees none: unset it, or set it to streamline ({GUIDE})",
                                 run.backend.unwrap_or_default().trim()
                             ),
                         );
@@ -458,7 +458,7 @@ pub fn plan(optiscaler: Option<Option<&OptiScaler>>, run: Run) -> Plan {
                         say(
                             Level::Warn,
                             format!(
-                                "OptiScaler: Streamline's {} was not found (looked in: {}), so frame generation stays on larp's own NGX path, where OptiScaler (FGInput={input}) sees none\n  put sl.interposer.dll, sl.common.dll, sl.dlss_g.dll, sl.reflex.dll and sl.pcl.dll in the streamline folder beside chocolate.exe ({GUIDE})",
+                                "OptiScaler: Streamline's {} was not found (looked in: {}), so frame generation stays on Chocolate's own NGX path, where OptiScaler (FGInput={input}) sees none\n  put sl.interposer.dll, sl.common.dll, sl.dlss_g.dll, sl.reflex.dll and sl.pcl.dll in the streamline folder beside chocolate.exe ({GUIDE})",
                                 missing.file,
                                 if searched.is_empty() {
                                     "no folder".to_owned()
@@ -476,7 +476,7 @@ pub fn plan(optiscaler: Option<Option<&OptiScaler>>, run: Run) -> Plan {
                     say(
                         Level::Info,
                         format!(
-                            "OptiScaler generates frames by itself (FGInput={input}, FGOutput={output}) from what it hooks: keep larp's own frame generation off in F10, or both generate"
+                            "OptiScaler generates frames by itself (FGInput={input}, FGOutput={output}) from what it hooks: keep Chocolate's own frame generation off in F10, or both generate"
                         ),
                     );
                     plan.note = Some(format!(
@@ -491,7 +491,7 @@ pub fn plan(optiscaler: Option<Option<&OptiScaler>>, run: Run) -> Plan {
                 say(
                     Level::Warn,
                     format!(
-                        "OptiScaler.ini forces DLSS render preset {preset} ({letter}) for every quality mode ([DLSS] RenderPresetOverride=true): DLSS then runs with OptiScaler's preset, not larp's. If surfaces shimmer or flicker since OptiScaler was added, set RenderPresetOverride=auto first ({GUIDE})"
+                        "OptiScaler.ini forces DLSS render preset {preset} ({letter}) for every quality mode ([DLSS] RenderPresetOverride=true): DLSS then runs with OptiScaler's preset, not Chocolate's. If surfaces shimmer or flicker since OptiScaler was added, set RenderPresetOverride=auto first ({GUIDE})"
                     ),
                 );
             }

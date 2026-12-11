@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title LarpCity - Series S (Xbox Gamepad)
+title Chocolate - Series S (Xbox Gamepad)
 set "LARP_ROOT=%~dp0"
 if "%LARP_ROOT:~-1%"=="\" set "LARP_ROOT=%LARP_ROOT:~0,-1%"
 
@@ -45,7 +45,7 @@ set "LARP_KEYBOARD_DRIVING=0"
 set "LARP_DISPLAY_MODE=borderless"
 set "LARP_PRELOAD_THREADS=high"
 
-echo Starting Larp (Series S, Xbox Gamepad)...
+echo Starting Chocolate (Series S, Xbox Gamepad)...
 echo Game:     %LARP_GAME_DIR%
 echo Mode:     Xbox Gamepad (A/B/X/Y prompts, mouse cursor free)
 echo Data:     %LARP_DATA_DIR%
@@ -54,13 +54,13 @@ echo In-game:  F10 = Settings, F9 = Overlay, F7 = 1st-Person, Alt+Enter = Fullsc
 echo.
 
 pushd "%LARP_ROOT%"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$log = Join-Path (Join-Path $env:LARP_ROOT 'logs') ('larp-seriess-xbox-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date)); Write-Host ('Log: ' + $log); & (Join-Path $env:LARP_ROOT 'bin\larp.exe') run $env:LARP_GAME_EXE --console series-s --execute 2>&1 | Tee-Object -LiteralPath $log; exit $LASTEXITCODE"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$log = Join-Path (Join-Path $env:LARP_ROOT 'logs') ('chocolate-seriess-xbox-{0:yyyyMMdd-HHmmss}.log' -f (Get-Date)); Write-Host ('Log: ' + $log); & (Join-Path $env:LARP_ROOT 'bin\chocolate.exe') run $env:LARP_GAME_EXE --console series-s --execute 2>&1 | Tee-Object -LiteralPath $log; exit $LASTEXITCODE"
 set "RC=%ERRORLEVEL%"
 popd
 if not "%RC%"=="0" (
     echo.
-    echo Larp ended with code %RC%. Bundling the logs for a bug report:
-    "%LARP_ROOT%\bin\larp.exe" zip-logs
+    echo Chocolate ended with code %RC%. Bundling the logs for a bug report:
+    "%LARP_ROOT%\bin\chocolate.exe" zip-logs
     echo Attach the zip named above to your report. Review it for personal information first.
     pause
 )

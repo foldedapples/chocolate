@@ -30,7 +30,7 @@ use super::{LAYER_KEYS, Pick, State, look, menu, parse as parse_choice, save};
 const NOTE_COLUMNS: usize = 74;
 
 /// The file the export writes, beside `settings.ini`.
-pub(super) const FILE_NAME: &str = "larp-settings-export.ini";
+pub(super) const FILE_NAME: &str = "chocolate-settings-export.ini";
 /// The format's name and version, in `[larp-settings]`.
 const FORMAT: &str = "larp-settings";
 const VERSION: u32 = 1;
@@ -123,7 +123,7 @@ pub(super) fn snapshot(s: &State) -> Vec<Entry> {
 /// The export's text.
 pub(super) fn render(entries: &[Entry]) -> String {
     let mut out = String::from(
-        "; LarpCity settings export (F10 menu). Share this file and import it with\n\
+        "; Chocolate settings export (F10 menu). Share this file and import it with\n\
          ; F10 > Import settings (Picture tab; Display tab in the new look).\n\
          ; Never in it: folders (pipeline cache), paths, DLLs, device names,\n\
          ; memory budgets. Unknown keys are ignored and invalid values skipped.\n\n",
@@ -751,6 +751,16 @@ mod tests {
             entry(CONTROLS_SECTION, "enter_vehicle", "F, E"),
             entry(CONTROLS_SECTION, "jump", "none"),
         ]
+    }
+
+    /// The file a player shares is named and headed as Chocolate's; the
+    /// `[larp-settings]` section stays, so exports from LarpCity still import.
+    #[test]
+    fn the_export_is_named_for_chocolate_and_keeps_the_upstream_format() {
+        assert_eq!(FILE_NAME, "chocolate-settings-export.ini");
+        let text = render(&entries());
+        assert!(text.starts_with("; Chocolate settings export (F10 menu)."), "{text}");
+        assert!(parse("[larp-settings]\nformat = larp-settings\nversion = 1\n").is_ok());
     }
 
     #[test]

@@ -260,7 +260,7 @@ mod tests {
     }
 
     /// The one test that changes the process's rate: the clocks go forward
-    /// through changes, at about the rate set.
+    /// through changes, at the rate set for a controlled elapsed time.
     #[test]
     fn speed_changes_keep_clocks_going_forward() {
         let _one = TEST_RATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -281,19 +281,16 @@ mod tests {
         check("start");
         set_speed(2.0);
         check("2x");
-        let (mut a, mut b) = (0i64, 0i64);
-        let mut f = 0i64;
-        // SAFETY: writes to a local.
-        unsafe { windows_sys::Win32::System::Performance::QueryPerformanceFrequency(&mut f) };
-        let real0 = host(Clock::Counter);
-        QueryPerformanceCounter(&mut a);
-        std::thread::sleep(std::time::Duration::from_millis(60));
-        QueryPerformanceCounter(&mut b);
-        let real = (host(Clock::Counter) - real0) as f64;
-        let ratio = (b - a) as f64 / real;
-        assert!((1.7..=2.1).contains(&ratio), "2x ran at {ratio} (frequency {f})");
+        // Sample the active clock line at exact host ticks. Timing two wall-clock
+        // intervals can give different results if the test thread is preempted.
+        let counter_delta = |ticks| {
+            let start = ANCHORS[Clock::Counter as usize].real.load(Ordering::Relaxed);
+            ours(Clock::Counter, start + ticks) - ours(Clock::Counter, start)
+        };
+        assert_eq!(counter_delta(100), 200);
         set_speed(0.25);
         check("0.25x");
+        assert_eq!(counter_delta(100), 25);
         set_speed(100.0);
         assert_eq!(speed(), FASTEST);
         check("clamped");

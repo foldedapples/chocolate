@@ -40,17 +40,21 @@ published as one new alpha. `docs/RELEASING.md` has the same build by hand on a 
 
 If the workflow fails, nothing was tagged or published unless its last two steps ran: fix `main`
 and push again with the same version. Once a tag exists at another commit, use the next number.
+Check the failed job's log and fix the cause before retrying. A successful push alone does not
+finish a release. Wait for the Release workflow and verify the public assets before reporting it.
 
 Releases are prereleases while builds are experimental, so GitHub's `/releases/latest` does not
 point at them; link the Releases page or the tag.
 
 ## Branches
 
-- `main` is what releases are built from.
-- At most one short-lived branch per task. Delete your own once its work is on `main` and it has
-  no open pull request.
+- Build releases only from `main`. Push completed work to `main` through the normal merge workflow.
+  Do not keep a second branch in sync with `main` for releases or routine updates.
+- Use at most one short-lived branch per task when a PR or isolated experiment needs it. Reuse it
+  for follow-up fixes. Delete your own after confirming its changes are on `main`, including
+  squash-merged changes, and it has no open pull request.
 - Keep historical or unmerged branches until their purpose is clear; ask before deleting one you
   did not make.
-- Known branches: `chocolate-on-lc` (a mirror of `main` from the move onto LarpCity; pushed
-  together with `main`), `old-main-cnf-base` (the CNF-based `main` that alpha.1 to alpha.4 were
+- Known branches: `chocolate-on-lc` (migration-era snapshot; stop pushing routine updates there),
+  `old-main-cnf-base` (the CNF-based `main` that alpha.1 to alpha.4 were
   built from; history only), `perf/fps-pacing` (pull request 1, unmerged).

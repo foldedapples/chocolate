@@ -295,7 +295,54 @@ hold-to-scroll, the pad shortcut (one button alone, both orders, held, a pad lis
 menu's hold on the whole pad while open, what stays at rest after the close, Play As (swap, failure to load, the game putting the original back, restore),
 loadouts, builds, the effects and their reset, and the drawing at each scale. **Nothing on this page has been run in GTA VI yet**; every live
 action is unverified until this checklist is done on a PC with the game (build 1.0.2.1, story
-mode, in the world, title line showing a green `LIVE`):
+mode, in the world, title line showing a green `LIVE`).
+
+[`CHOCOLATE-MENU-AUDIT.md`](CHOCOLATE-MENU-AUDIT.md) lists every row with its code, its unit
+tests and the defects found by reading the code (`D1`..`D25`); the rows below name them where
+a check is expected to fail. Report each result (pass, fail, or not tried) with the row's name,
+the footer word, the menu's message and the `menu` lines of `play.log`.
+
+### Before you test
+
+- **Back up the saves, by copying.** Close the game. Copy (never move) the whole data folder:
+  `Chocolate\data\7952987A\` with the bundled launchers, `%LOCALAPPDATA%\chocolate\data\7952987A\`
+  otherwise (`chocolate.exe config` prints the `data_dir` in use). It holds the saves, the
+  layer's settings, `chocolate-menu.toml` and the engine's folder `menu-engine\` (saved looks,
+  saved places, `protagonist-swap.ini`). Better still, test on a copy: copy the whole `data`
+  folder elsewhere and start with `LARP_DATA_DIR` pointing at the copy, so nothing the menu
+  does reaches your own saves. Deposits, Max All Stats and weapons given are written into the
+  save when the game saves; there is no undo for them.
+- **Story Lead Swap is kept across runs** (`menu-engine\protagonist-swap.ini`); turn it off
+  with Back to the Story's Characters before ending a test, or delete that file from the copy.
+- **Write down** the Chocolate version (window title, or `chocolate.exe --version`), the commit
+  (`BUILD.txt`, or `git rev-parse HEAD` for a build of your own), the game's build (1.0.2.1 is
+  the only one the engine's tables are for), the GPU and driver, and the profile
+  (`series-s` / `series-x`). Start with no other mods and no `LARP_*` variables beyond the
+  launcher's.
+- Keep `Chocolate\logs\play.log` of each session (`chocolate.exe zip-logs` bundles it); the
+  menu's lines start with `menu ` and the engine's with `menu engine`.
+
+### Engine start
+
+1. Start the game and load a story save. Before opening the menu, `play.log` has
+   `menu           Chocolate Menu 0.6: …` and `menu           community packs: …`, and no
+   `menu engine` line: the engine starts only at the first opening.
+2. Open the menu (F11). Expect `menu           live engine started (files in …\menu-engine)`,
+   then within a few seconds `menu engine    [M0 Mod Menu] [Trainer] Attached @ 0x…`
+   (with `(chained)` or `(fallback tick)` when another mod holds the game's tick). Note how long
+   the first opening takes; a short stall of input there is expected (D20), report its length.
+3. Settings > Engine Status: Session `live`, Game Image a hex base, Ticks rising, Vehicles,
+   Weapons and Actors above 0, Play As `bound`, Remove All Clothing `ready`.
+4. If not: a `Build mismatch …` or `Hook pending …` line in the log and the Session row's text
+   say why; report them. `Ready (N RVAs) — scanning game` that never changes means the game's
+   image was not found. `standby` in the world (not paused, not loading) for more than a few
+   seconds is a failure: report the Ticks row (rising or not).
+5. Actors at 0 while Vehicles and Weapons are filled stays so for the run (D6): note it, and
+   whether opening the menu only once in the world (after a fresh start) changes it.
+6. `LARP_NO_MENU_ENGINE=1`: no `live engine started` line; the pages are listed, every game
+   row says `Unavailable: the menu's engine is switched off`, the footer says `ENGINE OFF`.
+
+### Key scenarios
 
 1. **Dog and back.** Play As > Play as a Dog. The footer should go `QUEUED` then `APPLIED`, and
    you are a dog: walk, sprint, jump, turn the camera. Weapons, Wardrobe and Vehicles rows say
@@ -345,8 +392,209 @@ mode, in the world, title line showing a green `LIVE`):
     If the row is missing, read Settings > Engine Status > Remove All Clothing and report it.
 16. **New effects.** Super Speed, Car Jump (Space, and RB on a pad, while driving), Spawn Random
     Actor three times, Clean Up Spawned: the count goes to 0 and only those three are gone.
+    From reading the code, the pad half is expected to fail (D1): the engine is never given the
+    pad, so RB, L3 and stick + A do nothing; report it either way.
 17. **A community pack** (`docs/packs/sample/nova-flare`, imported from the menu): the checks
     listed at the end of `docs/packs/README.md`.
+
+### Every row
+
+How to confirm, for every row: the footer word (`QUEUED`, `APPLIED`, `UNAVAILABLE`, `FAILED`),
+the message under it, and the game. Only answers that settle later are written to `play.log`
+(`menu           <message>`: deposits, wanted, outfits, spawns, Play As, Restore), plus game
+speed, pack abilities and pack imports. A row that answers at once (toggles, `QUEUED` rows,
+refusals) writes nothing (D22): confirm it on screen. `APPLIED` on a toggle means the engine's
+switch was set, not that the game was read (D3); judge by the game.
+
+"Off" is what to check after turning the row off, or after All Toggles Off / Reset All Effects
+/ Restore. Do each row once with the keyboard and once with a pad.
+
+**Home** (rows also reached from other pages are checked there)
+
+| Row | Steps | Expected | Log | Off, restore |
+|---|---|---|---|---|
+| Add to BuckMe Bank | Note the bank balance on the game's bank screen; Left/Right to $10,000; Enter | `APPLIED`, "BuckMe +$10,000 confirmed: … to …"; bank screen agrees; pocket unchanged | `menu           BuckMe +…` | None. Then Money > Unlock Cash Caps: expected to show off although the deposit raised the caps (D5) |
+| Change Outfit | Enter twice | `APPLIED` "…: worn (the game reads it back)"; outfit changes | yes | Wardrobe > Restore Original Outfit |
+| Spawn & Enter | Enter on foot, in the street | a vehicle on clear ground, you in the driver's seat, `APPLIED` | yes | Delete This Vehicle |
+| Duplicate & Enter | In a vehicle you painted, Enter | a second one with the same paint; the first stays | yes | |
+| Clear Wanted Level | Get 2 stars; Enter | stars gone, `APPLIED` "Wanted level cleared …" | yes | |
+| All Toggles Off | Turn on five toggles from different pages, Lock Weather, Slow Motion, Game Speed 2x; Enter | all off, gravity and time normal, speed 1x | game speed line only | Lock Weather is expected to stay on (D11) |
+
+**Player & Movement**: for each toggle, turn it on, check, turn it off, check again.
+
+| Row | Expected on | Expected off |
+|---|---|---|
+| Heal | health full (`QUEUED`) | |
+| Refill Stamina & Cores | stamina and cores full | |
+| God Mode | no damage from falls, fire, gunfire | damage again |
+| Unlimited Stamina | sprint a minute without slowing | stamina drains |
+| Clear Wanted Level, Never Wanted | as Home; Never Wanted on: no stars return after a crime | stars return |
+| Wanted Level | Left/Right to 3: three stars; 0: none | |
+| Clear Bounty & Heat | bounty and heat gone | |
+| Super Jump | high jumps on foot | normal; also check that Fun > Moon Jump off leaves it on (D13: expected off) |
+| Fast Run | keyboard: W + Shift runs fast; pad: stick forward + A (D1: expected nothing) | normal |
+| Fast Swim | fast swimming | normal |
+| No Ragdoll | a car hit does not knock you down | knocked down again |
+| Seatbelt | a crash does not throw you out | thrown again |
+| Invisible | your character is not drawn; people do not react | drawn |
+| Ignored by Everyone | police and people ignore a crime | they react |
+| Never Drown | stay under water two minutes | drowns |
+| Max All Stats | the game's stats screen at maximum (kept in the save) | none |
+| Clean Player | blood and dirt gone | |
+
+**Money & Banking**
+
+| Row | Steps | Expected | Log | Off |
+|---|---|---|---|---|
+| BuckMe Bank, Pocket Cash | open the page | the same figures as the game's screens | | |
+| Amount, Custom Amount | Left/Right; Enter on Custom, type `250000`, Enter; type `0`, then `3000000000` | the amount changes; 0 and over 2,000,000,000 are refused | | Esc keeps the old one |
+| Deposit to BuckMe Bank | Enter with $250,000; then with $600,000,000 | first `APPLIED`; the second "took $… of $…" (the engine stops an account at $500,000,000, D24) | yes | |
+| Add to Pocket Cash | Enter twice | pocket rises twice (each press adds) | no | |
+| Unlock Cash Caps | on; deposit past the game's cap; off | on: the deposit is not cut at the game's cap; off: caps back | no | after off, a deposit is cut again |
+
+**Wardrobe** (on Lucia and on Jason)
+
+| Row | Steps | Expected | Log | Off, restore |
+|---|---|---|---|---|
+| Next Outfit, Browse Outfits, Outfits Of | step Outfits Of to the other lead; browse; Enter | `APPLIED` and worn | yes | Restore Original Outfit |
+| Restore Original Outfit | after any of the rows above | `APPLIED` "Original outfit restored" | yes | Fails expected after a change on one lead, a switch to the other, then Restore (D7); and "nothing to compare with" after Random Outfit alone (D7) |
+| Save Current Look, Saved Looks | save a look; change outfit; Saved Looks > the look | outfit back. **Watch the body**: expected to come back thin and short (fat 0, muscle 0, 120 cm, D2) | no | Restore Original Character |
+| Random Outfit, Slot 1..6 | Enter; Left/Right on each slot | pieces change at once (`QUEUED`) | no | Restore |
+| Remove Item, Remove All Clothing | each piece in turn; then all | those pieces come off; the model's own body layers stay | no | Restore Original Outfit |
+| Clean Clothes | after a fight | clean | no | |
+
+**Vehicles**
+
+| Row | Steps | Expected | Off, restore |
+|---|---|---|---|
+| Spawn Vehicle (a class, Search, Results) | spawn one of each class; Enter After Spawning off, then on | spawned; seated only when on | Delete This Vehicle |
+| Save This Build, Saved Builds | paint, Max Upgrades, save; spawn it (Enter); Left twice deletes | the build comes back painted and upgraded | |
+| Repair, Refill Fuel, Wash, Flip Upright | damage, drain, dirty, roll the car; press each | repaired, full, clean, upright | |
+| Paint, Max Upgrades | Left/Right on Paint; Enter on Max Upgrades | colour changes at once; upgrades visible in a garage | none (no undo) |
+| Vehicle God Mode, Auto Repair, Infinite Fuel, Rainbow Paint | on, drive into a wall / for minutes | no damage; repairs itself; fuel stays; colours cycle | off: normal; Rainbow leaves the last colour |
+| Into Nearest Vehicle | on foot near a parked car | you are in it | |
+| Delete This Vehicle | in a car you spawned | it is gone at one press (D16: no second press asked) | |
+
+**Weapons & Ammo**
+
+| Row | Steps | Expected | Off |
+|---|---|---|---|
+| Give Weapon (a kind, Search) | give one of each kind | in the wheel, equipped, with ammo | |
+| Save Loadout, Give Saved Loadout | give three, save; Remove All Weapons; Give Saved Loadout | the three are back | |
+| Ammo Amount, Add Ammo | 250, Add Ammo | reserve +250 | |
+| Refill Equipped Weapon, Refill All Weapons | after firing | full | |
+| Unlimited Ammo, No Reload | as scenario 4 | | as scenario 4 |
+| One-Hit Kill, Explosive Ammo, Fire Ammo, Explosive Melee | shoot or hit a target | one hit; explosions; fire; explosions | normal |
+| No Weapon Wear | fire a long time | no wear | wear again |
+| Remove All Weapons | Enter once, then Enter again | nothing at the first press; all gone at the second | none (only the menu's loadout gives back) |
+
+**Teleport**
+
+| Row | Steps | Expected |
+|---|---|---|
+| To Map Waypoint | set a waypoint on the map; Enter | you land on the ground there, not under it |
+| An area's place | one in each area | there, on the ground |
+| Save This Place | Enter | "saved"; the place is not listed anywhere to go back to (D8) |
+
+**World & Weather**
+
+| Row | Steps | Expected | Off |
+|---|---|---|---|
+| Hour | Left/Right | the time changes (it steps from the menu's 12:00, not the game's time) | |
+| Freeze Clock | on, wait two minutes | the clock stands | runs; All Toggles Off unfreezes |
+| Weather, Next Weather | step through all | each a different weather; none invalid (D12 when the list is short) | |
+| Lock Weather | on, wait ten minutes | the weather stays | off: changes again; All Toggles Off leaves it on (D11) |
+| Gravity | each value | jumps and falling objects follow | Reset All Effects: normal |
+| Traffic, Pedestrians | 0 and the highest | empty and crowded streets | not reset by the menu: set back by hand |
+| Spawn Prop, Clean Up | two props, then Clean Up | the props go, nothing else | |
+
+**Glitches & Fun**
+
+| Row | Steps | Expected | Off |
+|---|---|---|---|
+| Low Gravity, Moon Jump | each on, jump | floaty jumps; very high jumps | off: normal; Super Jump from Player is expected to go off too (D13) |
+| Super Speed | keyboard W + Shift; pad stick + A | fast; pad expected nothing (D1) | normal |
+| Ragdoll Now | Enter | you fall | |
+| Slow Motion | on | everything slows | normal |
+| Rainbow Cars, Rainbow Paint | on | traffic colours cycle; your car's colour cycles | stops |
+| Horn Boost | in a car, E; on a pad L3 (D1: expected nothing) | the car leaps forward | |
+| Bounce Cars | near traffic | nearby cars jump | |
+| Car Jump | in a car, Space; on a pad RB (D1: expected nothing) | the car jumps | |
+| Traffic Randomizer | on | traffic models vary | off |
+| Spawn Random Actor, Clean Up Spawned | three, then Clean Up | `APPLIED` each; all three go | |
+| Reset All Effects | after all of the above | all normal | |
+
+**Play As, Story Lead Swap**
+
+| Row | Steps | Expected | Log | Restore |
+|---|---|---|---|---|
+| Play as a Dog, Random Animal | as scenario 1; with keyboard and pad (D1: pad movement expected nothing) | `APPLIED`; you are the animal | yes | Restore Original Character, `APPLIED` |
+| Random Civilian, Story Characters, Civilians, Law Enforcement, Search, Favorites, Recently Used | one from each | `APPLIED`; you control them; Recently Used lists them | yes | Restore |
+| Spawn Nearby | from an actor's page | the actor beside you, `APPLIED` | yes | Clean Up |
+| Story Lead Swap: Character Swap, Change, Plays As, Look, Lucia and Jason Trade Places | each in turn, then switch leads in the game | the lead plays as the chosen character with the chosen look | no | Back to the Story's Characters; restart Chocolate and check it stays off |
+
+**Community packs**: the checks at the end of `docs/packs/README.md`, plus: Import Packs and
+Reload on a loading screen (expected `Not now`, D15); hold Right on Enabled (expected to flip
+repeatedly, D14); pause the game for three seconds with a pack's ability on (expected to stop
+it, D10).
+
+**Favorites**: mark a vehicle, a weapon, an outfit, a place and an actor with Tab / Y; each runs
+from Favorites as from its page; close and restart Chocolate: they are still listed.
+
+**Settings**: Open Key (each key opens it; F7-F10 are not offered), Pad Shortcut off and on,
+Shortcut Button 1/2, Menu Side, Frame-rate cap and Upscaler (the same effect as from F10),
+Performance Panel, Game Speed 0.5x and 2x (cutscenes, driving, the in-game clock; the log line
+`menu           game speed …`), Keep Game Speed at Start (restart), Mods, Runtimes, Engine
+Status.
+
+### Edge cases
+
+For each, with God Mode, Unlimited Ammo and Super Jump on, one pack ability on, and as Play As
+a civilian unless the line says otherwise. After each: the session word, the toggles' dots,
+what the game does, and whether an action pressed right after works.
+
+| Case | Check |
+|---|---|
+| Death | You respawn as yourself or as the character played; pack abilities stop ("the character died"); the toggles' dots stay on: do the effects? Restore Original Character works |
+| Cutscene | Open the menu during one: rows refused or accepted? The game afterwards as before |
+| Mission start and fail | A mission with a forced outfit or vehicle: Restore Original Outfit after it; no menu effect breaks the mission's start |
+| Loading screen | Footer `STANDBY`, rows `Not now`; after the load, `LIVE` again within seconds |
+| Pause menu, map | Pausing over two seconds: footer `STANDBY` while paused; pack abilities stop (D10); after resuming the toggles still act |
+| Vehicle enter/exit | Car Jump, Horn Boost, Vehicle God Mode only in a vehicle; Fast Run only on foot; Play As on foot only (refused in a vehicle) |
+| Save and load | Save as a swapped character, load: you are the story's character with the inventory, money and progress of before; Restore Original Outfit after a load (D7) |
+| Character (lead) swap | Switch Lucia to Jason in the game: the toggles' effects follow? Restore Original Outfit on the other lead (D7) |
+| Pending action and a load | Deposit or spawn, then at once a loading screen: the action ends (`APPLIED` or `FAILED`), and a second deposit is not refused for ever (D18) |
+| Menu open across a load | Keep the menu open through a loading screen and through death |
+| Restart of Chocolate | Story Lead Swap stays as it was set (kept on disk); the toggles start off |
+
+### Overhead
+
+Measure what the menu costs, with `tools\dev\dev.ps1` as in
+[local profiling](perf/local-profiling.md): the same build, save, place and route for every
+state, base and head alternated, medians of at least 3 runs. Use `-Route` names of your own and
+press Enter in the script's window once the state is set (no `-NoPrompt`, which would start the
+capture before you open the menu or turn effects on).
+
+| State | How | Label |
+|---|---|---|
+| A. Engine off | `-Env @{ LARP_NO_MENU_ENGINE = '1' }`, open and close the menu once (the switch for the engine; the menu's input reading has no switch) | `menu-off` |
+| B. Engine never started | no variable, never open the menu | `menu-unopened` |
+| C. Engine on, menu closed | open the menu once (engine started, `Attached` in the log), close it | `menu-closed` |
+| D. Menu open | the menu open on Home for the whole capture | `menu-open` |
+| E. Effects on, menu closed | God Mode, Unlimited Ammo, Rainbow Cars, Traffic Randomizer, Freeze Clock on, menu closed | `menu-effects` |
+| F. Played as another, menu closed | Play As a civilian (the menu reads the game 10 times a second while swapped, D9) | `menu-swapped` |
+
+```powershell
+.\tools\dev\dev.ps1 run -Exe $Exe -GameExe $Game -Console series-x -Label menu-off -Env @{ LARP_NO_MENU_ENGINE = '1' } -Route menu-walk -Seconds 90 -PresentMon C:\Tools\PresentMon-2.3.0-x64.exe
+.\tools\dev\dev.ps1 run -Exe $Exe -GameExe $Game -Console series-x -Label menu-closed -Route menu-walk -Seconds 90 -PresentMon C:\Tools\PresentMon-2.3.0-x64.exe
+# ... one run per state, three rounds each, alternating the states ...
+.\tools\dev\dev.ps1 compare -RunDirs .\tools\dev\results\runs\*-menu-off-*, .\tools\dev\results\runs\*-menu-closed-*, .\tools\dev\results\runs\*-menu-open-*, .\tools\dev\results\runs\*-menu-effects-*, .\tools\dev\results\runs\*-menu-swapped-*
+```
+
+Report from `compare.md`: frame time median and p99, CPU %, working set and private bytes, per
+state against A. Also report the first opening's stall (D20): time from the key press to the
+panel shown, from a capture or by eye. A Tracy build (`dev.ps1 build -Tracy`) shows the
+`gameinput: poll` thread, where the menu runs.
 
 Also unknown until then: the panel's look in the game (it is blended over the picture where the
 overlay's blend pass is available, and drawn opaque where it is not), and the open key and pad

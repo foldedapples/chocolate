@@ -59,8 +59,8 @@ param(
     [string]$Action = 'Status',
     [string[]]$Components = @(),
     [string[]]$Optional = @(),
-    [string]$Destination = $PSScriptRoot,
-    [string]$Manifest = (Join-Path $PSScriptRoot 'runtimes.json'),
+    [string]$Destination = '',
+    [string]$Manifest = '',
     [ValidateSet('', 'nvidia', 'amd', 'intel')]
     [string]$Gpu = '',
     [switch]$AllowUnsupported,
@@ -68,6 +68,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty in an advanced script's
+# parameter defaults, so the folder defaults are given here.
+if (-not $Destination) { $Destination = $PSScriptRoot }
+if (-not $Manifest) { $Manifest = Join-Path $PSScriptRoot 'runtimes.json' }
 $ProgressPreference = 'SilentlyContinue'
 # Windows PowerShell 5.1 has no $IsWindows: it only runs on Windows.
 $onWindows = if ($null -eq (Get-Variable IsWindows -ErrorAction SilentlyContinue)) { $true } else { $IsWindows }

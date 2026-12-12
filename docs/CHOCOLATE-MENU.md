@@ -1,26 +1,29 @@
 # Chocolate Menu
 
 Chocolate Menu is the trainer built into Chocolate for **single-player story mode**: a narrow,
-square, see-through cocoa panel in the upper right of the screen. It is closed until you open
+dark, see-through panel with rounded corners in the upper right of the screen. It is closed until you open
 it. There is nothing to install beside Chocolate: no trainer DLL, no cheat file, no addresses to
 find.
 
-From the top: a short flat header (**CHOCOLATE MENU** and a small chocolate bar) over a thin
-amber rule; the page's name, with the buttons of the device in hand at its right; one list of
-single-line rows, the label at the left and its value, on/off dot or submenu chevron (`>`, only
-on rows that open a page) in one column at the right, with one full-width cyan bar and dark text
-on the selected row; one line of help or the last action's result; and a slim footer:
-`OFFLINE • STORY MODE`, the last action's state, and the selection's count (`03/17`).
+From the top: a header (a chocolate bar on a tile, **CHOCOLATE** and `STORY MODE / TRAINER`);
+the path to the page (`MAIN MENU > WARDROBE > BODY & PHYSIQUE`); one list of single-line rows,
+the label at the left (rows of the main menu that open a section have the section's icon on a
+small tile) and at the right its value, an on/off switch or a chevron (`>`, only on rows that
+open a page), with a rounded amber-brown band on the selected row; one line of help or the last
+action's result; the buttons of the device in hand as key caps (`ENTER Select`, `A Select`,
+`✕ Select`); and a slim footer: `OFFLINE • STORY MODE`, the last action's state, and the
+selection's count (`03/17`).
 
-At 1920 x 1080 the panel is 425 pixels wide, 15 from the side and 115 from the top, and a row is
-24 pixels high. A page shows up to 18 rows at once; a longer one moves a row at a time, keeping
+At 1920 x 1080 the panel is 440 pixels wide, 15 from the side and 115 from the top, and a row is
+30 pixels high. At 1440p and 4K it keeps the same share of the screen's height; on an ultrawide
+screen it is the size it is at 16:9 of the same height. A page shows up to 18 rows at once; a longer one moves a row at a time, keeping
 the selected row (and two rows past it) in view. The panel never changes size for a result or a
 help text: text that does not fit its line is cut with `…`.
 
 **Your own header:** save a PNG as `chocolate-menu-banner.png` beside `settings.ini` (the
 `data\7952987A\` folder; `%LOCALAPPDATA%\chocolate\data\7952987A\` when started from
 AmericasLauncher) and start the game. It takes the header's place and is stretched to it, so draw
-it at the header's shape: 425 x 62 pixels, or a multiple (850 x 124). 8 bits a channel (what image editors write), not
+it at the header's shape: 440 x 74 pixels, or a multiple (880 x 148). 8 bits a channel (what image editors write), not
 interlaced; transparency is kept. The log says if it could not be read, and Chocolate's header
 is shown instead.
 

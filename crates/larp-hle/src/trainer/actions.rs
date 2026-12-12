@@ -11,6 +11,8 @@
 //! in the world, and the game's main tick running (it stands still while
 //! the game loads or is paused).
 
+use std::time::{Duration, Instant};
+
 use m0_trainer_engine::MainThreadCmd as Cmd;
 
 /// Where the game is, for an action.
@@ -137,14 +139,33 @@ pub(super) trait Game {
 /// How an action stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mark {
-    /// Sent; the game's answer is awaited.
+    /// Sent; the game's answer is awaited: it becomes `Confirmed` or
+    /// `Failed` (or `Unavailable`) once read back.
     Working,
-    /// The game's state says it happened.
+    /// The game's state was read back and says it happened (or, for the
+    /// menu's own files and lists, they were written).
     Confirmed,
+    /// Sent (an engine switch set, with its command if it has one, or the
+    /// menu's game speed changed), and nothing is read back from the game
+    /// for it: its effect is unverified.
+    Sent,
     /// Sent, and the game's state does not say it happened.
     Failed,
     /// Not sent: it cannot be done now, or here.
     Unavailable,
+}
+
+impl Mark {
+    /// The footer's word for it, and the log's.
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Mark::Working => "QUEUED",
+            Mark::Confirmed => "APPLIED",
+            Mark::Sent => "SENT",
+            Mark::Failed => "FAILED",
+            Mark::Unavailable => "UNAVAILABLE",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -176,6 +197,10 @@ impl Custom {
 const SETTLE: u64 = 2;
 /// Ticks after which an effect not seen is given up on.
 const GIVE_UP: u64 = 900;
+/// How long, by the menu's clock, an action is waited for: the game's
+/// ticks stand still while it is paused or loading, so they alone never
+/// give up on it.
+const TIMEOUT: Duration = Duration::from_secs(60);
 /// The most a deposit can be.
 pub(super) const MOST_DEPOSIT: i64 = 2_000_000_000;
 
@@ -204,10 +229,40 @@ enum Pending {
     Actor { name: String, actors: u64, since: u64 },
 }
 
+impl Pending {
+    /// The action, by name, for the log.
+    fn what(&self) -> String {
+        match self {
+            Pending::Deposit { .. } => "Add to BuckMe Bank".into(),
+            Pending::Wanted { .. } => "Clear Wanted Level".into(),
+            Pending::Outfit { name, .. }
+            | Pending::Model { name, .. }
+            | Pending::Actor { name, .. } => name.clone(),
+            Pending::Restore { .. } => "Restore Original Outfit".into(),
+            Pending::Spawn { name, copy, .. } => {
+                if *copy {
+                    format!("Copy of {name}")
+                } else {
+                    name.clone()
+                }
+            }
+            Pending::Unswap { .. } => "Restore Original Character".into(),
+        }
+    }
+}
+
+/// An action awaiting the game's answer, and when the menu first looked
+/// for it (by the clock the menu polls with).
+#[derive(Debug, Clone, PartialEq)]
+struct Waiting {
+    p: Pending,
+    seen: Option<Instant>,
+}
+
 /// The actions under way and what the menu knows of the session.
 #[derive(Debug, Default)]
 pub(super) struct Actions {
-    pending: Vec<Pending>,
+    pending: Vec<Waiting>,
     /// The outfit worn before this menu first changed it.
     original_outfit: Option<u32>,
     /// What this menu did to vehicles, by vehicle.
@@ -243,7 +298,11 @@ impl Actions {
     }
 
     fn busy(&self, with: impl Fn(&Pending) -> bool) -> bool {
-        self.pending.iter().any(with)
+        self.pending.iter().any(|w| with(&w.p))
+    }
+
+    fn wait(&mut self, p: Pending) {
+        self.pending.push(Waiting { p, seen: None });
     }
 
     /// Whether anything awaits the game's answer.
@@ -272,7 +331,11 @@ impl Actions {
                 return Err(outcome(Mark::Working, "A deposit is still being confirmed."));
             }
             Self::sent(g, Cmd::RefreshCashBalances)?;
-            self.pending.push(Pending::Deposit { amount, before: None, since: f.ticks });
+            self.wait(Pending::Deposit {
+                amount,
+                before: None,
+                since: f.ticks,
+            });
             Ok(())
         }) {
             return o;
@@ -294,7 +357,10 @@ impl Actions {
         if let Err(o) = Self::sent(g, Cmd::ClearWantedIfActive).and_then(|()| Self::sent(g, Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })) {
             return o;
         }
-        self.pending.push(Pending::Wanted { was: f.wanted, since: f.ticks });
+        self.wait(Pending::Wanted {
+            was: f.wanted,
+            since: f.ticks,
+        });
         outcome(Mark::Working, "Clearing the wanted level...")
     }
 
@@ -315,8 +381,13 @@ impl Actions {
             return o;
         }
         // The newest choice is the one confirmed.
-        self.pending.retain(|p| !matches!(p, Pending::Outfit { .. } | Pending::Restore { .. }));
-        self.pending.push(Pending::Outfit { handle, name: name.to_owned(), since: f.ticks });
+        self.pending
+            .retain(|w| !matches!(w.p, Pending::Outfit { .. } | Pending::Restore { .. }));
+        self.wait(Pending::Outfit {
+            handle,
+            name: name.to_owned(),
+            since: f.ticks,
+        });
         outcome(Mark::Working, format!("{name}: putting it on..."))
     }
 
@@ -329,8 +400,13 @@ impl Actions {
         if let Err(o) = Self::sent(g, Cmd::RestoreDefaultOutfit).and_then(|()| Self::sent(g, Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })) {
             return o;
         }
-        self.pending.retain(|p| !matches!(p, Pending::Outfit { .. } | Pending::Restore { .. }));
-        self.pending.push(Pending::Restore { to: self.original_outfit, was: f.outfit, since: f.ticks });
+        self.pending
+            .retain(|w| !matches!(w.p, Pending::Outfit { .. } | Pending::Restore { .. }));
+        self.wait(Pending::Restore {
+            to: self.original_outfit,
+            was: f.outfit,
+            since: f.ticks,
+        });
         outcome(Mark::Working, "Restoring the original outfit...")
     }
 
@@ -368,7 +444,12 @@ impl Actions {
         if let Err(o) = Self::sent(g, cmd) {
             return o;
         }
-        self.pending.push(Pending::Model { hash64, name: name.to_owned(), was: f.model, since: f.ticks });
+        self.wait(Pending::Model {
+            hash64,
+            name: name.to_owned(),
+            was: f.model,
+            since: f.ticks,
+        });
         outcome(Mark::Working, format!("{name}: loading the model..."))
     }
 
@@ -389,7 +470,10 @@ impl Actions {
         if let Err(o) = Self::sent(g, Cmd::RestoreOriginalPlayerSkin) {
             return o;
         }
-        self.pending.push(Pending::Unswap { to: f.original, since: f.ticks });
+        self.wait(Pending::Unswap {
+            to: f.original,
+            since: f.ticks,
+        });
         outcome(Mark::Working, "Restoring the original character...")
     }
 
@@ -409,7 +493,11 @@ impl Actions {
         if let Err(o) = Self::sent(g, Cmd::SpawnPedEx { hash64, role: 0, weapon_hash32: 0, invincible: false, add_to_spooner: true }) {
             return o;
         }
-        self.pending.push(Pending::Actor { name: name.to_owned(), actors: f.actors, since: f.ticks });
+        self.wait(Pending::Actor {
+            name: name.to_owned(),
+            actors: f.actors,
+            since: f.ticks,
+        });
         outcome(Mark::Working, format!("{name}: spawning nearby..."))
     }
 
@@ -448,7 +536,15 @@ impl Actions {
         if let Err(o) = Self::sent(g, cmd) {
             return o;
         }
-        self.pending.push(Pending::Spawn { name: name.to_owned(), spawns: f.spawns, enter, seating: None, custom, copy, since: f.ticks });
+        self.wait(Pending::Spawn {
+            name: name.to_owned(),
+            spawns: f.spawns,
+            enter,
+            seating: None,
+            custom,
+            copy,
+            since: f.ticks,
+        });
         outcome(Mark::Working, format!("{name}: spawning..."))
     }
 
@@ -495,8 +591,13 @@ impl Actions {
         }
     }
 
-    /// Looks at the game for the actions under way; what was settled.
-    pub(super) fn poll(&mut self, g: &mut (impl Game + ?Sized)) -> Vec<Outcome> {
+    /// Looks at the game for the actions under way; what was settled, each
+    /// with the action's name. `now` is the menu's clock.
+    pub(super) fn poll(
+        &mut self,
+        g: &mut (impl Game + ?Sized),
+        now: Instant,
+    ) -> Vec<(String, Outcome)> {
         if self.pending.is_empty() && !self.swapped {
             return Vec::new();
         }
@@ -506,13 +607,37 @@ impl Actions {
         // death, a cutscene, a mission's start): that is said, once.
         if self.swapped && f.session == Session::Ready && f.model != 0 && !f.playing_as_another() && !self.busy(|p| matches!(p, Pending::Model { .. } | Pending::Unswap { .. })) {
             self.swapped = false;
-            done.push(outcome(Mark::Unavailable, "The game put the original character back (a death, cutscene or mission does)."));
+            done.push((
+                "Play As".to_owned(),
+                outcome(
+                    Mark::Unavailable,
+                    "The game put the original character back (a death, cutscene or mission does).",
+                ),
+            ));
         }
+        // The engine detached or was switched off: the session the actions
+        // were sent in is over, and nothing of it can be read back.
+        let ended = match f.session {
+            Session::Off | Session::NotStarted(_) | Session::Searching(_) => f.session.why_not(),
+            Session::Ready | Session::Loading => None,
+        };
         let mut keep = Vec::new();
-        for mut p in std::mem::take(&mut self.pending) {
-            match self.step(g, &f, &mut p) {
-                Some(o) => done.push(o),
-                None => keep.push(p),
+        for mut w in std::mem::take(&mut self.pending) {
+            let what = w.p.what();
+            if let Some(why) = &ended {
+                done.push((what.clone(), outcome(Mark::Unavailable, format!("{what}: not confirmed, the session ended before the game answered. {why}"))));
+                continue;
+            }
+            let seen = *w.seen.get_or_insert(now);
+            match self.step(g, &f, &mut w.p) {
+                Some(o) => done.push((what, o)),
+                // The ticks stand still while the game is paused or loads:
+                // the clock gives up on it, and frees its guard.
+                None if now.saturating_duration_since(seen) >= TIMEOUT => done.push((
+                    what.clone(),
+                    outcome(Mark::Failed, format!("{what}: timed out, no answer from the game in {} s (paused or loading); not confirmed.", TIMEOUT.as_secs())),
+                )),
+                None => keep.push(w),
             }
         }
         self.pending = keep;
@@ -772,12 +897,19 @@ pub(super) mod tests {
         }
     }
 
+    /// One fixed point of the menu's clock: the tests' time moves only
+    /// when a test moves it.
+    pub(in super::super) fn at() -> Instant {
+        static AT: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        *AT.get_or_init(Instant::now)
+    }
+
     /// Runs the game until the actions under way are settled.
     fn settle(a: &mut Actions, g: &mut Fake) -> Vec<Outcome> {
         let mut out = Vec::new();
         for _ in 0..(3 * GIVE_UP) {
             g.tick();
-            out.extend(a.poll(g));
+            out.extend(a.poll(g, at()).into_iter().map(|(_, o)| o));
             if !a.working() {
                 break;
             }
@@ -999,10 +1131,17 @@ pub(super) mod tests {
         // The game itself puts the story's character back (a death).
         g.facts.model = LUCIA;
         g.facts.animal = false;
-        let said = a.poll(&mut g);
+        let said = a.poll(&mut g, at());
         assert_eq!(said.len(), 1);
-        assert!(said[0].text.starts_with("The game put the original character back"), "{}", said[0].text);
-        assert!(a.poll(&mut g).is_empty(), "said once");
+        assert!(
+            said[0]
+                .1
+                .text
+                .starts_with("The game put the original character back"),
+            "{}",
+            said[0].1.text
+        );
+        assert!(a.poll(&mut g, at()).is_empty(), "said once");
     }
 
     #[test]
@@ -1025,6 +1164,58 @@ pub(super) mod tests {
         assert_eq!(said[0].mark, Mark::Confirmed, "{}", said[0].text);
         assert!(matches!(g.sent[g.sent.len() - 2..], [Cmd::SetVehicleCustomRgb([1, 2, 3]), Cmd::MaxUpgradeVehicle]));
         assert_eq!(a.custom(g.facts.vehicle), Custom { paint: Some([1, 2, 3]), maxed: true });
+    }
+
+    #[test]
+    fn an_action_the_game_never_answers_times_out_by_the_clock() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        assert_eq!(a.deposit(&mut g, 100_000).mark, Mark::Working);
+        // The game's tick stands still (paused): no tick ever passes.
+        let t0 = at();
+        assert!(a.poll(&mut g, t0).is_empty());
+        assert!(
+            a.poll(&mut g, t0 + TIMEOUT - Duration::from_millis(1))
+                .is_empty()
+        );
+        assert_eq!(
+            a.deposit(&mut g, 5).text,
+            "A deposit is still being confirmed."
+        );
+        let said = a.poll(&mut g, t0 + TIMEOUT);
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].0, "Add to BuckMe Bank");
+        assert_eq!(said[0].1.mark, Mark::Failed);
+        assert!(said[0].1.text.contains("timed out"), "{}", said[0].1.text);
+        assert!(!a.working());
+        // Its guard is gone: the next deposit is sent.
+        assert_eq!(a.deposit(&mut g, 5).text, "BuckMe: depositing $5...");
+    }
+
+    #[test]
+    fn a_session_that_ends_clears_what_waits() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        a.deposit(&mut g, 100_000);
+        a.spawn(&mut g, "Coupe", 0xC0, true);
+        assert!(a.working());
+        g.facts.session = Session::Searching("the game build changed".into());
+        let said = a.poll(&mut g, at());
+        assert_eq!(
+            said.iter()
+                .map(|(what, _)| what.as_str())
+                .collect::<Vec<_>>(),
+            ["Add to BuckMe Bank", "Coupe"]
+        );
+        for (_, o) in &said {
+            assert_eq!(o.mark, Mark::Unavailable, "{}", o.text);
+            assert!(o.text.contains("session ended"), "{}", o.text);
+        }
+        assert!(!a.working());
+        // Nothing more is said of them when the game is back.
+        g.facts.session = Session::Ready;
+        for _ in 0..10 {
+            g.tick();
+            assert!(a.poll(&mut g, at()).is_empty());
+        }
     }
 
     #[test]

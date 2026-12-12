@@ -186,6 +186,18 @@ pub(super) struct Menu {
     power_facts: Option<(Instant, super::actions::Facts)>,
     /// The game: the engine's, or a test's.
     world: Box<dyn World + Send>,
+    /// The outcome logged last, and how many have been.
+    logged: Option<Logged>,
+    logs: u64,
+}
+
+/// One outcome as it is logged (`play.log`): the action, the footer's
+/// word for what came of it, and the menu's line saying why.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Logged {
+    pub action: String,
+    pub outcome: Mark,
+    pub reason: String,
 }
 
 impl Default for Menu {
@@ -214,6 +226,8 @@ impl Default for Menu {
             polled: None,
             power_facts: None,
             world: Box::new(engine::Real),
+            logged: None,
+            logs: 0,
         }
     }
 }
@@ -231,9 +245,32 @@ impl Menu {
         self.places.last_mut().expect("pushed")
     }
 
-    fn say(&mut self, mark: Mark, text: impl Into<String>) {
+    fn say(&mut self, action: &str, mark: Mark, text: impl Into<String>) {
         let text = text.into();
-        self.note = (!text.is_empty()).then_some(Outcome { mark, text });
+        if text.is_empty() {
+            self.note = None;
+        } else {
+            self.tell(action, Outcome { mark, text });
+        }
+    }
+
+    /// Shows what `action` came to, and logs it: once for each outcome,
+    /// whatever it is.
+    fn tell(&mut self, action: &str, o: Outcome) {
+        let logged = Logged {
+            action: action.to_owned(),
+            outcome: o.mark,
+            reason: o.text.clone(),
+        };
+        println!(
+            "menu           {} {}: {}",
+            logged.outcome.word(),
+            logged.action,
+            logged.reason
+        );
+        self.logs += 1;
+        self.logged = Some(logged);
+        self.note = Some(o);
     }
 }
 
@@ -329,7 +366,7 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
     let mut changed = false;
     if s.menu.actions.watching() && s.menu.polled.is_none_or(|at| now.duration_since(at) >= POLL) {
         s.menu.polled = Some(now);
-        changed = answers(s);
+        changed = answers(s, now);
     }
     if toggled && s.menu.open {
         close(s);
@@ -404,8 +441,14 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
         let mine = s.menu.local.packs.powers.keys();
         let held: Vec<u8> = keys.iter().copied().filter(|k| mine.contains(k) && !taken.keys.contains(k)).collect();
         if let Some(text) = s.menu.local.packs.powers.step(&held, buttons, &facts, now, s.menu.world.as_mut()) {
-            println!("menu           {text}");
-            s.menu.note = Some(Outcome { mark: Mark::Confirmed, text });
+            // An ability sets engine flags: nothing is read back.
+            s.menu.tell(
+                "Pack ability",
+                Outcome {
+                    mark: Mark::Sent,
+                    text,
+                },
+            );
         }
         taken.keys.extend(mine);
     }
@@ -427,12 +470,11 @@ pub(super) fn packs_found(s: &State) -> (usize, usize) {
 
 /// The game's answers to the actions under way, taken; true if there
 /// was one.
-fn answers(s: &mut State) -> bool {
-    let done = s.menu.actions.poll(s.menu.world.as_mut());
+fn answers(s: &mut State, now: Instant) -> bool {
+    let done = s.menu.actions.poll(s.menu.world.as_mut(), now);
     let any = !done.is_empty();
-    if let Some(last) = done.into_iter().last() {
-        println!("menu           {}", last.text);
-        s.menu.note = Some(last);
+    for (action, o) in done {
+        s.menu.tell(&action, o);
     }
     any
 }
@@ -628,7 +670,7 @@ fn act_on(s: &mut State, act: u32) {
         if act & CONFIRM != 0 {
             s.menu.edit = None;
             let done = engine::typed(edit.field, &edit.text, &mut engine::Ctx { g: s.menu.world.as_mut(), l: &mut s.menu.local, p: &mut s.prefs, a: &mut s.menu.actions });
-            took(s, done);
+            took(s, &row.label, done);
         } else if act & BACK != 0 {
             s.menu.edit = None;
         }
@@ -662,10 +704,14 @@ fn act_on(s: &mut State, act: u32) {
         match &row.fav {
             Some(fav) => {
                 let said = engine::favorite(fav, &mut s.prefs);
-                s.menu.say(Mark::Confirmed, said);
+                s.menu.say(&row.label, Mark::Confirmed, said);
                 keep(s);
             }
-            None => s.menu.say(Mark::Unavailable, "Favorites are vehicles, weapons, places and outfits."),
+            None => s.menu.say(
+                &row.label,
+                Mark::Unavailable,
+                "Favorites are vehicles, weapons, places and outfits.",
+            ),
         }
         return;
     }
@@ -684,16 +730,16 @@ fn step(i: usize, by: i32, n: usize) -> usize {
 }
 
 /// What a press on a page over the game came to, taken in.
-fn took(s: &mut State, done: engine::Done) {
+fn took(s: &mut State, action: &str, done: engine::Done) {
     match done {
         engine::Done::Quiet => {}
-        engine::Done::Said(o) => s.menu.note = Some(o),
+        engine::Done::Said(o) => s.menu.tell(action, o),
         engine::Done::Open(p) => s.menu.stack.push(Page::Live(p)),
         engine::Done::Type(field, text) => s.menu.edit = Some(Edit { field, text }),
         engine::Done::AllOff(o) => {
             super::all_off();
             s.prefs.speed = 1.0;
-            s.menu.note = Some(o);
+            s.menu.tell(action, o);
         }
     }
 }
@@ -707,15 +753,23 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
             s.menu.stack.push(Page::Runtimes);
         }
         Id::Go(p) if confirm => s.menu.stack.push(*p),
-        Id::Runtime(id) if confirm => s.menu.say(Mark::Working, super::rtpage::installer(Some(id))),
-        Id::RuntimesAll if confirm => s.menu.say(Mark::Working, super::rtpage::installer(None)),
+        Id::Runtime(id) if confirm => s.menu.say(
+            &row.label,
+            Mark::Working,
+            super::rtpage::installer(Some(id)),
+        ),
+        Id::RuntimesAll if confirm => {
+            s.menu
+                .say(&row.label, Mark::Working, super::rtpage::installer(None))
+        }
         Id::RuntimesRefresh if confirm => {
             super::rtpage::refresh();
-            s.menu.say(Mark::Working, "Checking the files again.");
+            s.menu
+                .say(&row.label, Mark::Working, "Checking the files again.");
         }
         Id::Live(page, index, key) => {
             let done = engine::run(*page, *index, *key, dir, confirm, &mut engine::Ctx { g: s.menu.world.as_mut(), l: &mut s.menu.local, p: &mut s.prefs, a: &mut s.menu.actions });
-            took(s, done);
+            took(s, &row.label, done);
         }
         Id::Speed => {
             let now = super::speed();
@@ -723,7 +777,17 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
             let to = (at as i32 + by).clamp(0, SPEEDS.len() as i32 - 1) as usize;
             super::set_speed(SPEEDS[to]);
             s.prefs.speed = SPEEDS[to];
-            s.menu.say(Mark::Confirmed, format!("Game speed {}x.", prefs::format_speed(SPEEDS[to])));
+            // The title's clock is scaled; what the game makes of it is
+            // not read back.
+            s.menu.say(
+                &row.label,
+                Mark::Sent,
+                format!(
+                    "Game speed {}x: {}.",
+                    prefs::format_speed(SPEEDS[to]),
+                    engine::UNVERIFIED
+                ),
+            );
         }
         Id::OpenKey => s.prefs.key = step(s.prefs.key, by, KEYS.len()),
         Id::Shortcut => s.prefs.shortcut = !s.prefs.shortcut,
@@ -742,7 +806,7 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
         Id::KeepSpeed => s.prefs.keep_speed = !s.prefs.keep_speed,
         Id::Layer(key) => {
             let said = crate::settings::step_option(key, by).unwrap_or_else(|| "Not there in this run.".into());
-            s.menu.say(Mark::Working, said);
+            s.menu.say(&row.label, Mark::Working, said);
         }
         Id::Perf => larp_gpu::overlay::perf::toggle(),
         _ => {}
@@ -833,16 +897,7 @@ fn panel(s: &mut State) -> side::Menu {
     // The footer's word: what became of the action last pressed, or what
     // the session waits on.
     let status = match (&s.menu.note, &s.menu.edit, &f.session) {
-        (Some(note), None, _) => Some((
-            match note.mark {
-                Mark::Working => "QUEUED",
-                Mark::Confirmed => "APPLIED",
-                Mark::Unavailable => "UNAVAILABLE",
-                Mark::Failed => "FAILED",
-            }
-            .to_owned(),
-            mark_colour(note.mark),
-        )),
+        (Some(note), None, _) => Some((note.mark.word().to_owned(), mark_colour(note.mark))),
         (_, _, Session::Ready) => None,
         (_, _, other) => Some((other.word().to_uppercase(), AMBER)),
     };
@@ -865,7 +920,7 @@ fn mark_colour(mark: Mark) -> [u8; 3] {
         Mark::Confirmed => ON,
         Mark::Failed => OFF,
         Mark::Unavailable => AMBER,
-        Mark::Working => GOLD,
+        Mark::Working | Mark::Sent => GOLD,
     }
 }
 
@@ -1052,7 +1107,7 @@ mod tests {
     fn settle(s: &mut State, game: &Shared) {
         for _ in 0..4000 {
             game.stage().game.tick();
-            answers(s);
+            answers(s, super::super::actions::tests::at());
             if !s.menu.actions.working() {
                 break;
             }
@@ -1167,10 +1222,28 @@ mod tests {
         // Add to BuckMe Bank: Enter on the first row.
         press(&mut s, CONFIRM);
         assert_eq!(note(&s), (Mark::Working, "BuckMe: depositing $100,000..."));
+        assert_eq!(
+            s.menu
+                .logged
+                .as_ref()
+                .map(|l| (l.action.as_str(), l.outcome)),
+            Some(("Add to BuckMe Bank", Mark::Working))
+        );
         settle(&mut s, &game);
         assert_eq!(note(&s), (Mark::Confirmed, "BuckMe +$100,000 confirmed: $1,000 to $101,000; pocket cash unchanged."));
+        // The balance read back is what makes it APPLIED, and it is logged so.
+        assert_eq!(
+            s.menu.logged,
+            Some(Logged {
+                action: "Add to BuckMe Bank".into(),
+                outcome: Mark::Confirmed,
+                reason: "BuckMe +$100,000 confirmed: $1,000 to $101,000; pocket cash unchanged."
+                    .into()
+            })
+        );
         let t = texts(&panel(&mut s));
         assert!(t.iter().any(|r| r.starts_with("BuckMe +$100,000 confirmed")), "{t:?}");
+        assert!(t.last().unwrap().contains("|APPLIED|"), "{t:?}");
         // Change Outfit.
         press(&mut s, DOWN);
         assert!(s.menu.note.is_none(), "moving on clears what was said");
@@ -1613,16 +1686,40 @@ mod tests {
         s.menu.open = true;
         s.menu.stack = vec![Page::Live(Live::Player)];
         s.menu.place(Page::Live(Live::Player)).1 = 2;
+        let logs = s.menu.logs;
         press(&mut s, CONFIRM);
-        assert_eq!(note(&s), (Mark::Confirmed, "God Mode on."));
+        // An engine flag set is not the game's state read back.
+        assert_ne!(note(&s).0, Mark::Confirmed);
+        assert_eq!(note(&s), (Mark::Sent, "God Mode on: sent, unverified."));
         let t = texts(&panel(&mut s));
         assert!(t.contains(&format!("God Mode|{DOT}")));
+        assert!(t.last().unwrap().contains("|SENT|"), "{t:?}");
+        // Logged once, by its fields.
+        assert_eq!(s.menu.logs, logs + 1);
+        assert_eq!(
+            s.menu.logged,
+            Some(Logged {
+                action: "God Mode".into(),
+                outcome: Mark::Sent,
+                reason: "God Mode on: sent, unverified.".into()
+            })
+        );
         s.menu.stack.clear();
         s.menu.place(Page::Main).1 = 15;
         let t = texts(&panel(&mut s));
         assert!(t.contains(&"All Toggles Off|1 on".to_owned()), "{t:?}");
         press(&mut s, CONFIRM);
-        assert_eq!(note(&s), (Mark::Confirmed, "1 toggle turned off."));
+        assert_eq!(
+            note(&s),
+            (Mark::Sent, "1 toggle turned off: sent, unverified.")
+        );
+        assert_eq!(
+            s.menu
+                .logged
+                .as_ref()
+                .map(|l| (l.action.as_str(), l.outcome)),
+            Some(("All Toggles Off", Mark::Sent))
+        );
         assert!(game.stage().flags.is_empty());
     }
 

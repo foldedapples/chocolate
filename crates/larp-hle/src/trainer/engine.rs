@@ -1998,7 +1998,6 @@ fn human_only(page: Live, run: &Run) -> bool {
     matches!(
         page,
         Live::Wardrobe
-            | Live::Consumables
             | Live::Outfits
             | Live::Looks
             | Live::Weapons
@@ -2015,6 +2014,7 @@ fn human_only(page: Live, run: &Run) -> bool {
         run,
         Run::OutfitStep
             | Run::Outfit(_)
+            | Run::Item(_)
             | Run::RestoreOutfit
             | Run::SpawnChosen
             | Run::Spawn(_)
@@ -3014,7 +3014,7 @@ pub(super) mod tests {
         ));
         assert_eq!(
             b.settle().last().map(|o| o.text.clone()),
-            Some("Zombix: +10 (the game's inventory took it).".into())
+            Some("Zombix: given (10 asked); the game's inventory took it. How many you hold is not read.".into())
         );
         b.press(Live::Consumables, "Adrenaline", 0);
         assert!(matches!(
@@ -3030,6 +3030,11 @@ pub(super) mod tests {
         assert_eq!(
             said_mark(b.press(Live::Consumables, "Zombix", 0)).0,
             Mark::Unavailable
+        );
+        // Heal and Refill are for any character: an animal too.
+        assert_eq!(
+            said_mark(b.press(Live::Consumables, "Heal", 0)).0,
+            Mark::Working
         );
         b.stage.game.facts.animal = false;
         b.stage.game.facts.session = Session::Loading;

@@ -1056,7 +1056,9 @@ impl Actions {
                 if f.items_given > *given && f.last_item == *item {
                     return Some(outcome(
                         Mark::Confirmed,
-                        format!("{name}: +{quantity} (the game's inventory took it)."),
+                        format!(
+                            "{name}: given ({quantity} asked); the game's inventory took it. How many you hold is not read."
+                        ),
                     ));
                 }
                 late(*since).then(|| {
@@ -1758,7 +1760,7 @@ pub(super) mod tests {
             done,
             [outcome(
                 Mark::Confirmed,
-                "Zombix: +5 (the game's inventory took it)."
+                "Zombix: given (5 asked); the game's inventory took it. How many you hold is not read."
             )]
         );
         // Refused by the inventory: failed, not confirmed by another item's count.

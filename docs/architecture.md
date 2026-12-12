@@ -1,6 +1,6 @@
 # Contributor architecture
 
-This is a source-tree map for contributors to the compatibility layer. For installation and user-facing options, see [the documentation hub](../README.md#documentation-hub). Start with [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) before changing code or opening a PR.
+This is a source-tree map for contributors to the compatibility layer. For installation and user-facing options, see [the documentation hub](../README.md#documentation). Start with [CONTRIBUTING.md](../CONTRIBUTING.md) and [AGENTS.md](../AGENTS.md) before changing code or opening a PR.
 
 ## Workspace map
 
@@ -8,7 +8,7 @@ The root [Cargo.toml](../Cargo.toml) defines a Rust workspace containing `apps/*
 
 | Component | Responsibility |
 | --- | --- |
-| [`apps/larp`](../apps/larp/src/main.rs) | Command-line front end: dispatch, inspection, translation, runtime startup and diagnostic reports. |
+| [`apps/chocolate`](../apps/chocolate/src/main.rs) | Command-line front end: dispatch, inspection, translation, runtime startup and diagnostic reports. |
 | [`larp-core`](../crates/larp-core/src/lib.rs) | Shared configuration, filesystem policy, logging, localization and switches. |
 | [`larp-pe`](../crates/larp-pe/src/lib.rs) | Read-only PE32+ analysis in [`image.rs`](../crates/larp-pe/src/image.rs) and COFF import-library analysis in [`implib.rs`](../crates/larp-pe/src/implib.rs); not the place for executable patching. |
 | [`larp-loader`](../crates/larp-loader/src/lib.rs) | Image preparation, native module loading, import resolution and TLS/thread lifecycle. |

@@ -15,3 +15,6 @@ launcher-patch/*.patch -text
 *.ps1 text eol=crlf
 packaging/windows/**/*.ini text eol=crlf
 packaging/windows/*.txt text eol=crlf
+
+# Windows batch files: cmd.exe needs CRLF, like *.cmd.
+*.bat text eol=crlf

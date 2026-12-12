@@ -118,8 +118,8 @@ cargo build --release -p chocolate   # target\release\chocolate.exe
 .\target\release\chocolate.exe run "C:\path\to\game_scarlett_master.exe" --execute --console series-s
 ```
 
-A source build finds its replacement shaders on its own; DLSS, FSR and the D3D12 runtime come
-from a FULL zip or `runtimes.cmd`. Details: [docs/BUILD-AND-LAUNCH.md](docs/BUILD-AND-LAUNCH.md#running-a-source-build-in-place).
+A source build finds its replacement shaders on its own; the D3D12 runtime comes with a FULL
+zip, and DLSS, FSR and Streamline from `runtimes.cmd` (or `runtimes.ps1 -Destination target\release`). Details: [docs/BUILD-AND-LAUNCH.md](docs/BUILD-AND-LAUNCH.md#running-a-source-build-in-place).
 Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
 
 ## Credits & licence

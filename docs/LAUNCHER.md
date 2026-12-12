@@ -60,8 +60,13 @@ Notes:
   from the slot's `cargo` line (rustup then uses each repo's `rust-toolchain.toml`).
 - The exe is detected from the build output: `larp.exe`, `darner.exe` and `chocolate.exe` are
   all found without a launcher change.
-- The launcher installs the Agility SDK `D3D12\` folder beside any runner whose exe has the
-  `D3D12SDKVersion` export. All four runners have it.
+- A Custom Runner's build output may have no runtime folders: with AmericasLauncher 3.0.5 a
+  Chocolate Custom Runner's `target\release\` had no `D3D12\`, `dlss\`, `fsr\` or `streamline\`,
+  so it ran on Windows' own D3D12 runtime with no upscaler or frame generation whatever F10 said
+  (`play.log`: `dlss  not used: neither DLSS, FSR nor DittoSR is there`). Install them beside
+  the runner's exe once (they stay through later builds):
+  `powershell -ExecutionPolicy Bypass -File <source folder>\packaging\windows\bin\runtimes.ps1 -Action All -Destination <source folder>\target\release`,
+  then check with `chocolate.exe runtimes --load`. See [RUNTIMES.md](RUNTIMES.md).
 - Each Custom Runner gets its own source folder (`<root>\sources\custom`, `custom2`,
   `custom3`).
 - Runtime folders:

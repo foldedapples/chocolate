@@ -49,7 +49,7 @@ number) gets a new function in `switch.rs` beside `on`, not a local parser.
 - Build base and head, and run both on the same machine.
 - Alternate the runs (base, head, base, head, ...) at least three times each
   to cancel machine drift; compare medians, and report the spread.
-- `larp translate` needs the title's own shader files, given as an explicit
+- `chocolate translate` needs the title's own shader files, given as an explicit
   path. Contributors without the game can't produce these numbers; say so.
 - Report which programs' emitted DXIL changed (count and the largest byte
   deltas), and translation failures gained or lost. For a shader PR that's

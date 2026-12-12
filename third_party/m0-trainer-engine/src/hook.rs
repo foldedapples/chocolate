@@ -9748,7 +9748,7 @@ fn resolve_model_id_any(base: u64, rvas: &RvaTable, hash64: u64) -> u32 {
 
 /// Drops a newly spawned `CVehicle*` cleanly right in front of the player (unfrozen; skips the
 /// harsh downward velocity slam when `warp_inside == true` so driver-seat warp never glitches!).
-fn drop_vehicle_in_front_of_player(base: u64, rvas: &RvaTable, veh: u64, warp_inside: bool) {
+fn drop_vehicle_in_front_of_player(base: u64, rvas: &RvaTable, veh: u64, _warp_inside: bool) {
     if veh < 0x10000 {
         return;
     }
@@ -9761,9 +9761,17 @@ fn drop_vehicle_in_front_of_player(base: u64, rvas: &RvaTable, veh: u64, warp_in
         let rlen = right[0].hypot(right[1]).max(0.001);
         let rx = right[0] / rlen;
         let ry = right[1] / rlen;
-        // Place 5.8m right in front of player at ground-drop height (+0.55m above ped feet)
-        // instead of the engine cheat's +2.0m floating sky offset!
-        let drop_pos = [pos[0] + fx * 5.8, pos[1] + fy * 5.8, pos[2] + 0.55];
+        // Chocolate: 5.8 m in front of the player, its lowest point on the ground found there,
+        // not at the ped's origin + 0.55 m. The ped's origin is its pelvis (~1.0 m above the
+        // feet), so that put a car ~0.8 m in the air on flat ground (it fell and bounced), and
+        // into the road where the ground ahead was higher.
+        let (x, y) = (pos[0] + fx * 5.8, pos[1] + fy * 5.8);
+        let ground = probe_ground_z_raycast(base, rvas, veh, x, y, Some(pos[2]), None);
+        let drop_pos = [
+            x,
+            y,
+            vehicle_drop_z(ground, vehicle_model_min_z(veh), pos[2]),
+        ];
         let _ = teleport_entity_native(
             base,
             rvas,
@@ -9778,11 +9786,31 @@ fn drop_vehicle_in_front_of_player(base: u64, rvas: &RvaTable, veh: u64, warp_in
             unsafe { std::mem::transmute((base + rvas.fn_phys_unfreeze) as usize) };
         unfreeze(veh);
     }
-    if warp_inside {
-        set_entity_velocity_native(base, rvas, veh, [0.0, 0.0, 0.0]);
-    } else {
-        // Gentle downward settle impulse ensures immediate ground contact with zero hovering.
-        set_entity_velocity_native(base, rvas, veh, [0.0, 0.0, -1.5]);
+    // Chocolate: at rest. It is set down on the ground found below it (or drops a few cm), so
+    // the downward push it was given (-1.5 m/s) only made it land harder and bounce.
+    set_entity_velocity_native(base, rvas, veh, [0.0, 0.0, 0.0]);
+}
+
+/// How far the vehicle's lowest point lies below its origin, from its model's bounding box
+/// (`CBaseModelInfo`: min at `+0x30`, as `trainer.rs` reads props'); `None` when unread.
+fn vehicle_model_min_z(veh: u64) -> Option<f32> {
+    let mi = trainer::safe_read::<u64>((veh + 0x20) as usize).filter(|&mi| mi > 0x10000)?;
+    trainer::safe_read::<[f32; 4]>((mi + 0x30) as usize).map(|bmin| bmin[2])
+}
+
+/// The height to set a spawned vehicle's origin at: its lowest point `DROP_GAP` above the
+/// `ground` found under it. A box bottom that is not plausible for a vehicle, or no ground,
+/// falls back to the engine's own vehicle clearance (`apply_teleport_safe`: 0.85 m) over the
+/// ground, or over the ped's feet (its origin is its pelvis, ~1.0 m up) when none was found.
+fn vehicle_drop_z(ground: Option<f32>, model_min_z: Option<f32>, ped_z: f32) -> f32 {
+    const DROP_GAP: f32 = 0.05;
+    const CLEARANCE: f32 = 0.85;
+    let lift = model_min_z
+        .filter(|z| z.is_finite() && (-4.0..=-0.1).contains(z))
+        .map_or(CLEARANCE, |z| -z + DROP_GAP);
+    match ground.filter(|g| g.is_finite()) {
+        Some(g) => g + lift,
+        None => ped_z - 1.0 + lift,
     }
 }
 
@@ -44672,6 +44700,36 @@ fn step_goofy_systems(base: u64, rvas: &RvaTable, tick: u64, loops_ex: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chocolate: a spawned vehicle is set down with its lowest point just above the ground
+    /// found under it, whatever its size; it was set at the ped's pelvis + 0.55 m and bounced.
+    #[test]
+    fn a_spawned_vehicle_is_set_down_on_the_ground_found_under_it() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        // A car whose lowest point is 0.62 m below its origin, on ground 10 m up: 10.67.
+        assert!(close(vehicle_drop_z(Some(10.0), Some(-0.62), 11.0), 10.67));
+        // A truck and a bike on the same ground sit at their own heights.
+        assert!(close(vehicle_drop_z(Some(10.0), Some(-1.3), 11.0), 11.35));
+        assert!(close(vehicle_drop_z(Some(10.0), Some(-0.45), 11.0), 10.50));
+        // Ground lower and higher than the player (slopes, curbs) is followed.
+        assert!(close(vehicle_drop_z(Some(8.2), Some(-0.62), 11.0), 8.87));
+        assert!(close(vehicle_drop_z(Some(12.4), Some(-0.62), 11.0), 13.07));
+        // The old placement for the same car on flat ground was 0.88 m higher.
+        assert!(11.0 + 0.55 - vehicle_drop_z(Some(10.0), Some(-0.62), 11.0) > 0.8);
+        // A box bottom that is not a vehicle's, or unread: the engine's 0.85 m clearance.
+        for bad in [None, Some(0.0), Some(0.3), Some(-9.0), Some(f32::NAN)] {
+            assert!(
+                close(vehicle_drop_z(Some(10.0), bad, 11.0), 10.85),
+                "{bad:?}"
+            );
+        }
+        // No ground found: from the player's feet (pelvis 1.0 m above them).
+        assert!(close(vehicle_drop_z(None, Some(-0.62), 11.0), 10.67));
+        assert!(close(
+            vehicle_drop_z(Some(f32::INFINITY), Some(-0.62), 11.0),
+            10.67
+        ));
+    }
 
     static ORIG_HITS: AtomicU32 = AtomicU32::new(0);
     static CB_HITS: AtomicU32 = AtomicU32::new(0);

@@ -38,7 +38,7 @@ Using **AmericasLauncher** instead: [docs/LAUNCHER.md](docs/LAUNCHER.md).
 
 | In the game | |
 |---|---|
-| `F11`, or `View` + `RS` on a pad | Chocolate Menu |
+| `F11`, or `Menu` + `Y` on a pad (`Options` + `Triangle` on a DualSense) | Chocolate Menu |
 | `F10` | Settings, language and controls |
 | `F9` | Performance panel (frame rate, 1% low, card memory) |
 | `F7` | First-person view |

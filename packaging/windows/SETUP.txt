@@ -61,8 +61,8 @@ until that finishes, and later starts reuse them from cache\.
 
 Chocolate Menu (in-game trainer, story mode only)
 --------------------------------------------------
-Off until you open it: F11, or on a pad View + RS pressed together
-(Create + R3 on a DualSense; Settings changes the two buttons).
+Off until you open it: F11, or on a pad Menu + Y pressed together
+(Options + Triangle on a DualSense; Settings changes the two buttons).
 Up/Down move (hold to scroll), Left/Right change a value, Enter or A
 selects, Esc or B goes back (and closes it from the first page), Tab or Y
 marks a favorite. While it is open the game gets no keyboard or pad input.

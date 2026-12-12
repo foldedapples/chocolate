@@ -1385,9 +1385,9 @@ mod tests {
 
     #[test]
     fn the_pad_shortcut_opens_once_and_the_game_never_sees_its_two_buttons() {
-        use prefs::pad::{A, RS, VIEW};
+        use prefs::pad::{A, MENU, Y};
         let ms = Duration::from_millis;
-        for (one, other) in [(VIEW, RS), (RS, VIEW)] {
+        for (one, other) in [(MENU, Y), (Y, MENU)] {
             let (mut s, _game) = test_state();
             let t = Instant::now();
             // Driving: throttle held, the left stick over.
@@ -1416,18 +1416,25 @@ mod tests {
 
     #[test]
     fn one_shortcut_button_alone_is_the_games_and_the_shortcut_can_be_off() {
-        use prefs::pad::{RS, VIEW};
+        use prefs::pad::{MENU, Y};
         let ms = Duration::from_millis;
         let (mut s, _game) = test_state();
         let t = Instant::now();
-        assert_eq!(pad_poll(&mut s, Pad::of(RS), t).0, Pad::default());
-        assert_eq!(pad_poll(&mut s, Pad::of(RS), t + pads::WINDOW).0, Pad::of(RS));
-        assert_eq!(pad_poll(&mut s, Pad::of(RS | VIEW), t + ms(400)).0, Pad::of(RS | VIEW), "too far apart: the game's");
+        assert_eq!(pad_poll(&mut s, Pad::of(Y), t).0, Pad::default());
+        assert_eq!(pad_poll(&mut s, Pad::of(Y), t + pads::WINDOW).0, Pad::of(Y));
+        assert_eq!(
+            pad_poll(&mut s, Pad::of(Y | MENU), t + ms(400)).0,
+            Pad::of(Y | MENU),
+            "too far apart: the game's"
+        );
         assert!(!s.menu.open);
         pad_poll(&mut s, Pad::default(), t + ms(500));
         // Off: both at once are the game's, and F11 still opens.
         s.prefs.shortcut = false;
-        assert_eq!(pad_poll(&mut s, Pad::of(RS | VIEW), t + ms(600)).0, Pad::of(RS | VIEW));
+        assert_eq!(
+            pad_poll(&mut s, Pad::of(Y | MENU), t + ms(600)).0,
+            Pad::of(Y | MENU)
+        );
         assert!(!s.menu.open);
         let mut none = [None; PADS];
         let taken = poll(&mut s, &[0x7A], &mut none, Prompts::Keyboard, t + ms(700));
@@ -1437,11 +1444,11 @@ mod tests {
 
     #[test]
     fn open_the_menu_has_the_whole_pad_and_closed_it_gives_back_what_is_let_go() {
-        use prefs::pad::{A, B, DOWN, RS, VIEW, X};
+        use prefs::pad::{A, B, DOWN, MENU, X, Y};
         let ms = Duration::from_millis;
         let (mut s, _game) = test_state();
         let t = Instant::now();
-        pad_poll(&mut s, Pad::of(VIEW | RS), t);
+        pad_poll(&mut s, Pad::of(MENU | Y), t);
         pad_poll(&mut s, Pad::default(), t + ms(100));
         assert!(s.menu.open);
         // Everything on the pad: the game reads a connected pad at rest,
@@ -1472,7 +1479,7 @@ mod tests {
 
     #[test]
     fn the_engine_reads_the_pad_with_the_menu_closed_and_at_rest_while_open() {
-        use prefs::pad::{A, RB, RS, VIEW};
+        use prefs::pad::{A, MENU, RB, Y};
         let ms = Duration::from_millis;
         let (mut s, game) = test_state();
         let t = Instant::now();
@@ -1496,7 +1503,7 @@ mod tests {
         assert_eq!(game.stage().pad, Some(both));
         pad_poll(&mut s, Pad::default(), t + ms(16));
         // Open: RB is the menu's (next page); the engine reads a pad at rest.
-        pad_poll(&mut s, Pad::of(VIEW | RS), t + ms(100));
+        pad_poll(&mut s, Pad::of(MENU | Y), t + ms(100));
         assert!(s.menu.open);
         assert_eq!(game.stage().pad, Some(Pad::default()));
         pad_poll(&mut s, Pad::default(), t + ms(200));
@@ -1505,7 +1512,7 @@ mod tests {
         assert_eq!(game.stage().pad, Some(Pad::default()));
         // Closed with RB still held: kept from the engine until let go.
         pad_poll(&mut s, Pad::default(), t + ms(400));
-        pad_poll(&mut s, Pad::of(VIEW | RS | RB), t + ms(500));
+        pad_poll(&mut s, Pad::of(MENU | Y | RB), t + ms(500));
         assert!(!s.menu.open);
         assert_eq!(game.stage().pad, Some(Pad::default()));
         pad_poll(&mut s, Pad::of(RB), t + ms(600));
@@ -1519,20 +1526,20 @@ mod tests {
 
     #[test]
     fn keys_held_at_the_close_wait_and_a_pad_listed_twice_presses_once() {
-        use prefs::pad::{DOWN, RS, VIEW};
+        use prefs::pad::{DOWN, MENU, Y};
         let ms = Duration::from_millis;
         let (mut s, _game) = test_state();
         let t = Instant::now();
         // The same pad in two slots, the copy a poll late: one opening.
-        let mut two = [Some(Pad::of(VIEW | RS)), Some(Pad::default()), None, None];
+        let mut two = [Some(Pad::of(MENU | Y)), Some(Pad::default()), None, None];
         poll(&mut s, &[], &mut two, Prompts::PlayStation, t);
         assert!(s.menu.open);
-        let mut two = [Some(Pad::of(VIEW | RS)), Some(Pad::of(VIEW | RS)), None, None];
+        let mut two = [Some(Pad::of(MENU | Y)), Some(Pad::of(MENU | Y)), None, None];
         poll(&mut s, &[], &mut two, Prompts::PlayStation, t + ms(8));
         assert!(s.menu.open, "the copy does not close it");
         assert_eq!(two, [Some(Pad::default()), Some(Pad::default()), None, None]);
         // The first let go, the copy late by more than a poll.
-        let mut two = [Some(Pad::default()), Some(Pad::of(VIEW | RS)), None, None];
+        let mut two = [Some(Pad::default()), Some(Pad::of(MENU | Y)), None, None];
         poll(&mut s, &[], &mut two, Prompts::PlayStation, t + ms(120));
         let mut two = [Some(Pad::default()); 2].into_iter().chain([None, None]).collect::<Vec<_>>().try_into().unwrap();
         poll(&mut s, &[], &mut two, Prompts::PlayStation, t + ms(128));

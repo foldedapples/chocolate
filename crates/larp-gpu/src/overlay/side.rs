@@ -113,7 +113,7 @@ const DIM: [u8; 3] = [108, 96, 88];
 const ON_AMBER: [u8; 3] = [30, 20, 14];
 /// Grounds, with how solid each is over the game.
 const GROUND: [u8; 4] = [24, 19, 17, 228];
-const BAND: [u8; 4] = [74, 48, 30, 250];
+const BAND: [u8; 4] = [74, 48, 30, 255];
 const TILE: [u8; 4] = [46, 37, 33, 255];
 const KEYCAP: [u8; 4] = [50, 41, 36, 255];
 const LINE: [u8; 4] = [64, 52, 45, 255];

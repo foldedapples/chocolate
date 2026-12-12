@@ -40,6 +40,8 @@ pub(super) enum Live {
     /// The first page: the one-press actions and the pages.
     Home,
     Player,
+    /// Health, and items the game's inventory takes (Zombix, Adrenaline...).
+    Consumables,
     Money,
     Wardrobe,
     /// The outfits of the character (or of whom the Wardrobe says).
@@ -86,13 +88,24 @@ pub(super) enum Live {
 
 impl Live {
     /// The pages the first page lists, in its order.
-    pub(super) const PAGES: [Live; 9] =
-        [Live::Player, Live::Money, Live::Wardrobe, Live::Vehicle, Live::Weapons, Live::Teleport, Live::World, Live::Fun, Live::Favorites];
+    pub(super) const PAGES: [Live; 10] = [
+        Live::Player,
+        Live::Consumables,
+        Live::Money,
+        Live::Wardrobe,
+        Live::Vehicle,
+        Live::Weapons,
+        Live::Teleport,
+        Live::World,
+        Live::Fun,
+        Live::Favorites,
+    ];
 
     pub(super) fn title(self) -> &'static str {
         match self {
             Live::Home => "Chocolate Menu",
             Live::Player => "Player & Movement",
+            Live::Consumables => "Health & Consumables",
             Live::Money => "Money & Banking",
             Live::Wardrobe => "Wardrobe",
             Live::Outfits => "Outfits",
@@ -128,6 +141,9 @@ impl Live {
     fn about(self) -> &'static str {
         match self {
             Live::Player => "Health, stamina, god mode, Never Wanted, super jump and run.",
+            Live::Consumables => {
+                "Heal, refill stamina and cores, and give medical items and food (Adrenaline, Zombix...)."
+            }
             Live::Money => "The BuckMe bank balance and pocket cash, deposits of any amount.",
             Live::Wardrobe => "Outfits worn at once, saved looks, Restore Original.",
             Live::Vehicle => "Spawn, duplicate, repair, paint, parts, upgrades, fuel.",
@@ -192,6 +208,8 @@ pub(super) struct Local {
     /// The wardrobe piece "Remove Item" takes off.
     piece: usize,
     ammo: usize,
+    /// Of [`GIVE`]: how many of an item one press gives.
+    give: usize,
     /// The weapons given from this menu in this run, the latest last.
     given: Vec<Fav>,
     /// The row asked to be pressed again before it acts.
@@ -226,6 +244,7 @@ impl Default for Local {
             weapon_search: String::new(),
             piece: 0,
             ammo: 2,
+            give: 1,
             given: Vec::new(),
             armed: None,
             moon: false,
@@ -354,6 +373,20 @@ impl Actor {
     }
 }
 
+/// An inventory item the game lists (`names.json`'s `items`).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Item {
+    pub name: String,
+    pub desc: String,
+    pub category: String,
+    pub hash: u32,
+}
+
+/// The groups of items the Health & Consumables page gives, in its order.
+const ITEM_GROUPS: [&str; 2] = ["Medical & Buffs", "Food & Snacks"];
+/// How many of an item one press gives.
+const GIVE: [u32; 4] = [1, 5, 10, 25];
+
 /// A weapon the game lists.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Weapon {
@@ -381,6 +414,8 @@ pub(super) trait World: Game {
     /// The character and animal models the running game has.
     fn actors(&self) -> Vec<Actor>;
     fn weapons(&self) -> Vec<Weapon>;
+    /// The inventory items of [`ITEM_GROUPS`].
+    fn items(&self) -> Vec<Item>;
     /// Outfits: handle, name, and whose ("F", "M", "U").
     fn outfits(&self) -> Vec<(u32, String, String)>;
     /// A setting of the engine's that a pack's ability tunes.
@@ -480,6 +515,10 @@ enum Run {
     GiveLoadout,
     AmmoAmount,
     AddAmmo,
+    /// How many of an item one press gives.
+    GiveAmount,
+    /// Gives the inventory item (its hash).
+    Item(u32),
     /// A command sent at the second press.
     Twice(Cmd),
     RemovePiece,
@@ -714,6 +753,8 @@ impl Game for Real {
             eng::enqueue(Cmd::RefreshCashBalances);
         }
         let d = hook::live_diag_snapshot();
+        // What the game's inventory has taken from the engine (Health & Consumables).
+        let given = hook::wave8_status();
         static WANTED: OnceLock<u64> = OnceLock::new();
         let wanted_at = *WANTED.get_or_init(|| offset("wanted_level_off"));
         let wanted = (d.wanted_comp > 0x10000 && wanted_at != 0)
@@ -748,6 +789,9 @@ impl Game for Real {
             actors: hook::ped_spawn_success_count(),
             props: hook::prop_spawn_success_count(),
             dead: s.health.is_some_and(|(hp, _)| hp <= 0.5),
+            health: s.health,
+            items_given: given.inv_items_given,
+            last_item: given.inv_last_item_hash,
         }
     }
 
@@ -837,6 +881,20 @@ impl World for Real {
                 };
                 let name = [&p.display_name, &p.name, &p.model_name].into_iter().find(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| format!("{:016X}", p.hash64));
                 Actor { name, model: p.model_name, kind, hash64: p.hash64 }
+            })
+            .collect()
+    }
+
+    fn items(&self) -> Vec<Item> {
+        ITEM_GROUPS
+            .iter()
+            .flat_map(|g| eng::names::inventory_items_by_category(g))
+            .filter(|it| it.item_hash != 0)
+            .map(|it| Item {
+                name: it.name,
+                desc: it.desc,
+                category: it.category,
+                hash: it.item_hash,
             })
             .collect()
     }
@@ -1123,6 +1181,66 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             button("Max All Stats", "Every player stat at its highest.", Cmd::MaxAllPlayerStats),
             button("Clean Player", "Blood, dirt and damage marks removed.", Cmd::CleanPedDamage),
         ],
+        Live::Consumables => {
+            let health = match f.health {
+                Some((hp, most)) if ready && most > 0.0 => {
+                    format!("{:.0} / {:.0}", hp.max(0.0), most)
+                }
+                _ => "-".to_owned(),
+            };
+            let mut out = vec![
+                entry(
+                    "Health",
+                    "Your health and its most, as the game gives them now.",
+                    Shown::Info(health),
+                    Run::Nothing,
+                ),
+                button(
+                    "Heal",
+                    "Full health, and your vehicle repaired.",
+                    Cmd::ReplenishAndRepair,
+                ),
+                button(
+                    "Refill Stamina & Cores",
+                    "Health, stamina, the survival and special cores and the focus bar, full.",
+                    Cmd::ReplenishAllCores,
+                ),
+                entry(
+                    "Amount",
+                    "How many of an item one press gives; Left and Right on an item change it too.",
+                    Shown::Choice(GIVE[l.give].to_string()),
+                    Run::GiveAmount,
+                ),
+            ];
+            let items = g.items();
+            if items.is_empty() {
+                out.push(waiting("No items listed yet"));
+            }
+            for group in ITEM_GROUPS {
+                for it in items
+                    .iter()
+                    .filter(|it| it.category.eq_ignore_ascii_case(group))
+                {
+                    let about = if it.desc.is_empty() {
+                        group.to_owned()
+                    } else {
+                        format!("{}. {group}.", it.desc.trim_end_matches('.'))
+                    };
+                    let mut e = entry(
+                        it.name.clone(),
+                        format!(
+                            "{about} Enter gives {}; the game's inventory confirms it.",
+                            GIVE[l.give]
+                        ),
+                        Shown::Button,
+                        Run::Item(it.hash),
+                    );
+                    e.key = u64::from(it.hash);
+                    out.push(e);
+                }
+            }
+            out
+        }
         Live::Money => {
             let read = |n: i64| if ready { dollars(n) } else { "-".into() };
             vec![
@@ -1861,7 +1979,17 @@ pub(super) fn run(page: Live, index: usize, key: u64, dir: i32, confirm: bool, c
 
 /// Whether a row's run acts on the game (not a page opened or text typed).
 fn confirm_or_step(run: &Run) -> bool {
-    !matches!(run, Run::Nothing | Run::Open(_) | Run::Type(_) | Run::AllOff | Run::EnterAfter | Run::AmmoAmount | Run::DepositAmount)
+    !matches!(
+        run,
+        Run::Nothing
+            | Run::Open(_)
+            | Run::Type(_)
+            | Run::AllOff
+            | Run::EnterAfter
+            | Run::AmmoAmount
+            | Run::GiveAmount
+            | Run::DepositAmount
+    )
 }
 
 /// Whether `run` on `page` is for a person: weapons, clothes and vehicles
@@ -1886,6 +2014,7 @@ fn human_only(page: Live, run: &Run) -> bool {
         run,
         Run::OutfitStep
             | Run::Outfit(_)
+            | Run::Item(_)
             | Run::RestoreOutfit
             | Run::SpawnChosen
             | Run::Spawn(_)
@@ -1996,6 +2125,11 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             cx.l.ammo = step(cx.l.ammo, by, AMMO.len());
             return Done::Quiet;
         }
+        Run::GiveAmount => {
+            cx.l.give = step(cx.l.give, by, GIVE.len());
+            return Done::Quiet;
+        }
+        Run::Item(_) if dir != 0 => return do_run(label, Run::GiveAmount, f, by, dir, false, cx),
         Run::AddAmmo if dir != 0 => return do_run(label, Run::AmmoAmount, f, by, dir, false, cx),
         Run::RemovePiece if dir != 0 => {
             cx.l.piece = step(cx.l.piece, dir, PIECES.len());
@@ -2125,6 +2259,10 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
         Run::ClearWanted if confirm => {
             cx.l.wanted = 0;
             Done::Said(cx.a.clear_wanted(cx.g))
+        }
+        Run::Item(hash) if confirm => {
+            let quantity = GIVE[cx.l.give];
+            Done::Said(cx.a.give_item(cx.g, hash, quantity, label))
         }
         Run::MaxUpgrades if confirm => {
             if f.vehicle == 0 {
@@ -2605,6 +2743,7 @@ pub(super) mod tests {
         pub outfits: Vec<(u32, String, String)>,
         pub actors: Vec<Actor>,
         pub weapons: Vec<Weapon>,
+        pub items: Vec<Item>,
         /// The pad the menu gave the engine last; none before the first.
         pub pad: Option<Pad>,
     }
@@ -2635,6 +2774,25 @@ pub(super) mod tests {
                 weapons: {
                     let w = |name: &str, model: &str, class: &str, hash32, ammo_item| Weapon { name: name.into(), model: model.into(), class: class.into(), hash32, award: hash32 + 1, ammo_award: hash32 + 2, ammo_item };
                     vec![w("Pistol", "w_pi_pistol", "Handguns", 0x51, 0xA51), w("Carbine", "w_ar_carbine", "Rifles", 0x52, 0xA52), w("Bat", "w_me_bat", "Melee", 0x53, 0)]
+                },
+                items: {
+                    use super::super::actions::tests::{ADRENALINE, ZOMBIX};
+                    let i = |name: &str, desc: &str, category: &str, hash| Item {
+                        name: name.into(),
+                        desc: desc.into(),
+                        category: category.into(),
+                        hash,
+                    };
+                    vec![
+                        i("Zombix", "", "Food & Snacks", ZOMBIX),
+                        i(
+                            "Adrenaline",
+                            "Overpowers Health, Stamina, and Focus temporarily.",
+                            "Medical & Buffs",
+                            ADRENALINE,
+                        ),
+                        i("Duffel Bag", "", "Tools", 0x7),
+                    ]
                 },
                 pad: None,
             }
@@ -2677,6 +2835,10 @@ pub(super) mod tests {
 
         fn weapons(&self) -> Vec<Weapon> {
             self.weapons.clone()
+        }
+
+        fn items(&self) -> Vec<Item> {
+            self.items.clone()
         }
 
         fn tune(&mut self, tune: Tune) {
@@ -2807,6 +2969,86 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn health_and_consumables_gives_items_by_the_amount_chosen() {
+        use super::super::actions::tests::{ADRENALINE, ZOMBIX};
+        let mut b = Bench::new();
+        b.stage.game.facts.health = Some((150.0, 200.0));
+        // Health read back; medical items before food; other groups left out.
+        assert_eq!(
+            b.row(Live::Consumables, "Health").show,
+            Shown::Info("150 / 200".into())
+        );
+        assert_eq!(
+            b.labels(Live::Consumables),
+            [
+                "Health",
+                "Heal",
+                "Refill Stamina & Cores",
+                "Amount",
+                "Adrenaline",
+                "Zombix"
+            ]
+        );
+        // Right on an item, or on Amount: how many a press gives (1, 5, 10, 25).
+        assert_eq!(
+            b.row(Live::Consumables, "Amount").show,
+            Shown::Choice("5".into())
+        );
+        b.press(Live::Consumables, "Zombix", 1);
+        assert_eq!(
+            b.row(Live::Consumables, "Amount").show,
+            Shown::Choice("10".into())
+        );
+        assert!(b.stage.game.sent.is_empty(), "choosing gives nothing");
+        // Enter gives that many, confirmed by the inventory taking it.
+        assert_eq!(
+            said_mark(b.press(Live::Consumables, "Zombix", 0)).0,
+            Mark::Working
+        );
+        assert!(matches!(
+            b.stage.game.sent[..],
+            [Cmd::GiveInventoryItem {
+                item_hash32: ZOMBIX,
+                quantity: 10
+            }]
+        ));
+        assert_eq!(
+            b.settle().last().map(|o| o.text.clone()),
+            Some("Zombix: given (10 asked); the game's inventory took it. How many you hold is not read.".into())
+        );
+        b.press(Live::Consumables, "Adrenaline", 0);
+        assert!(matches!(
+            b.stage.game.sent[1..],
+            [Cmd::GiveInventoryItem {
+                item_hash32: ADRENALINE,
+                quantity: 10
+            }]
+        ));
+        b.settle();
+        // Not as an animal, and nothing before the world.
+        b.stage.game.facts.animal = true;
+        assert_eq!(
+            said_mark(b.press(Live::Consumables, "Zombix", 0)).0,
+            Mark::Unavailable
+        );
+        // Heal and Refill are for any character: an animal too.
+        assert_eq!(
+            said_mark(b.press(Live::Consumables, "Heal", 0)).0,
+            Mark::Working
+        );
+        b.stage.game.facts.animal = false;
+        b.stage.game.facts.session = Session::Loading;
+        assert_eq!(
+            b.row(Live::Consumables, "Health").show,
+            Shown::Info("-".into())
+        );
+        assert_eq!(
+            said_mark(b.press(Live::Consumables, "Adrenaline", 0)).0,
+            Mark::Unavailable
+        );
+    }
+
+    #[test]
     fn customize_reads_the_parts_and_left_and_right_fit_them() {
         use super::super::actions::tests::{HOOD, TYRES, in_a_car};
         let mut b = Bench::new();
@@ -2906,6 +3148,7 @@ pub(super) mod tests {
                 "Duplicate & Enter",
                 "Clear Wanted Level",
                 "Player & Movement",
+                "Health & Consumables",
                 "Money & Banking",
                 "Wardrobe",
                 "Vehicles",

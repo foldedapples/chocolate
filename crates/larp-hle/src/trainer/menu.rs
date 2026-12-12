@@ -1053,6 +1053,10 @@ mod tests {
             self.stage().weapons()
         }
 
+        fn items(&self) -> Vec<super::super::engine::Item> {
+            self.stage().items()
+        }
+
         fn tune(&mut self, tune: super::super::packs::Tune) {
             self.stage().tune(tune);
         }
@@ -1134,7 +1138,7 @@ mod tests {
         assert_eq!(p.banner, None, "the menu's own flat header, unless the player gave a picture");
         assert_eq!(t[1], format!("Home"));
         assert_eq!(
-            t[2..19],
+            t[2..20],
             [
                 "Add to BuckMe Bank|+$100,000",
                 "Change Outfit|Casual",
@@ -1143,6 +1147,7 @@ mod tests {
                 "Duplicate & Enter|on foot",
                 "Clear Wanted Level|-",
                 &format!("Player & Movement|{OPENS}"),
+                &format!("Health & Consumables|{OPENS}"),
                 &format!("Money & Banking|{OPENS}"),
                 &format!("Wardrobe|{OPENS}"),
                 &format!("Vehicles|{OPENS}"),
@@ -1155,13 +1160,13 @@ mod tests {
                 &format!("Settings|{OPENS}"),
             ]
         );
-        assert_eq!((p.selected, p.rows.len()), (0, 17));
+        assert_eq!((p.selected, p.rows.len()), (0, 18));
         // A chevron only on rows that open a page; no dots here.
         let opens: Vec<&str> = p.rows.iter().filter(|r| r.mark == side::Mark::Chevron).map(|r| r.label.as_str()).collect();
-        assert_eq!(opens.len(), 11, "{opens:?}");
+        assert_eq!(opens.len(), 12, "{opens:?}");
         assert!(p.rows.iter().all(|r| r.mark != side::Mark::Chevron || !["Add to BuckMe Bank", "Change Outfit", "Spawn & Enter", "Duplicate & Enter", "Clear Wanted Level", "All Toggles Off"].contains(&r.label.as_str())));
         assert_eq!(p.hints, "Enter Select  Esc Back  PgUp/Dn Page");
-        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|01/17"));
+        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|01/18"));
         let f = s.menu.world.facts();
         assert!(items(&s, &f).len() <= VISIBLE, "the first page is shown whole");
         // On every page there is: at most VISIBLE rows, the cursor among them.
@@ -1317,7 +1322,11 @@ mod tests {
         s.menu.open = true;
         let t = texts(&panel(&mut s));
         assert_eq!(t[1], "Home");
-        assert_eq!(t.last().unwrap(), &format!("{FOOTER}|STANDBY|01/17"), "the footer says what the session waits on");
+        assert_eq!(
+            t.last().unwrap(),
+            &format!("{FOOTER}|STANDBY|01/18"),
+            "the footer says what the session waits on"
+        );
         // Every action of the first page (the third row opens a page).
         for row in [0, 1, 3, 4, 5] {
             s.menu.place(Page::Main).1 = row;
@@ -1344,7 +1353,7 @@ mod tests {
         let (mut s, _game) = test_state();
         s.menu.open = true;
         press(&mut s, UP);
-        assert_eq!(s.menu.place(Page::Main).1, 16, "wrapped to the last");
+        assert_eq!(s.menu.place(Page::Main).1, 17, "wrapped to the last");
         press(&mut s, CONFIRM);
         assert_eq!(s.menu.page(), Page::Settings);
         press(&mut s, RIGHT);
@@ -1712,7 +1721,7 @@ mod tests {
             })
         );
         s.menu.stack.clear();
-        s.menu.place(Page::Main).1 = 15;
+        s.menu.place(Page::Main).1 = 16;
         let t = texts(&panel(&mut s));
         assert!(t.contains(&"All Toggles Off|1 on".to_owned()), "{t:?}");
         press(&mut s, CONFIRM);

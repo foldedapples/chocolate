@@ -123,6 +123,12 @@ pub(super) struct Facts {
     pub props: u64,
     /// The character has no health left.
     pub dead: bool,
+    /// The character's health and its most, as the game gives them.
+    pub health: Option<(f32, f32)>,
+    /// How many items the game's inventory has taken from the engine (each
+    /// a transaction it issued), and the last one's item.
+    pub items_given: u32,
+    pub last_item: u32,
 }
 
 /// A vehicle's parts as the game read them last (the engine's scan of
@@ -301,6 +307,15 @@ enum Pending {
         again: bool,
         since: u64,
     },
+    /// `quantity` of the inventory item `item` is being given; `given`: the
+    /// engine's count of items the inventory took, before.
+    Item {
+        item: u32,
+        quantity: u32,
+        name: String,
+        given: u32,
+        since: u64,
+    },
 }
 
 impl Pending {
@@ -312,7 +327,8 @@ impl Pending {
             Pending::Outfit { name, .. }
             | Pending::Model { name, .. }
             | Pending::Actor { name, .. }
-            | Pending::Part { name, .. } => name.clone(),
+            | Pending::Part { name, .. }
+            | Pending::Item { name, .. } => name.clone(),
             Pending::Restore { .. } => "Restore Original Outfit".into(),
             Pending::Spawn { name, copy, .. } => {
                 if *copy {
@@ -633,6 +649,49 @@ impl Actions {
             since: f.ticks,
         });
         outcome(Mark::Working, format!("{what}: fitting..."))
+    }
+
+    /// Gives `quantity` of the inventory item `item` (named `name`) to the
+    /// character played, through the game's own inventory; confirmed when
+    /// the inventory takes it (a transaction the game issues). How many of
+    /// it the character then holds is not read: there is no verified count.
+    pub(super) fn give_item(
+        &mut self,
+        g: &mut (impl Game + ?Sized),
+        item: u32,
+        quantity: u32,
+        name: &str,
+    ) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if item == 0 {
+            return outcome(
+                Mark::Unavailable,
+                format!("{name}: not an item of this game build."),
+            );
+        }
+        if self.busy(|p| matches!(p, Pending::Item { .. })) {
+            return outcome(Mark::Working, "An item is still being given.");
+        }
+        if let Err(o) = Self::sent(
+            g,
+            Cmd::GiveInventoryItem {
+                item_hash32: item,
+                quantity,
+            },
+        ) {
+            return o;
+        }
+        self.wait(Pending::Item {
+            item,
+            quantity,
+            name: name.to_owned(),
+            given: f.items_given,
+            since: f.ticks,
+        });
+        outcome(Mark::Working, format!("{name}: giving {quantity}..."))
     }
 
     /// Spawns a vehicle saved with what this menu gave it, and seats the
@@ -987,6 +1046,28 @@ impl Actions {
                     },
                 ))
             }
+            Pending::Item {
+                item,
+                quantity,
+                name,
+                given,
+                since,
+            } => {
+                if f.items_given > *given && f.last_item == *item {
+                    return Some(outcome(
+                        Mark::Confirmed,
+                        format!(
+                            "{name}: given ({quantity} asked); the game's inventory took it. How many you hold is not read."
+                        ),
+                    ));
+                }
+                late(*since).then(|| {
+                    outcome(
+                        Mark::Failed,
+                        format!("{name}: the game's inventory did not take it (full, or not this character's)."),
+                    )
+                })
+            }
         }
     }
 }
@@ -1016,6 +1097,8 @@ pub(super) mod tests {
         /// the made-up game does not fit.
         pub garage: Vec<Slot>,
         pub refuses_part: Option<u32>,
+        /// An item the made-up game's inventory does not take.
+        pub refuses_item: Option<u32>,
     }
 
     /// The model the made-up game's player starts as.
@@ -1100,6 +1183,12 @@ pub(super) mod tests {
                             vehicle: self.facts.vehicle,
                             slots: self.garage.clone(),
                         }
+                    }
+                    Cmd::GiveInventoryItem { item_hash32, .. }
+                        if self.refuses_item != Some(item_hash32) =>
+                    {
+                        self.facts.items_given += 1;
+                        self.facts.last_item = item_hash32;
                     }
                     _ => {}
                 }
@@ -1638,5 +1727,59 @@ pub(super) mod tests {
             other.slots.iter().map(|s| s.cat).collect::<Vec<_>>(),
             [4, 3, 5]
         );
+    }
+
+    /// Zombix and Adrenaline are items: given through the game's inventory,
+    /// confirmed by its taking them, and refused said as such.
+    pub(in super::super) const ZOMBIX: u32 = 0x2D06_662E;
+    pub(in super::super) const ADRENALINE: u32 = 0x11B5_2F05;
+
+    #[test]
+    fn an_item_is_confirmed_when_the_games_inventory_takes_it() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        let o = a.give_item(&mut g, ZOMBIX, 5, "Zombix");
+        assert_eq!(
+            (o.mark, o.text.as_str()),
+            (Mark::Working, "Zombix: giving 5...")
+        );
+        assert!(matches!(
+            g.sent[..],
+            [Cmd::GiveInventoryItem {
+                item_hash32: ZOMBIX,
+                quantity: 5
+            }]
+        ));
+        // A second while the first is under way: not sent.
+        assert_eq!(
+            a.give_item(&mut g, ADRENALINE, 1, "Adrenaline").mark,
+            Mark::Working
+        );
+        assert_eq!(g.sent.len(), 1);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(
+            done,
+            [outcome(
+                Mark::Confirmed,
+                "Zombix: given (5 asked); the game's inventory took it. How many you hold is not read."
+            )]
+        );
+        // Refused by the inventory: failed, not confirmed by another item's count.
+        g.refuses_item = Some(ADRENALINE);
+        assert_eq!(
+            a.give_item(&mut g, ADRENALINE, 1, "Adrenaline").mark,
+            Mark::Working
+        );
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].mark, Mark::Failed, "{}", done[0].text);
+        // Not in the world, or no item: nothing sent.
+        g.sent.clear();
+        assert_eq!(a.give_item(&mut g, 0, 1, "Nothing").mark, Mark::Unavailable);
+        g.facts.session = Session::Loading;
+        assert_eq!(
+            a.give_item(&mut g, ZOMBIX, 1, "Zombix").mark,
+            Mark::Unavailable
+        );
+        assert!(g.sent.is_empty() && !a.working());
     }
 }

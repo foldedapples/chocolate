@@ -471,7 +471,9 @@ switch was set, not that the game was read (D3); judge by the game.
 | Buttocks Size, Hips Width, Thighs Weight | Left / Right | the shape changes a step each press; stops at the range's end |
 | Body Fat, Muscle | Left / Right | heavier / leaner, more / less muscle |
 | Lucia and Jason apart | shape Lucia; switch to Jason (story switch) | Jason has his own (unchanged) body; back to Lucia: hers returns |
+| Lucia and Jason apart, the moment of the switch | watch the other lead as the switch ends | note whether the other lead shows the first one's shape for a moment before their own is given |
 | Save Physique, Restore Default, Load Saved Physique | in that order | saved; back to normal; the saved shape again |
+| Restore Default, after the game changed fat or muscle itself (eating, training) | Restore Default; play on | morphs off, fat and muscle neutral; note whether the game's own fat and muscle come back, and when |
 | Outfits, cutscenes, a save and load | after a change | clothes fit the shape; note any clipping or a cutscene that resets it |
 
 **Money & Banking**

@@ -507,6 +507,17 @@ impl Actions {
         self.working() || self.swapped || self.body_lead.is_some()
     }
 
+    /// The lead whose physique the body has, while either lead's is other
+    /// than the game's own. With both the game's own there is nothing to
+    /// give on a switch, and so nothing to watch the game for.
+    fn body_given(&self, lead: Lead) -> Option<Lead> {
+        if self.bodies.iter().all(Physique::is_default) {
+            None
+        } else {
+            Some(lead)
+        }
+    }
+
     /// The physique this menu keeps for `lead`.
     pub(super) fn body(&self, lead: Lead) -> &Physique {
         &self.bodies[lead.at()]
@@ -537,7 +548,7 @@ impl Actions {
                 return o;
             }
         }
-        self.body_lead = Some(lead);
+        self.body_lead = self.body_given(lead);
         outcome(
             Mark::Sent,
             format!(
@@ -945,7 +956,7 @@ impl Actions {
         {
             let body = self.bodies[now.at()].clone();
             if body.commands().into_iter().all(|cmd| g.send(cmd)) {
-                self.body_lead = Some(now);
+                self.body_lead = self.body_given(now);
                 let what = if body.is_default() {
                     "the game's own"
                 } else {

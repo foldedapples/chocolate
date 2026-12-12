@@ -1588,7 +1588,7 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             ));
             out.push(entry(
                 "Restore Default",
-                "This lead's own body again: every morph off, fat and muscle as the game has them.",
+                "Every morph off, and fat and muscle at 0 (neutral). The game's own fat and muscle return when it next sets them.",
                 Shown::Button,
                 Run::BodyRestore,
             ));
@@ -2642,6 +2642,13 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                     ),
                 );
             };
+            // The file may have been written by hand: each morph is kept
+            // to its own range, as the page's rows keep it.
+            let mut body = body;
+            for c in cx.g.body_morphs() {
+                let v = body.morph(c.hash);
+                body.set_morph(c.hash, v.clamp(c.min, c.max));
+            }
             Done::Said(cx.a.change_body(cx.g, "Saved physique", move |p| *p = body))
         }
         Run::BodyRestore if confirm => {
@@ -3514,6 +3521,23 @@ pub(super) mod tests {
         assert_eq!(
             said_mark(b.press(Live::Body, "Hips Width", 1)).0,
             Mark::Unavailable
+        );
+        // A saved physique written by hand: a morph past its own range is
+        // brought into it (Buttocks Muscle goes no lower than -0.5).
+        const GLUTES_MUSCLE: u32 = 0x1342_F586;
+        b.stage.game.facts.lead = Some(Lead::Lucia);
+        b.p.physiques[Lead::Lucia.at()] = format!("0,0;{GLUTES_MUSCLE:08X}=-1");
+        b.press(Live::Body, "Load Saved Physique", 0);
+        assert_eq!(b.a.body(Lead::Lucia).morph(GLUTES_MUSCLE), -0.5);
+        // While a lead's physique is not the game's own the game is watched
+        // (for the story's switch); with both the game's own, it is not.
+        assert!(b.a.watching());
+        b.press(Live::Body, "Restore Default", 0);
+        b.settle();
+        assert!(b.a.body(Lead::Jason).is_default());
+        assert!(
+            !b.a.watching(),
+            "nothing to give on a switch: nothing watched"
         );
     }
 

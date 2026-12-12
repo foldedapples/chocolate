@@ -952,7 +952,7 @@ fn panel(s: &mut State) -> side::Menu {
         Vec::new()
     } else {
         std::iter::once(Page::Main)
-            .chain(s.menu.stack.iter().rev().skip(1).rev().copied())
+            .chain(s.menu.stack[..s.menu.stack.len() - 1].iter().copied())
             .map(|p| p.title().to_owned())
             .collect()
     };
@@ -1835,6 +1835,48 @@ mod tests {
         assert_eq!(read, s.prefs);
         assert_eq!(read.key_name(), "F12");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_path_names_the_pages_before_the_one_shown_and_sections_have_icons() {
+        let (mut s, _game) = test_state();
+        let p = panel(&mut s);
+        assert_eq!((p.path.len(), p.page.as_str()), (0, "Main Menu"));
+        let icon = |label: &str| p.rows.iter().find(|r| r.label == label).map(|r| r.icon);
+        assert_eq!(icon("Wardrobe"), Some(side::Icon::Wardrobe));
+        assert_eq!(icon("Vehicles"), Some(side::Icon::Vehicle));
+        assert_eq!(icon("Settings"), Some(side::Icon::Settings));
+        assert_eq!(
+            icon("Change Outfit"),
+            Some(side::Icon::None),
+            "an action has none"
+        );
+        s.menu.stack = vec![Page::Live(Live::Wardrobe)];
+        assert_eq!(panel(&mut s).path, ["Main Menu"]);
+        s.menu.stack = vec![Page::Live(Live::Wardrobe), Page::Live(Live::Outfits)];
+        let p = panel(&mut s);
+        assert_eq!(
+            (p.path, p.page.as_str()),
+            (
+                vec!["Main Menu".to_owned(), "Wardrobe".to_owned()],
+                "Outfits"
+            )
+        );
+        // A toggle is a switch, and one the session does not allow is unusable.
+        s.menu.stack = vec![Page::Live(Live::Player)];
+        let god = |p: &side::Menu| {
+            p.rows
+                .iter()
+                .find(|r| r.label == "God Mode")
+                .map(|r| r.mark)
+        };
+        assert_eq!(
+            god(&panel(&mut s)),
+            Some(side::Mark::Switch {
+                on: false,
+                usable: true
+            })
+        );
     }
 
     #[test]

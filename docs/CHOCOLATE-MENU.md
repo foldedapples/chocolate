@@ -424,7 +424,7 @@ switch was set, not that the game was read (D3); judge by the game.
 "Off" is what to check after turning the row off, or after All Toggles Off / Reset All Effects
 / Restore. Do each row once with the keyboard and once with a pad.
 
-**Home** (rows also reached from other pages are checked there)
+**Main Menu** (rows also reached from other pages are checked there)
 
 | Row | Steps | Expected | Log | Off, restore |
 |---|---|---|---|---|
@@ -443,7 +443,7 @@ switch was set, not that the game was read (D3); judge by the game.
 | Refill Stamina & Cores | stamina and cores full | |
 | God Mode | no damage from falls, fire, gunfire | damage again |
 | Unlimited Stamina | sprint a minute without slowing | stamina drains |
-| Clear Wanted Level, Never Wanted | as Home; Never Wanted on: no stars return after a crime | stars return |
+| Clear Wanted Level, Never Wanted | as Main Menu; Never Wanted on: no stars return after a crime | stars return |
 | Wanted Level | Left/Right to 3: three stars; 0: none | |
 | Clear Bounty & Heat | bounty and heat gone | |
 | Super Jump | high jumps on foot | normal; also check that Fun > Moon Jump off leaves it on (D13: expected off) |
@@ -574,12 +574,12 @@ Status.
 ### Edge cases
 
 For each, with God Mode, Unlimited Ammo and Super Jump on, one pack ability on, and as Play As
-a civilian unless the line says otherwise. After each: the session word, the toggles' dots,
+a civilian unless the line says otherwise. After each: the session word, the toggles' switches,
 what the game does, and whether an action pressed right after works.
 
 | Case | Check |
 |---|---|
-| Death | You respawn as yourself or as the character played; pack abilities stop ("the character died"); the toggles' dots stay on: do the effects? Restore Original Character works |
+| Death | You respawn as yourself or as the character played; pack abilities stop ("the character died"); the toggles' switches stay on: do the effects? Restore Original Character works |
 | Cutscene | Open the menu during one: rows refused or accepted? The game afterwards as before |
 | Mission start and fail | A mission with a forced outfit or vehicle: Restore Original Outfit after it; no menu effect breaks the mission's start |
 | Loading screen | Footer `STANDBY`, rows `Not now`; after the load, `LIVE` again within seconds |
@@ -604,7 +604,7 @@ capture before you open the menu or turn effects on).
 | A. Engine off | `-Env @{ LARP_NO_MENU_ENGINE = '1' }`, open and close the menu once (the switch for the engine; the menu's input reading has no switch) | `menu-off` |
 | B. Engine never started | no variable, never open the menu | `menu-unopened` |
 | C. Engine on, menu closed | open the menu once (engine started, `Attached` in the log), close it | `menu-closed` |
-| D. Menu open | the menu open on Home for the whole capture | `menu-open` |
+| D. Menu open | the menu open on the Main Menu for the whole capture | `menu-open` |
 | E. Effects on, menu closed | God Mode, Unlimited Ammo, Rainbow Cars, Traffic Randomizer, Freeze Clock on, menu closed | `menu-effects` |
 | F. Played as another, menu closed | Play As a civilian (the menu reads the game 10 times a second while swapped, D9) | `menu-swapped` |
 

@@ -119,6 +119,8 @@ const KEYCAP: [u8; 4] = [50, 41, 36, 255];
 const LINE: [u8; 4] = [64, 52, 45, 255];
 const BORDER: [u8; 3] = [86, 70, 60];
 const TRACK_OFF: [u8; 3] = [70, 60, 54];
+/// A switch that cannot be used now is the dimmest.
+const TRACK_UNUSABLE: [u8; 3] = [44, 37, 34];
 
 /// How many pixels a size is on an output `height` high and `width` wide.
 fn unit(width: u32, height: u32) -> f32 {
@@ -203,14 +205,46 @@ impl Canvas {
     /// A rectangle with corners rounded by `radius`, laid over what is there.
     fn round_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32, colour: [u8; 4]) {
         let radius = radius.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
+        let (rgb, solid) = (
+            [colour[0], colour[1], colour[2]],
+            f32::from(colour[3]) / 255.0,
+        );
+        let (first, last) = (
+            x0.floor().max(0.0) as usize,
+            (x1.ceil() as usize).min(self.width),
+        );
         for y in y0.floor().max(0.0) as usize..(y1.ceil() as usize).min(self.height) {
-            for x in x0.floor().max(0.0) as usize..(x1.ceil() as usize).min(self.width) {
-                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let py = y as f32 + 0.5;
+            // Between the corners a row is covered alike from side to side:
+            // only its ends, a corner's width in the rows of the corners,
+            // are measured pixel by pixel.
+            let ends = if py < y0 + radius || py > y1 - radius {
+                radius
+            } else {
+                0.0
+            } + 1.0;
+            let (from, to) = (
+                ((x0 + ends).ceil().max(0.0) as usize).clamp(first, last),
+                ((x1 - ends).floor().max(0.0) as usize).clamp(first, last),
+            );
+            let row = ((py - y0).min(y1 - py) + 0.5).clamp(0.0, 1.0) * solid;
+            for x in (first..from.min(to)).chain(to.max(from)..last) {
+                let px = x as f32 + 0.5;
                 let edge = ((px - x0).min(x1 - px).min(py - y0).min(y1 - py) + 0.5).clamp(0.0, 1.0);
-                let cover = Self::round_cover(px, py, (x0, y0, x1, y1), radius).min(edge)
-                    * f32::from(colour[3])
-                    / 255.0;
-                self.over(x, y, [colour[0], colour[1], colour[2]], cover);
+                let cover = Self::round_cover(px, py, (x0, y0, x1, y1), radius).min(edge) * solid;
+                self.over(x, y, rgb, cover);
+            }
+            if from >= to || row <= 0.0 {
+                continue;
+            }
+            let alpha = (row * 255.0).round() as u8;
+            for x in from..to {
+                let at = y * self.width + x;
+                if alpha == 255 || self.pixels[at][3] == 0 {
+                    self.pixels[at] = [rgb[0], rgb[1], rgb[2], alpha];
+                } else {
+                    self.over(x, y, rgb, row);
+                }
             }
         }
     }
@@ -677,8 +711,9 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
             Mark::Switch { on, usable } => {
                 let (track_w, track_h) = (px(28.0), px(15.0));
                 let x0 = edge - track_w;
-                let track = match (usable && !item.dim, on) {
-                    (false, _) => DIM,
+                let live = usable && !item.dim;
+                let track = match (live, on) {
+                    (false, _) => TRACK_UNUSABLE,
                     (true, true) => AMBER,
                     (true, false) => TRACK_OFF,
                 };
@@ -696,13 +731,12 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
                 } else {
                     x0 + track_h / 2.0
                 };
-                c.ring(
-                    kx,
-                    middle,
-                    knob / 2.0,
-                    knob,
-                    if on { CREAM } else { [160, 148, 138] },
-                );
+                let knob_ink = match (live, on) {
+                    (false, _) => DIM,
+                    (true, true) => CREAM,
+                    (true, false) => [160, 148, 138],
+                };
+                c.ring(kx, middle, knob / 2.0, knob, knob_ink);
                 edge -= track_w + px(12.0);
             }
         }
@@ -786,10 +820,21 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
         c.text(foot, &word, at, top, *rgb);
     }
 
-    // The edge: a hairline just inside the rounded outline.
+    // The edge: a hairline just inside the rounded outline. Only the rows
+    // of the corners are gone over whole; of the others, the two ends.
+    // (Where the renderer cannot blend and copies the panel instead, the
+    // corners left empty here show black, as the ground shows solid.)
     let r = corner;
+    let band = (r + hair).ceil() as usize + 1;
+    let side = hair as usize + 1;
     for y in 0..h as usize {
-        for x in 0..w as usize {
+        let whole = y < band || y + band >= h as usize;
+        let ends = if whole {
+            w as usize
+        } else {
+            side.min(w as usize)
+        };
+        for x in (0..ends).chain((w as usize).saturating_sub(side).max(ends)..w as usize) {
             let (px_, py_) = (x as f32 + 0.5, y as f32 + 0.5);
             let outer = Canvas::round_cover(px_, py_, (0.0, 0.0, width, height), r);
             let inner = Canvas::round_cover(
@@ -919,6 +964,19 @@ mod tests {
         };
         let off = paint(&m, 1920, 1080).2;
         assert_ne!(on, off, "a switch off is drawn apart from one on");
+        m.rows[2].mark = Mark::Switch {
+            on: false,
+            usable: false,
+        };
+        assert_ne!(
+            paint(&m, 1920, 1080).2,
+            off,
+            "and one that cannot be used apart from both"
+        );
+        m.rows[2].mark = Mark::Switch {
+            on: false,
+            usable: true,
+        };
         m.rows[1].icon = Icon::None;
         assert_ne!(paint(&m, 1920, 1080).2, off, "the icon tile is drawn");
         // Every icon draws something, and none the same as another.
@@ -981,17 +1039,19 @@ mod tests {
         ] {
             let (w, h, pixels) = paint(&m, output.0, output.1);
             assert_eq!((w, h), size(18, output));
-            // The panel's last column is its edge and the game beyond: no
-            // text reaches it.
-            let hair = (h as f32 / size(18, (1920, 1080)).1 as f32)
-                .round()
-                .max(1.0) as u32;
+            // Past the selected row's band and short of the edge's hairline
+            // there is the ground alone: no text reaches there.
+            let u = unit(output.0, output.1);
+            let (hair, inset) = (u.round().max(1.0) as u32, (INSET * u).round() as u32);
+            assert!(inset > hair + 1, "{output:?}");
             for y in (h / 8)..(h - h / 8) {
-                let p = pixels[(y * w + w - 1) as usize];
-                assert!(
-                    p[3] == 0 || p[0..3] == BORDER[..] || hair > 1,
-                    "{output:?} row {y}: {p:?}"
-                );
+                for x in (w - inset + 1)..(w - hair - 1) {
+                    assert_eq!(
+                        pixels[(y * w + x) as usize],
+                        GROUND,
+                        "{output:?} at {x}, {y}"
+                    );
+                }
             }
             assert!(place((w, h), output, true).is_some(), "{output:?}");
         }

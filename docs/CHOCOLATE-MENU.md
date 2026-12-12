@@ -171,11 +171,21 @@ menu has checked:
   said in words.
 
 The footer says where the last action stands, from what really happened: `QUEUED` (gold) it was
-handed to the game's thread and no answer has been read yet; `APPLIED` (green) the game's own
-state confirmed it; `UNAVAILABLE` (amber) it was not tried; `FAILED` (red) the game did not
-carry it out. Rows the menu cannot read back (Heal, Repair, weapons, weather and the like) stay
-at `queued for the game`, never "done": look at the game. Menu rows, favorites and the first
-page all go through this one checked path; there are no other shortcuts.
+handed to the game's thread and the menu is waiting to read the answer; `APPLIED` (green) the
+menu read the game's state back and saw the change (the bank balance, the outfit worn, the
+wanted level, the player's model, the vehicle spawned and sat in, the actors spawned), or wrote
+its own file or list (a saved look, place, build or loadout, a favorite, a pack enabled);
+`SENT` (gold) it was sent and its effect is **unverified**: nothing in the game is read back for
+it; `UNAVAILABLE` (amber) it was not tried; `FAILED` (red) the game did not carry it out, or
+gave no answer in 60 seconds (`timed out`, for example while the game is paused). A queued
+action whose session ends (the engine detaches or is switched off) is dropped as `UNAVAILABLE`.
+Every switch (God Mode, Unlimited Ammo, Never Wanted and the rest), All Toggles Off, Reset All
+Effects, Game Speed and a pack's abilities say `SENT` and `sent, unverified`: the menu sets the
+engine's switch or the clock and does not read the game to see that it took. Rows the menu
+cannot read back at all (Heal, Repair, weapons, weather and the like) stay at
+`queued for the game`, never "done": look at the game. Each outcome is written once to
+`play.log`, as a `menu` line: `<WORD> <row>: <what was said>`. Menu rows, favorites and the first page all
+go through this one checked path; there are no other shortcuts.
 
 Rows whose binding was not found in the running game build (Play As, Remove All Clothing, Slow
 Motion) are left out of the menu, not shown greyed.
@@ -352,7 +362,8 @@ the footer word, the menu's message and the `menu` lines of `play.log`.
    `APPLIED`, and you control Cal. Swap to another, then Restore: the first character is back.
 3. **Weapon and ammo.** Weapons & Ammo > Search, give a pistol; Ammo Amount 250, Add Ammo: the
    weapon is in the wheel with the ammo added.
-4. **Unlimited Ammo.** On: fire a full magazine and reload; the reserve does not fall. No Reload
+4. **Unlimited Ammo.** On (the footer says `SENT`, not `APPLIED`: check it in the game): fire a
+   full magazine and reload; the reserve does not fall. No Reload
    on: the magazine does not empty. Each off: ammo falls again.
 5. **Unlimited Stamina.** On: sprint for a minute without slowing. Off: stamina drains again.
 6. **Remove and restore an outfit.** Wardrobe > Remove Item (top), then Remove All Clothing,

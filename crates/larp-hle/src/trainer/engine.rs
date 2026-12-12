@@ -22,7 +22,9 @@ use m0_trainer_engine::hook;
 use m0_trainer_engine::{MainThreadCmd as Cmd, protag_swap};
 
 use super::actions::Custom;
-use super::actions::{Actions, Facts, Game, Lead, Mark, Outcome, Parts, Session, Slot, dollars};
+use super::actions::{
+    Actions, Facts, Game, Lead, Mark, Outcome, Parts, Physique, Session, Slot, dollars,
+};
 use super::packs::{self, Base, Stopped, Tune};
 use super::pads::Pad;
 use super::prefs::{Build, DEPOSITS, Fav, FavKind, MOST_BUILDS, MOST_FAVORITES, MOST_LOADOUT, MOST_RECENT, Prefs};
@@ -48,6 +50,8 @@ pub(super) enum Live {
     Outfits,
     /// The looks saved.
     Looks,
+    /// Lucia's and Jason's body: fat, muscle, the game's body morphs, presets.
+    Body,
     Vehicle,
     /// The classes of the vehicles that can be spawned.
     VehicleClasses,
@@ -110,6 +114,7 @@ impl Live {
             Live::Wardrobe => "Wardrobe",
             Live::Outfits => "Outfits",
             Live::Looks => "Saved Looks",
+            Live::Body => "Body & Physique",
             Live::Vehicle => "Vehicles",
             Live::VehicleClasses => "Spawn Vehicle",
             Live::Vehicles(_) => "Spawn Vehicle",
@@ -208,6 +213,8 @@ pub(super) struct Local {
     /// The wardrobe piece "Remove Item" takes off.
     piece: usize,
     ammo: usize,
+    /// Of [`PRESETS`]: the physique preset chosen.
+    body_preset: usize,
     /// Of [`GIVE`]: how many of an item one press gives.
     give: usize,
     /// The weapons given from this menu in this run, the latest last.
@@ -244,6 +251,7 @@ impl Default for Local {
             weapon_search: String::new(),
             piece: 0,
             ammo: 2,
+            body_preset: 0,
             give: 1,
             given: Vec::new(),
             armed: None,
@@ -387,6 +395,157 @@ const ITEM_GROUPS: [&str; 2] = ["Medical & Buffs", "Food & Snacks"];
 /// How many of an item one press gives.
 const GIVE: [u32; 4] = [1, 5, 10, 25];
 
+/// A body morph of the game's (`names.json`'s `body_morphs`): an expression
+/// of the character's body, by hash, in the game's own range.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Morph {
+    pub region: String,
+    pub name: String,
+    pub hash: u32,
+    pub min: f32,
+    pub max: f32,
+}
+
+/// The Body page's regions, in its order: the lower body first.
+const REGIONS: [&str; 8] = [
+    "Glutes / Buttocks",
+    "Hips & Waist",
+    "Legs",
+    "Belly & Torso",
+    "Bust / Chest",
+    "Back & Shoulders",
+    "Arms",
+    "Neck",
+];
+/// A press of Left or Right on a morph, and on fat or muscle.
+const MORPH_STEP: f32 = 0.25;
+const FAT_STEP: f32 = 0.1;
+
+/// The physique presets, by name; each built from the game's own morphs
+/// ([`preset`]).
+const PRESETS: [&str; 11] = [
+    "Default",
+    "Slim",
+    "Fit",
+    "Athletic",
+    "Curvy",
+    "Muscular",
+    "Max Muscle",
+    "Heavy",
+    "Max Fat",
+    "Max Lower Body",
+    "Random",
+];
+
+/// A muscle morph (the game's range starts at -0.5), not a size or weight one.
+fn is_muscle(m: &Morph) -> bool {
+    m.min > -0.75
+}
+
+/// The preset `name` built from `morphs` (a morph a preset names that the
+/// game does not list is left out); `seed` for Random.
+fn preset(name: &str, morphs: &[Morph], seed: u64) -> Physique {
+    let mut p = Physique::default();
+    let set = |p: &mut Physique, morph: &str, v: f32| {
+        if let Some(m) = morphs.iter().find(|m| m.name.eq_ignore_ascii_case(morph)) {
+            p.set_morph(m.hash, v.clamp(m.min, m.max));
+        }
+    };
+    match name {
+        "Slim" => {
+            p.fat = -0.6;
+            for (m, v) in [
+                ("Belly / Stomach Size", -0.6),
+                ("Waist / Love Handles", -0.6),
+                ("Thighs Weight", -0.4),
+                ("Upper Arms Weight", -0.4),
+            ] {
+                set(&mut p, m, v);
+            }
+        }
+        "Fit" => {
+            (p.fat, p.muscle) = (-0.3, 0.4);
+            for (m, v) in [("Abs / Core Muscle", 0.7), ("Waist / Obliques", 0.4)] {
+                set(&mut p, m, v);
+            }
+        }
+        "Athletic" => {
+            (p.fat, p.muscle) = (-0.2, 0.7);
+            for (m, v) in [
+                ("Abs / Core Muscle", 0.9),
+                ("Thighs / Quads Muscle", 0.7),
+                ("Buttocks Muscle", 0.7),
+                ("Shoulders / Delts", 0.6),
+                ("Calves Muscle", 0.5),
+            ] {
+                set(&mut p, m, v);
+            }
+        }
+        "Curvy" => {
+            p.fat = 0.2;
+            for (m, v) in [
+                ("Hips Width", 0.9),
+                ("Buttocks Size", 1.0),
+                ("Buttocks Weight", 0.7),
+                ("Thighs Weight", 0.7),
+                ("Waist / Love Handles", -0.3),
+                ("Breasts Size", 0.5),
+            ] {
+                set(&mut p, m, v);
+            }
+        }
+        "Muscular" | "Max Muscle" => {
+            let max = name == "Max Muscle";
+            (p.fat, p.muscle) = (if max { 0.0 } else { -0.2 }, 1.0);
+            for m in morphs.iter().filter(|m| is_muscle(m)) {
+                p.set_morph(m.hash, if max { m.max } else { 1.0f32.min(m.max) });
+            }
+        }
+        "Heavy" | "Max Fat" => {
+            let max = name == "Max Fat";
+            p.fat = if max { 1.0 } else { 0.7 };
+            for m in morphs.iter().filter(|m| !is_muscle(m)) {
+                p.set_morph(m.hash, if max { m.max } else { 0.8f32.min(m.max) });
+            }
+        }
+        "Max Lower Body" => {
+            for m in morphs.iter().filter(|m| {
+                [
+                    "Buttocks Size",
+                    "Buttocks Weight",
+                    "Hips Width",
+                    "Thighs Weight",
+                ]
+                .iter()
+                .any(|n| m.name.eq_ignore_ascii_case(n))
+            }) {
+                p.set_morph(m.hash, m.max);
+            }
+            for (m, v) in [("Buttocks Muscle", 1.0), ("Calves Weight", 0.8)] {
+                set(&mut p, m, v);
+            }
+        }
+        "Random" => {
+            let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut next = || {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 11) as f32 / (1u64 << 53) as f32
+            };
+            (p.fat, p.muscle) = (next() * 1.4 - 0.6, next() * 1.2 - 0.3);
+            for m in morphs {
+                // Half the morphs moved, each within a gentle part of its range.
+                if next() < 0.5 {
+                    p.set_morph(m.hash, (m.min * 0.5) + next() * (m.max - m.min) * 0.6);
+                }
+            }
+        }
+        _ => {}
+    }
+    p
+}
+
 /// A weapon the game lists.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Weapon {
@@ -414,6 +573,8 @@ pub(super) trait World: Game {
     /// The character and animal models the running game has.
     fn actors(&self) -> Vec<Actor>;
     fn weapons(&self) -> Vec<Weapon>;
+    /// The game's body morphs (`names.json`'s `body_morphs`).
+    fn body_morphs(&self) -> Vec<Morph>;
     /// The inventory items of [`ITEM_GROUPS`].
     fn items(&self) -> Vec<Item>;
     /// Outfits: handle, name, and whose ("F", "M", "U").
@@ -515,6 +676,17 @@ enum Run {
     GiveLoadout,
     AmmoAmount,
     AddAmmo,
+    /// Left and Right choose a physique preset; Enter gives it.
+    BodyPreset,
+    BodyFat,
+    BodyMuscle,
+    /// A body morph, by its hash.
+    Morph(u32),
+    /// The other lead's physique, onto the one played.
+    BodyCopy,
+    BodySave,
+    BodyLoad,
+    BodyRestore,
     /// How many of an item one press gives.
     GiveAmount,
     /// Gives the inventory item (its hash).
@@ -885,6 +1057,20 @@ impl World for Real {
             .collect()
     }
 
+    fn body_morphs(&self) -> Vec<Morph> {
+        eng::names::body_morphs()
+            .into_iter()
+            .filter(|m| m.expr_hash != 0 && m.min < m.max)
+            .map(|m| Morph {
+                region: m.region,
+                name: m.name,
+                hash: m.expr_hash,
+                min: m.min,
+                max: m.max,
+            })
+            .collect()
+    }
+
     fn items(&self) -> Vec<Item> {
         ITEM_GROUPS
             .iter()
@@ -1090,6 +1276,8 @@ pub(super) struct View<'a> {
     pub f: &'a Facts,
     pub l: &'a Local,
     pub p: &'a Prefs,
+    /// The menu's actions: Lucia's and Jason's physiques among them.
+    pub a: &'a Actions,
 }
 
 /// The rows of a page, as the game stands.
@@ -1269,8 +1457,24 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                 (w, _) => w.name().to_owned(),
             };
             let mut out = vec![
-                entry("Next Outfit", "The next outfit of the list, worn at once. Left: the one before.", Shown::Button, Run::OutfitStep),
-                entry("Browse Outfits", "Every outfit listed; Enter wears one.", Shown::Opens(Live::Outfits, n.to_string()), Run::Open(Live::Outfits)),
+                entry(
+                    "Body & Physique",
+                    "Lucia's and Jason's body: fat, muscle, glutes, hips, thighs and the rest of the game's body morphs; presets, save and restore.",
+                    Shown::Opens(Live::Body, String::new()),
+                    Run::Open(Live::Body),
+                ),
+                entry(
+                    "Next Outfit",
+                    "The next outfit of the list, worn at once. Left: the one before.",
+                    Shown::Button,
+                    Run::OutfitStep,
+                ),
+                entry(
+                    "Browse Outfits",
+                    "Every outfit listed; Enter wears one.",
+                    Shown::Opens(Live::Outfits, n.to_string()),
+                    Run::Open(Live::Outfits),
+                ),
                 entry(
                     "Outfits Of",
                     "Whose outfits are listed. The current character is read from the game; a character it cannot tell is shown everyone's.",
@@ -1300,6 +1504,94 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                 ));
             }
             out.push(button("Clean Clothes", "Blood and dirt removed.", Cmd::CleanPedDamage));
+            out
+        }
+        Live::Body => {
+            let morphs = g.body_morphs();
+            let lead = f.lead.filter(|_| !f.animal);
+            let body = lead.map(|l| v.a.body(l).clone()).unwrap_or_default();
+            let who = match lead {
+                Some(l) => format!(
+                    "{}{}",
+                    l.name(),
+                    if body.is_default() { "" } else { " (changed)" }
+                ),
+                None => "not Lucia or Jason".to_owned(),
+            };
+            let mut out = vec![
+                entry(
+                    "Character",
+                    "Whose body these rows change: the lead you play. Lucia and Jason each keep their own; switching leads gives the other's.",
+                    Shown::Info(who),
+                    Run::Nothing,
+                ),
+                entry(
+                    "Preset",
+                    "Left and Right choose; Enter gives it to the body. Max Lower Body and Curvy fill out the glutes, hips and thighs.",
+                    Shown::Choice(PRESETS[l.body_preset].into()),
+                    Run::BodyPreset,
+                ),
+                entry(
+                    "Body Fat",
+                    "The game's body fat, -1 to 1. Left and Right change it at once.",
+                    Shown::Choice(format!("{:+.1}", body.fat)),
+                    Run::BodyFat,
+                ),
+                entry(
+                    "Muscle",
+                    "The game's muscle, -0.5 to 1. Left and Right change it at once.",
+                    Shown::Choice(format!("{:+.1}", body.muscle)),
+                    Run::BodyMuscle,
+                ),
+            ];
+            if morphs.is_empty() {
+                out.push(waiting("No body morphs listed yet"));
+            }
+            for region in REGIONS {
+                for m in morphs.iter().filter(|m| m.region == region) {
+                    let mut e = entry(
+                        m.name.clone(),
+                        format!(
+                            "{region}: the game's own morph, {:+.1} to {:+.1}. Left and Right change it at once.",
+                            m.min, m.max
+                        ),
+                        Shown::Choice(format!("{:+.2}", body.morph(m.hash))),
+                        Run::Morph(m.hash),
+                    );
+                    e.key = u64::from(m.hash);
+                    out.push(e);
+                }
+            }
+            let other = match lead {
+                Some(Lead::Lucia) => "Jason",
+                Some(Lead::Jason) => "Lucia",
+                None => "the other lead",
+            };
+            out.push(entry(
+                format!("Copy From {other}"),
+                format!("{other}'s physique as this menu keeps it, given to this body."),
+                Shown::Button,
+                Run::BodyCopy,
+            ));
+            out.push(entry(
+                "Save Physique",
+                "This lead's physique kept in the menu's settings file, to load again.",
+                Shown::Button,
+                Run::BodySave,
+            ));
+            let saved = lead.is_some_and(|l| !v.p.physiques[l.at()].is_empty());
+            out.push(entry(
+                "Load Saved Physique",
+                "The physique saved for this lead, given to the body.",
+                Shown::Info(if saved { "saved".into() } else { "none".into() }),
+                Run::BodyLoad,
+            ));
+            out.push(entry(
+                "Restore Default",
+                "Every morph off, and fat and muscle at 0 (neutral). The game's own fat and muscle return when it next sets them.",
+                Shown::Button,
+                Run::BodyRestore,
+            ));
             out
         }
         Live::Outfits => {
@@ -1938,7 +2230,16 @@ pub(super) struct Ctx<'a> {
 /// is Left (-1) or Right (1), `confirm` Enter or A.
 pub(super) fn run(page: Live, index: usize, key: u64, dir: i32, confirm: bool, cx: &mut Ctx) -> Done {
     let f = cx.g.facts();
-    let list = entries(page, &View { g: &*cx.g, f: &f, l: cx.l, p: cx.p });
+    let list = entries(
+        page,
+        &View {
+            g: &*cx.g,
+            f: &f,
+            l: cx.l,
+            p: cx.p,
+            a: &*cx.a,
+        },
+    );
     let Some(e) = list.get(index).filter(|e| e.key == key) else {
         return said(Mark::Unavailable, "The list changed; choose again.");
     };
@@ -2121,6 +2422,10 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             return Done::Quiet;
         }
         Run::Deposit if dir != 0 => return do_run(label, Run::DepositAmount, f, by, dir, false, cx),
+        Run::BodyPreset if !confirm => {
+            cx.l.body_preset = step(cx.l.body_preset, by, PRESETS.len());
+            return Done::Quiet;
+        }
         Run::AmmoAmount => {
             cx.l.ammo = step(cx.l.ammo, by, AMMO.len());
             return Done::Quiet;
@@ -2263,6 +2568,91 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
         Run::Item(hash) if confirm => {
             let quantity = GIVE[cx.l.give];
             Done::Said(cx.a.give_item(cx.g, hash, quantity, label))
+        }
+        Run::BodyPreset => {
+            let name = PRESETS[cx.l.body_preset];
+            cx.l.rolls += 1;
+            let body = preset(name, &cx.g.body_morphs(), f.ticks ^ cx.l.rolls);
+            Done::Said(cx.a.change_body(cx.g, &format!("Preset {name}"), move |p| *p = body))
+        }
+        Run::BodyFat | Run::BodyMuscle if dir != 0 => {
+            let fat = matches!(run, Run::BodyFat);
+            let d = FAT_STEP * dir as f32;
+            Done::Said(
+                cx.a.change_body(cx.g, if fat { "Body Fat" } else { "Muscle" }, move |p| {
+                    if fat {
+                        p.fat = ((p.fat + d) * 10.0).round() / 10.0;
+                        p.fat = p.fat.clamp(-1.0, 1.0);
+                    } else {
+                        p.muscle = ((p.muscle + d) * 10.0).round() / 10.0;
+                        p.muscle = p.muscle.clamp(-0.5, 1.0);
+                    }
+                }),
+            )
+        }
+        Run::Morph(hash) if dir != 0 => {
+            let Some(m) = cx.g.body_morphs().into_iter().find(|m| m.hash == hash) else {
+                return said(Mark::Unavailable, "This morph is not one the game lists.");
+            };
+            let d = MORPH_STEP * dir as f32;
+            Done::Said(cx.a.change_body(cx.g, label, move |p| {
+                let v = ((p.morph(hash) + d) / MORPH_STEP).round() * MORPH_STEP;
+                p.set_morph(hash, v.clamp(m.min, m.max));
+            }))
+        }
+        Run::BodyCopy if confirm => {
+            let Some(lead) = f.lead else {
+                return said(Mark::Unavailable, "Body editing is for Lucia and Jason.");
+            };
+            let other = if lead == Lead::Lucia {
+                Lead::Jason
+            } else {
+                Lead::Lucia
+            };
+            let body = cx.a.body(other).clone();
+            Done::Said(
+                cx.a.change_body(cx.g, &format!("Copy from {}", other.name()), move |p| {
+                    *p = body
+                }),
+            )
+        }
+        Run::BodySave if confirm => {
+            let Some(lead) = f.lead.filter(|_| !f.animal) else {
+                return said(Mark::Unavailable, "Body editing is for Lucia and Jason.");
+            };
+            cx.p.physiques[lead.at()] = cx.a.body(lead).text();
+            said(
+                Mark::Confirmed,
+                format!(
+                    "{}'s physique saved (written with the menu's settings).",
+                    lead.name()
+                ),
+            )
+        }
+        Run::BodyLoad if confirm => {
+            let Some(lead) = f.lead.filter(|_| !f.animal) else {
+                return said(Mark::Unavailable, "Body editing is for Lucia and Jason.");
+            };
+            let Some(body) = Physique::parse(&cx.p.physiques[lead.at()]) else {
+                return said(
+                    Mark::Unavailable,
+                    format!(
+                        "No physique saved for {}: Save Physique first.",
+                        lead.name()
+                    ),
+                );
+            };
+            // The file may have been written by hand: each morph is kept
+            // to its own range, as the page's rows keep it.
+            let mut body = body;
+            for c in cx.g.body_morphs() {
+                let v = body.morph(c.hash);
+                body.set_morph(c.hash, v.clamp(c.min, c.max));
+            }
+            Done::Said(cx.a.change_body(cx.g, "Saved physique", move |p| *p = body))
+        }
+        Run::BodyRestore if confirm => {
+            Done::Said(cx.a.change_body(cx.g, "Restore Default", |p| *p = Physique::default()))
         }
         Run::MaxUpgrades if confirm => {
             if f.vehicle == 0 {
@@ -2744,6 +3134,7 @@ pub(super) mod tests {
         pub actors: Vec<Actor>,
         pub weapons: Vec<Weapon>,
         pub items: Vec<Item>,
+        pub morphs: Vec<Morph>,
         /// The pad the menu gave the engine last; none before the first.
         pub pad: Option<Pad>,
     }
@@ -2774,6 +3165,24 @@ pub(super) mod tests {
                 weapons: {
                     let w = |name: &str, model: &str, class: &str, hash32, ammo_item| Weapon { name: name.into(), model: model.into(), class: class.into(), hash32, award: hash32 + 1, ammo_award: hash32 + 2, ammo_item };
                     vec![w("Pistol", "w_pi_pistol", "Handguns", 0x51, 0xA51), w("Carbine", "w_ar_carbine", "Rifles", 0x52, 0xA52), w("Bat", "w_me_bat", "Melee", 0x53, 0)]
+                },
+                morphs: {
+                    let m = |region: &str, name: &str, hash, min| Morph {
+                        region: region.into(),
+                        name: name.into(),
+                        hash,
+                        min,
+                        max: 1.5,
+                    };
+                    vec![
+                        m("Bust / Chest", "Breasts Size", 0x70B0_D600, -1.0),
+                        m("Glutes / Buttocks", "Buttocks Size", 0x6771_D74B, -1.0),
+                        m("Glutes / Buttocks", "Buttocks Weight", 0x7D60_5FDC, -1.0),
+                        m("Glutes / Buttocks", "Buttocks Muscle", 0x1342_F586, -0.5),
+                        m("Hips & Waist", "Hips Width", 0x15D0_A4A8, -1.0),
+                        m("Legs", "Thighs Weight", 0x8AB1_6CDE, -1.0),
+                        m("Arms", "Upper Arms / Biceps", 0x7F76_781D, -0.5),
+                    ]
                 },
                 items: {
                     use super::super::actions::tests::{ADRENALINE, ZOMBIX};
@@ -2839,6 +3248,10 @@ pub(super) mod tests {
 
         fn items(&self) -> Vec<Item> {
             self.items.clone()
+        }
+
+        fn body_morphs(&self) -> Vec<Morph> {
+            self.morphs.clone()
         }
 
         fn tune(&mut self, tune: Tune) {
@@ -2922,7 +3335,16 @@ pub(super) mod tests {
 
         fn rows(&mut self, page: Live) -> Vec<Entry> {
             let f = self.stage.facts();
-            entries(page, &View { g: &self.stage, f: &f, l: &self.l, p: &self.p })
+            entries(
+                page,
+                &View {
+                    g: &self.stage,
+                    f: &f,
+                    l: &self.l,
+                    p: &self.p,
+                    a: &self.a,
+                },
+            )
         }
 
         /// Presses the row labelled `label` of `page`.
@@ -2966,6 +3388,178 @@ pub(super) mod tests {
             Done::Open(p) => format!("opens {p:?}"),
             Done::Type(f, t) => format!("types {f:?} {t}"),
         }
+    }
+
+    #[test]
+    fn body_and_physique_edits_lucia_and_jason_apart_with_the_games_morphs() {
+        const GLUTES: u32 = 0x6771_D74B;
+        const HIPS: u32 = 0x15D0_A4A8;
+        let mut b = Bench::new();
+        // Opened from the Wardrobe; the lower body listed first.
+        assert_eq!(
+            b.row(Live::Wardrobe, "Body & Physique").show,
+            Shown::Opens(Live::Body, String::new())
+        );
+        let labels = b.labels(Live::Body);
+        assert_eq!(
+            labels[..6],
+            [
+                "Character",
+                "Preset",
+                "Body Fat",
+                "Muscle",
+                "Buttocks Size",
+                "Buttocks Weight"
+            ]
+        );
+        assert_eq!(
+            b.row(Live::Body, "Character").show,
+            Shown::Info("Lucia".into())
+        );
+        // Max Lower Body: the game's maximum on the glutes, hips and thighs.
+        while b.row(Live::Body, "Preset").show != Shown::Choice("Max Lower Body".into()) {
+            b.press(Live::Body, "Preset", 1);
+        }
+        assert!(
+            b.stage.game.sent.is_empty(),
+            "choosing a preset gives nothing"
+        );
+        let (mark, text) = said_mark(b.press(Live::Body, "Preset", 0));
+        assert_eq!(mark, Mark::Sent, "no read-back of a shape: never APPLIED");
+        assert!(text.contains("Lucia's body"), "{text}");
+        assert!(b.stage.game.sent.iter().any(|c| matches!(c, Cmd::SetGranularBodyMorph { expr_hash: GLUTES, value, nearest_npc: false } if *value == 1.5)));
+        assert!(b.stage.game.sent.iter().any(|c| matches!(c, Cmd::SetGranularBodyMorph { expr_hash: HIPS, value, nearest_npc: false } if *value == 1.5)));
+        assert_eq!(
+            b.row(Live::Body, "Buttocks Size").show,
+            Shown::Choice("+1.50".into())
+        );
+        assert_eq!(
+            b.row(Live::Body, "Character").show,
+            Shown::Info("Lucia (changed)".into())
+        );
+        // Left and Right: a step of 0.25, kept within the game's range.
+        b.press(Live::Body, "Buttocks Size", 1);
+        assert_eq!(
+            b.row(Live::Body, "Buttocks Size").show,
+            Shown::Choice("+1.50".into()),
+            "at its most"
+        );
+        b.press(Live::Body, "Buttocks Size", -1);
+        assert_eq!(
+            b.row(Live::Body, "Buttocks Size").show,
+            Shown::Choice("+1.25".into())
+        );
+        // Saved for Lucia; Jason is another body, the game's own.
+        assert_eq!(
+            said_mark(b.press(Live::Body, "Save Physique", 0)).0,
+            Mark::Confirmed
+        );
+        assert!(
+            b.p.physiques[0].contains("6771D74B=1.25"),
+            "{}",
+            b.p.physiques[0]
+        );
+        b.stage.game.sent.clear();
+        b.stage.game.facts.lead = Some(Lead::Jason);
+        let switched = b.settle();
+        assert!(
+            switched.iter().any(|o| o.text.contains("Now Jason")),
+            "{switched:?}"
+        );
+        assert!(
+            b.stage
+                .game
+                .sent
+                .iter()
+                .any(|c| matches!(c, Cmd::ResetAllGranularBodyMorphs { nearest_npc: false }))
+        );
+        assert!(
+            !b.stage
+                .game
+                .sent
+                .iter()
+                .any(|c| matches!(c, Cmd::SetGranularBodyMorph { .. })),
+            "Lucia's morphs are not Jason's"
+        );
+        assert_eq!(
+            b.row(Live::Body, "Buttocks Size").show,
+            Shown::Choice("+0.00".into())
+        );
+        assert_eq!(
+            said_mark(b.press(Live::Body, "Load Saved Physique", 0)).0,
+            Mark::Unavailable,
+            "nothing saved for Jason"
+        );
+        // Copy from Lucia, then back to the game's own.
+        b.press(Live::Body, "Copy From Lucia", 0);
+        assert_eq!(
+            b.row(Live::Body, "Buttocks Size").show,
+            Shown::Choice("+1.25".into())
+        );
+        b.press(Live::Body, "Restore Default", 0);
+        assert_eq!(
+            b.row(Live::Body, "Character").show,
+            Shown::Info("Jason".into())
+        );
+        // Back to Lucia: hers is given again; Load gives the saved one.
+        b.stage.game.sent.clear();
+        b.stage.game.facts.lead = Some(Lead::Lucia);
+        b.settle();
+        assert!(b.stage.game.sent.iter().any(|c| matches!(c, Cmd::SetGranularBodyMorph { expr_hash: GLUTES, value, nearest_npc: false } if *value == 1.25)));
+        assert_eq!(
+            said_mark(b.press(Live::Body, "Load Saved Physique", 0)).0,
+            Mark::Sent
+        );
+        // As an animal, or another character: refused.
+        b.stage.game.facts.animal = true;
+        assert_eq!(
+            said_mark(b.press(Live::Body, "Buttocks Size", 1)).0,
+            Mark::Unavailable
+        );
+        b.stage.game.facts.animal = false;
+        b.stage.game.facts.lead = None;
+        assert_eq!(
+            said_mark(b.press(Live::Body, "Hips Width", 1)).0,
+            Mark::Unavailable
+        );
+        // A saved physique written by hand: a morph past its own range is
+        // brought into it (Buttocks Muscle goes no lower than -0.5).
+        const GLUTES_MUSCLE: u32 = 0x1342_F586;
+        b.stage.game.facts.lead = Some(Lead::Lucia);
+        b.p.physiques[Lead::Lucia.at()] = format!("0,0;{GLUTES_MUSCLE:08X}=-1");
+        b.press(Live::Body, "Load Saved Physique", 0);
+        assert_eq!(b.a.body(Lead::Lucia).morph(GLUTES_MUSCLE), -0.5);
+        // While a lead's physique is not the game's own the game is watched
+        // (for the story's switch); with both the game's own, it is not.
+        assert!(b.a.watching());
+        b.press(Live::Body, "Restore Default", 0);
+        b.settle();
+        assert!(b.a.body(Lead::Jason).is_default());
+        assert!(
+            !b.a.watching(),
+            "nothing to give on a switch: nothing watched"
+        );
+    }
+
+    #[test]
+    fn every_preset_stays_in_the_games_ranges() {
+        let morphs = Stage::ready().morphs;
+        for name in PRESETS {
+            let p = preset(name, &morphs, 7);
+            assert!(
+                (-1.0..=1.0).contains(&p.fat) && (-0.5..=1.0).contains(&p.muscle),
+                "{name}: {p:?}"
+            );
+            for &(h, v) in &p.morphs {
+                let m = morphs.iter().find(|m| m.hash == h).expect("a listed morph");
+                assert!(v >= m.min && v <= m.max, "{name}: {} {v}", m.name);
+            }
+            // What the settings file keeps reads back the same.
+            let back = Physique::parse(&p.text()).expect("parses");
+            assert_eq!(back.morphs.len(), p.morphs.len(), "{name}");
+        }
+        assert!(preset("Default", &morphs, 0).is_default());
+        assert_ne!(preset("Random", &morphs, 1), preset("Random", &morphs, 2));
     }
 
     #[test]

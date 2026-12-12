@@ -196,6 +196,7 @@ Motion) are left out of the menu, not shown greyed.
 |---|---|
 | **Player & Movement** | God Mode, Unlimited Stamina, Clear Wanted Level, Never Wanted, Wanted Level, Heal, Refill Stamina & Cores, Clear Bounty & Heat, Max All Stats, Clean Player, Super Jump, Fast Run, Fast Swim, No Ragdoll, Seatbelt, Invisible, Ignored by Everyone, Never Drown |
 | **Health & Consumables** | your health and its most (read from the game), Heal, Refill Stamina & Cores, and items given through the game's own inventory: what the game files under Medical & Buffs (Adrenaline, First Aid Kit, Trauma Kit, the Manifesticks, and also its Ammo Pack and Explosives Pack) and food (Zombix and the rest), asked by an Amount of 1, 5, 10 or 25 (Left and Right on an item change it). A gift is `APPLIED` when the game's inventory takes it (a transaction it issues; it may be a carried sub-inventory, and on the engine's fallback path only one may be added). Heal and Refill work as an animal; items do not. How many you then hold is not read (there is no verified count), so there is no "unlimited" or "maximum" for items |
+| **Body & Physique** (from Wardrobe) | for Lucia and Jason apart: the game's body fat (-1 to 1) and muscle (-0.5 to 1), and its 27 body morphs in their own ranges, the lower body first (Buttocks Size, Weight and Muscle; Hips Width and Muscle; Waist; Thighs; Calves), then torso, bust, back and shoulders, arms, neck. Presets: Default, Slim, Fit, Athletic, Curvy, Muscular, Max Muscle, Heavy, Max Fat, Max Lower Body, Random. Copy From the other lead, Save Physique and Load Saved Physique (kept in `chocolate-menu.toml`), Restore Default. Changes say `SENT`: the game gives no read-back of a shape. The body only: the profile's Muscle and Body Fat figures and the save's stats are not written. When the lead played changes, that lead's physique is given to the body |
 | **Money & Banking** | the BuckMe bank and pocket cash balances, the amount (presets, or Custom Amount typed in), Deposit to BuckMe Bank, Add to Pocket Cash, Unlock Cash Caps |
 | **Wardrobe** | Next Outfit, Browse Outfits (those of the playing character's rig; Outfits Of shows another's), **Restore Original Outfit** (the outfit worn before this menu first changed anything), Save Current Look and Saved Looks (kept on disk), Random Outfit, the clothing slots, **Remove Item** (hat, glasses, mask, jacket, top, bottoms, footwear, bag, watch, gloves, dress), **Remove All Clothing** (outer clothing off; the model's base body layers stay), Clean Clothes |
 | **Vehicles** | Spawn Vehicle (Search by name or model, classes, every vehicle the game lists), Spawn & Enter, Duplicate & Enter, **Save This Build** and **Saved Builds** (model, with the paint and Max Upgrades set from this menu; Left twice deletes one), Repair, Paint, Max Upgrades, **Customize** (the parts of the vehicle you are in, a row a category as the game offers them: hood, bumpers, spoiler, skirts, rims, tyres, engine, brakes, suspension and the rest; Left and Right fit the part before or after, and the game's own read of the part fitted confirms it), Vehicle God Mode, Auto Repair, Infinite Fuel, Refill Fuel, Wash, Flip Upright, Rainbow Paint, Into Nearest Vehicle, Delete This Vehicle |
@@ -461,6 +462,19 @@ switch was set, not that the game was read (D3); judge by the game.
 | Health | take damage, look | the figure falls; Heal: back to its most |
 | Adrenaline, Zombix, First Aid Kit | Amount 5, Enter on each; open the game's own inventory | `APPLIED`, and 5 more of each in the inventory (fewer, or none in the visible inventory, is a finding: note which) |
 | Any item, as an animal (Play As) | Enter | `UNAVAILABLE`, nothing given |
+
+**Body & Physique** (Wardrobe > Body & Physique)
+
+| Row | Steps | Expected |
+|---|---|---|
+| Preset Max Lower Body, as Lucia | Enter; look from behind | fuller glutes, hips and thighs at once; `SENT` |
+| Buttocks Size, Hips Width, Thighs Weight | Left / Right | the shape changes a step each press; stops at the range's end |
+| Body Fat, Muscle | Left / Right | heavier / leaner, more / less muscle |
+| Lucia and Jason apart | shape Lucia; switch to Jason (story switch) | Jason has his own (unchanged) body; back to Lucia: hers returns |
+| Lucia and Jason apart, the moment of the switch | watch the other lead as the switch ends | note whether the other lead shows the first one's shape for a moment before their own is given |
+| Save Physique, Restore Default, Load Saved Physique | in that order | saved; back to normal; the saved shape again |
+| Restore Default, after the game changed fat or muscle itself (eating, training) | Restore Default; play on | morphs off, fat and muscle neutral; note whether the game's own fat and muscle come back, and when |
+| Outfits, cutscenes, a save and load | after a change | clothes fit the shape; note any clipping or a cutscene that resets it |
 
 **Money & Banking**
 

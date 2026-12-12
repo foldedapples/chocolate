@@ -214,11 +214,30 @@ pub struct Prefs {
     pub builds: Vec<Build>,
     /// The weapons "Give Saved Loadout" gives.
     pub loadout: Vec<Fav>,
+    /// Lucia's and Jason's saved physiques (Body & Physique), as
+    /// `actions::Physique::text` writes them; empty: none saved.
+    pub physiques: [String; 2],
 }
 
 impl Default for Prefs {
     fn default() -> Prefs {
-        Prefs { key: 0, shortcut: true, first: SHORTCUT.0, second: SHORTCUT.1, right: true, keep_speed: false, speed: 1.0, deposit: 100_000, enter: true, vehicle: None, favorites: Vec::new(), recent: Vec::new(), builds: Vec::new(), loadout: Vec::new() }
+        Prefs {
+            key: 0,
+            shortcut: true,
+            first: SHORTCUT.0,
+            second: SHORTCUT.1,
+            right: true,
+            keep_speed: false,
+            speed: 1.0,
+            deposit: 100_000,
+            enter: true,
+            vehicle: None,
+            favorites: Vec::new(),
+            recent: Vec::new(),
+            builds: Vec::new(),
+            loadout: Vec::new(),
+            physiques: [String::new(), String::new()],
+        }
     }
 }
 
@@ -273,7 +292,10 @@ impl Prefs {
              # and the weapons of the saved loadout: all written by the menu.\n\
              recent_actors = [{recent}]\n\
              vehicle_builds = [{builds}]\n\
-             loadout = [{loadout}]\n",
+             loadout = [{loadout}]\n\
+             # Saved physiques (Body & Physique): fat,muscle;morph=value... written by the menu.\n\
+             physique_lucia = {}\n\
+             physique_jason = {}\n",
             toml::quote(self.key_name()),
             self.shortcut,
             toml::quote(BUTTONS[self.first].0),
@@ -283,6 +305,8 @@ impl Prefs {
             format_speed(self.speed),
             self.deposit,
             self.enter,
+            toml::quote(&self.physiques[0]),
+            toml::quote(&self.physiques[1]),
             vehicle = self.vehicle.as_ref().map_or(String::new(), |v| format!("spawn_vehicle = {}\n", toml::quote(&v.text()))),
             favorites = self.favorites.iter().map(|f| toml::quote(&f.text())).collect::<Vec<_>>().join(", "),
             recent = self.recent.iter().map(|f| toml::quote(&f.text())).collect::<Vec<_>>().join(", "),
@@ -371,9 +395,19 @@ impl Prefs {
                         }
                     }
                 }
+                ("physique_lucia" | "physique_jason", Value::Str(text)) => {
+                    let at = usize::from(key == "physique_jason");
+                    if text.trim().is_empty() || super::actions::Physique::parse(text).is_some() {
+                        p.physiques[at] = text.trim().to_owned();
+                    } else {
+                        bad("not a physique as the menu writes it");
+                    }
+                }
                 (
-                    "open_key" | "pad_combo" | "pad_shortcut" | "pad_button_1" | "pad_button_2" | "side" | "keep_game_speed" | "enter_after_spawn" | "spawn_vehicle" | "favorites" | "recent_actors"
-                    | "vehicle_builds" | "loadout",
+                    "open_key" | "pad_combo" | "pad_shortcut" | "pad_button_1" | "pad_button_2"
+                    | "side" | "keep_game_speed" | "enter_after_spawn" | "spawn_vehicle"
+                    | "favorites" | "recent_actors" | "vehicle_builds" | "loadout"
+                    | "physique_lucia" | "physique_jason",
                     _,
                 ) => {
                     bad("not a value it takes")
@@ -425,7 +459,15 @@ mod tests {
                 Build { name: "Coupe: mine".into(), hash64: 0x1A2B, paint: Some([74, 44, 26]), maxed: true },
                 Build { name: "Bike".into(), hash64: 0x77, paint: None, maxed: false },
             ],
-            loadout: vec![Fav { kind: FavKind::Weapon, key: 0x51, name: "Pistol".into() }],
+            loadout: vec![Fav {
+                kind: FavKind::Weapon,
+                key: 0x51,
+                name: "Pistol".into(),
+            }],
+            physiques: [
+                "0.20,0.00;6771D74B=1.50;15D0A4A8=0.80".into(),
+                String::new(),
+            ],
         };
         let (q, wrong) = Prefs::parse(&p.text());
         assert!(wrong.is_empty(), "{wrong:?}");

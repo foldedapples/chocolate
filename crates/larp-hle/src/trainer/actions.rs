@@ -102,6 +102,8 @@ pub(super) struct Facts {
     /// The vehicle the player is in, and its model.
     pub vehicle: u64,
     pub vehicle_model: u64,
+    /// A vehicle's parts, as the game read them last.
+    pub parts: Parts,
     /// The vehicle spawned last, and how many spawns have succeeded.
     pub spawned: u64,
     pub spawns: u64,
@@ -121,6 +123,68 @@ pub(super) struct Facts {
     pub props: u64,
     /// The character has no health left.
     pub dead: bool,
+}
+
+/// A vehicle's parts as the game read them last (the engine's scan of
+/// the vehicle's mod categories, on the game's thread).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct Parts {
+    /// The vehicle read; zero before any was.
+    pub vehicle: u64,
+    pub slots: Vec<Slot>,
+}
+
+/// One category of parts (the hood, the tyres): the game's hash of it, its
+/// name, the parts it offers with their names, and the part fitted (zero:
+/// none).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Slot {
+    pub cat: u32,
+    pub name: String,
+    pub parts: Vec<(u32, String)>,
+    pub fitted: u32,
+}
+
+impl Parts {
+    pub(super) fn slot(&self, cat: u32) -> Option<&Slot> {
+        self.slots.iter().find(|s| s.cat == cat)
+    }
+
+    /// The parts of `vehicle` from a scan (`now`), with what the scan before
+    /// it saw of the same vehicle: the engine's scan leaves out a category
+    /// whose one part is fitted (there is no other to choose), so one seen
+    /// before with a single part and gone now is kept, that part fitted.
+    pub(super) fn seen(before: &Parts, vehicle: u64, mut now: Vec<Slot>) -> Parts {
+        if before.vehicle == vehicle {
+            for s in &before.slots {
+                if s.parts.len() == 1 && now.iter().all(|n| n.cat != s.cat) {
+                    now.push(Slot {
+                        fitted: s.parts[0].0,
+                        ..s.clone()
+                    });
+                }
+            }
+        }
+        // The engine's order: its preset composites first, then by name,
+        // the categories it has no name for last.
+        let rank = |s: &Slot| {
+            (
+                if s.name.eq_ignore_ascii_case("Preset Composites") {
+                    0
+                } else if s.name.starts_with("Mod Slot 0x") {
+                    2
+                } else {
+                    1
+                },
+                s.name.clone(),
+            )
+        };
+        now.sort_by_key(rank);
+        Parts {
+            vehicle,
+            slots: now,
+        }
+    }
 }
 
 impl Facts {
@@ -227,6 +291,16 @@ enum Pending {
     /// The original character is being put back.
     Unswap { to: u64, since: u64 },
     Actor { name: String, actors: u64, since: u64 },
+    /// `part` (zero: none) is being fitted in category `cat` of `vehicle`;
+    /// `again`: the parts were read once more after a first read said no.
+    Part {
+        cat: u32,
+        part: u32,
+        name: String,
+        vehicle: u64,
+        again: bool,
+        since: u64,
+    },
 }
 
 impl Pending {
@@ -237,7 +311,8 @@ impl Pending {
             Pending::Wanted { .. } => "Clear Wanted Level".into(),
             Pending::Outfit { name, .. }
             | Pending::Model { name, .. }
-            | Pending::Actor { name, .. } => name.clone(),
+            | Pending::Actor { name, .. }
+            | Pending::Part { name, .. } => name.clone(),
             Pending::Restore { .. } => "Restore Original Outfit".into(),
             Pending::Spawn { name, copy, .. } => {
                 if *copy {
@@ -499,6 +574,65 @@ impl Actions {
             since: f.ticks,
         });
         outcome(Mark::Working, format!("{name}: spawning nearby..."))
+    }
+
+    /// Fits `part` (named `name`; zero takes off what is fitted) in the
+    /// category `cat` of the vehicle the player is in. The parts are read
+    /// again right after, on the same tick, and the part fitted is what
+    /// confirms it.
+    pub(super) fn part(
+        &mut self,
+        g: &mut (impl Game + ?Sized),
+        cat: u32,
+        part: u32,
+        name: &str,
+    ) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        if f.vehicle == 0 {
+            return outcome(
+                Mark::Unavailable,
+                "Get in a vehicle first: its parts are changed while you are in it.",
+            );
+        }
+        let Some(slot) = f.parts.slot(cat).filter(|_| f.parts.vehicle == f.vehicle) else {
+            return outcome(
+                Mark::Unavailable,
+                "This vehicle's parts have not been read yet; try again in a moment.",
+            );
+        };
+        let what = format!("{}: {name}", slot.name);
+        if slot.fitted == part {
+            return outcome(Mark::Confirmed, format!("{what} is fitted already."));
+        }
+        let cmd = if part == 0 {
+            Cmd::RemoveVehicleLscItem {
+                cat_hash: cat,
+                item_hash: slot.fitted,
+            }
+        } else {
+            Cmd::ApplyVehicleLscItem {
+                cat_hash: cat,
+                item_hash: part,
+            }
+        };
+        if let Err(o) = Self::sent(g, cmd).and_then(|()| Self::sent(g, Cmd::ScanVehicleLscMods)) {
+            return o;
+        }
+        // The newest choice of a category is the one confirmed.
+        self.pending
+            .retain(|w| !matches!(w.p, Pending::Part { cat: c, .. } if c == cat));
+        self.wait(Pending::Part {
+            cat,
+            part,
+            name: what.clone(),
+            vehicle: f.vehicle,
+            again: false,
+            since: f.ticks,
+        });
+        outcome(Mark::Working, format!("{what}: fitting..."))
     }
 
     /// Spawns a vehicle saved with what this menu gave it, and seats the
@@ -802,6 +936,57 @@ impl Actions {
                 }
                 late(*since).then(|| outcome(Mark::Failed, format!("{name}: the game did not spawn it (the model did not load).")))
             }
+            Pending::Part {
+                cat,
+                part,
+                name,
+                vehicle,
+                again,
+                since,
+            } => {
+                if !settled(*since) {
+                    return None;
+                }
+                let read = (f.parts.vehicle == *vehicle)
+                    .then(|| f.parts.slot(*cat).map(|s| s.fitted))
+                    .flatten();
+                if read == Some(*part) {
+                    let text = if *part == 0 {
+                        format!("{name}: taken off (the game reads nothing fitted).")
+                    } else {
+                        format!("{name}: fitted (the game reads it back).")
+                    };
+                    return Some(outcome(Mark::Confirmed, text));
+                }
+                // One more read, in case the game took the part a tick late.
+                if !*again {
+                    *again = true;
+                    *since = f.ticks;
+                    if !g.send(Cmd::ScanVehicleLscMods) {
+                        return Some(outcome(
+                            Mark::Failed,
+                            format!(
+                                "{name}: not confirmed, and the game's queue is full to read the parts again."
+                            ),
+                        ));
+                    }
+                    return None;
+                }
+                Some(outcome(
+                    Mark::Failed,
+                    match read {
+                        _ if f.parts.vehicle != *vehicle => {
+                            format!("{name}: not confirmed, the parts read are of another vehicle.")
+                        }
+                        None => format!(
+                            "{name}: not confirmed, the game no longer lists this category for the vehicle."
+                        ),
+                        Some(_) => format!(
+                            "{name}: the game did not take it; it reads another part fitted."
+                        ),
+                    },
+                ))
+            }
         }
     }
 }
@@ -827,6 +1012,10 @@ pub(super) mod tests {
         pub level: i32,
         /// A model the made-up game cannot load.
         pub no_model: Option<u64>,
+        /// The parts of the vehicle the player is in, as they are; a part
+        /// the made-up game does not fit.
+        pub garage: Vec<Slot>,
+        pub refuses_part: Option<u32>,
     }
 
     /// The model the made-up game's player starts as.
@@ -875,6 +1064,43 @@ pub(super) mod tests {
                         self.facts.lead = Some(Lead::Lucia);
                     }
                     Cmd::SpawnPedEx { hash64, .. } if self.no_model != Some(hash64) => self.facts.actors += 1,
+                    // As the engine does, the parts last read are changed
+                    // to what was asked at once, whether the game took it
+                    // or not: only a read after says.
+                    Cmd::ApplyVehicleLscItem {
+                        cat_hash,
+                        item_hash,
+                    }
+                    | Cmd::RemoveVehicleLscItem {
+                        cat_hash,
+                        item_hash,
+                    } => {
+                        let to = if matches!(cmd, Cmd::ApplyVehicleLscItem { .. }) {
+                            item_hash
+                        } else {
+                            0
+                        };
+                        if let Some(s) = self
+                            .facts
+                            .parts
+                            .slots
+                            .iter_mut()
+                            .find(|s| s.cat == cat_hash)
+                        {
+                            s.fitted = to;
+                        }
+                        if self.refuses_part != Some(item_hash)
+                            && let Some(s) = self.garage.iter_mut().find(|s| s.cat == cat_hash)
+                        {
+                            s.fitted = to;
+                        }
+                    }
+                    Cmd::ScanVehicleLscMods => {
+                        self.facts.parts = Parts {
+                            vehicle: self.facts.vehicle,
+                            slots: self.garage.clone(),
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -1224,5 +1450,193 @@ pub(super) mod tests {
         assert_eq!(dollars(1_000), "$1,000");
         assert_eq!(dollars(10_000_000), "$10,000,000");
         assert_eq!(dollars(-1_250), "-$1,250");
+    }
+
+    /// The hood and the tyres of the made-up vehicle the player is in,
+    /// their parts read once.
+    pub(in super::super) const CAR: u64 = 0x4000;
+    pub(in super::super) const HOOD: u32 = 0x659D_A09B;
+    pub(in super::super) const TYRES: u32 = 0x85BE_39BE;
+
+    pub(in super::super) fn in_a_car() -> Fake {
+        let mut g = Fake::ready();
+        g.facts.vehicle = CAR;
+        let slot = |cat, name: &str, parts: &[(u32, &str)], fitted| Slot {
+            cat,
+            name: name.into(),
+            parts: parts.iter().map(|&(h, n)| (h, n.into())).collect(),
+            fitted,
+        };
+        g.garage = vec![
+            slot(
+                HOOD,
+                "Hood / Bonnet",
+                &[
+                    (0xA1, "Stock Hood"),
+                    (0xA2, "Carbon Hood"),
+                    (0xA3, "Vented Hood"),
+                ],
+                0xA1,
+            ),
+            slot(
+                TYRES,
+                "Tyres",
+                &[(0xB1, "Street"), (0xB2, "Off-Road")],
+                0xB1,
+            ),
+        ];
+        g.send(Cmd::ScanVehicleLscMods);
+        g.tick();
+        g.sent.clear();
+        g
+    }
+
+    #[test]
+    fn a_part_is_confirmed_by_the_parts_read_after_it_not_by_the_engines_own_note() {
+        let (mut a, mut g) = (Actions::default(), in_a_car());
+        let o = a.part(&mut g, HOOD, 0xA2, "Carbon Hood");
+        assert_eq!(
+            (o.mark, o.text.as_str()),
+            (Mark::Working, "Hood / Bonnet: Carbon Hood: fitting...")
+        );
+        assert!(matches!(
+            g.sent[..],
+            [
+                Cmd::ApplyVehicleLscItem {
+                    cat_hash: HOOD,
+                    item_hash: 0xA2
+                },
+                Cmd::ScanVehicleLscMods
+            ]
+        ));
+        let done = settle(&mut a, &mut g);
+        assert_eq!(
+            done,
+            [outcome(
+                Mark::Confirmed,
+                "Hood / Bonnet: Carbon Hood: fitted (the game reads it back)."
+            )]
+        );
+        assert_eq!(g.facts.parts.slot(HOOD).map(|s| s.fitted), Some(0xA2));
+        // Asked again: nothing sent.
+        g.sent.clear();
+        assert_eq!(
+            a.part(&mut g, HOOD, 0xA2, "Carbon Hood").mark,
+            Mark::Confirmed
+        );
+        assert!(g.sent.is_empty() && !a.working());
+        // A part the game does not take: the engine notes it at once, the
+        // read after says otherwise, and so does one more read.
+        g.refuses_part = Some(0xB2);
+        assert_eq!(a.part(&mut g, TYRES, 0xB2, "Off-Road").mark, Mark::Working);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].mark, Mark::Failed, "{}", done[0].text);
+        assert!(
+            done[0].text.contains("reads another part"),
+            "{}",
+            done[0].text
+        );
+        assert_eq!(
+            g.sent
+                .iter()
+                .filter(|c| matches!(c, Cmd::ScanVehicleLscMods))
+                .count(),
+            2,
+            "read once more before it is called failed"
+        );
+    }
+
+    #[test]
+    fn a_part_needs_the_vehicle_whose_parts_were_read() {
+        let (mut a, mut g) = (Actions::default(), in_a_car());
+        // Taken off: zero is none fitted; the part removed is the one fitted.
+        assert_eq!(a.part(&mut g, HOOD, 0, "None").mark, Mark::Working);
+        assert!(matches!(
+            g.sent[..],
+            [
+                Cmd::RemoveVehicleLscItem {
+                    cat_hash: HOOD,
+                    item_hash: 0xA1
+                },
+                Cmd::ScanVehicleLscMods
+            ]
+        ));
+        let done = settle(&mut a, &mut g);
+        assert_eq!(
+            done[0].text,
+            "Hood / Bonnet: None: taken off (the game reads nothing fitted)."
+        );
+        // In another vehicle, or on foot: nothing is sent.
+        g.sent.clear();
+        g.facts.vehicle = CAR + 0x100;
+        assert_eq!(
+            a.part(&mut g, HOOD, 0xA2, "Carbon Hood").mark,
+            Mark::Unavailable
+        );
+        g.facts.vehicle = 0;
+        assert_eq!(
+            a.part(&mut g, HOOD, 0xA2, "Carbon Hood").mark,
+            Mark::Unavailable
+        );
+        g.facts.vehicle = CAR;
+        g.facts.session = Session::Loading;
+        assert_eq!(
+            a.part(&mut g, HOOD, 0xA2, "Carbon Hood").mark,
+            Mark::Unavailable
+        );
+        assert!(g.sent.is_empty() && !a.working());
+    }
+
+    #[test]
+    fn a_category_the_scan_leaves_out_once_its_one_part_is_fitted_is_kept() {
+        let slot = |cat, name: &str, parts: &[u32], fitted| Slot {
+            cat,
+            name: name.into(),
+            parts: parts.iter().map(|&h| (h, format!("{h:X}"))).collect(),
+            fitted,
+        };
+        let before = Parts {
+            vehicle: CAR,
+            slots: vec![
+                slot(1, "Spoiler", &[0x51], 0),
+                slot(2, "Hood / Bonnet", &[0xA1, 0xA2], 0xA1),
+            ],
+        };
+        // The spoiler fitted: the scan has only the hood now.
+        let now = Parts::seen(
+            &before,
+            CAR,
+            vec![slot(2, "Hood / Bonnet", &[0xA1, 0xA2], 0xA2)],
+        );
+        assert_eq!(
+            now,
+            Parts {
+                vehicle: CAR,
+                slots: vec![
+                    slot(2, "Hood / Bonnet", &[0xA1, 0xA2], 0xA2),
+                    slot(1, "Spoiler", &[0x51], 0x51)
+                ]
+            }
+        );
+        // Kept while it stays out; a category of two parts that goes is gone.
+        assert_eq!(
+            Parts::seen(&now, CAR, Vec::new()).slots,
+            [slot(1, "Spoiler", &[0x51], 0x51)]
+        );
+        // Another vehicle starts anew; and the engine's order is kept.
+        let other = Parts::seen(
+            &now,
+            CAR + 1,
+            vec![
+                slot(3, "Wheels", &[1, 2], 1),
+                slot(4, "Preset Composites", &[5, 6], 0),
+                slot(5, "Mod Slot 0x00000005", &[7, 8], 0),
+            ],
+        );
+        assert_eq!(
+            other.slots.iter().map(|s| s.cat).collect::<Vec<_>>(),
+            [4, 3, 5]
+        );
     }
 }

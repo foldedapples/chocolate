@@ -21,8 +21,8 @@ use m0_trainer_engine as eng;
 use m0_trainer_engine::hook;
 use m0_trainer_engine::{MainThreadCmd as Cmd, protag_swap};
 
-use super::actions::{Actions, Facts, Game, Lead, Mark, Outcome, Session, dollars};
 use super::actions::Custom;
+use super::actions::{Actions, Facts, Game, Lead, Mark, Outcome, Parts, Session, Slot, dollars};
 use super::packs::{self, Base, Stopped, Tune};
 use super::pads::Pad;
 use super::prefs::{Build, DEPOSITS, Fav, FavKind, MOST_BUILDS, MOST_FAVORITES, MOST_LOADOUT, MOST_RECENT, Prefs};
@@ -75,6 +75,8 @@ pub(super) enum Live {
     WeaponSearch,
     /// The vehicles saved with what this menu gave them.
     Builds,
+    /// The parts of the vehicle the player is in, a row a category.
+    Parts,
     Fun,
     /// The community packs in the player's packs folder.
     Packs,
@@ -111,6 +113,7 @@ impl Live {
             Live::Actor(_) => "Actor",
             Live::WeaponSearch => "Weapon Search",
             Live::Builds => "Saved Builds",
+            Live::Parts => "Customize",
             Live::Fun => "Glitches & Fun",
             Live::Packs => "Community Packs",
             Live::Pack(_) => "Pack",
@@ -127,7 +130,7 @@ impl Live {
             Live::Player => "Health, stamina, god mode, Never Wanted, super jump and run.",
             Live::Money => "The BuckMe bank balance and pocket cash, deposits of any amount.",
             Live::Wardrobe => "Outfits worn at once, saved looks, Restore Original.",
-            Live::Vehicle => "Spawn, duplicate, repair, paint, upgrades, fuel.",
+            Live::Vehicle => "Spawn, duplicate, repair, paint, parts, upgrades, fuel.",
             Live::Weapons => "Give any weapon, a saved loadout, ammo, no reload.",
             Live::Fun => "Low gravity, moon jump, super speed, car jump, random traffic; Reset All Effects.",
             Live::Packs => "Characters made by players: data-only packs with looks and abilities.",
@@ -460,6 +463,10 @@ enum Run {
     AllOff,
     MaxUpgrades,
     Paint,
+    /// Reads the parts of the vehicle the player is in, and opens them.
+    Customize,
+    /// Fits the part before or after in a category of parts.
+    Part(u32),
     SavePlace,
     Favorite(Fav),
     PlayAs(u64),
@@ -617,6 +624,43 @@ fn model_of(entity: u64) -> u64 {
         .unwrap_or(0)
 }
 
+/// The parts the engine's last scan read, with what it read before of the
+/// same vehicle ([`Parts::seen`]); a part the game gives no name is
+/// named by its place.
+fn parts_read() -> Parts {
+    static SEEN: Mutex<Parts> = Mutex::new(Parts {
+        vehicle: 0,
+        slots: Vec::new(),
+    });
+    let (vehicle, cats) = hook::lsc_categories_snapshot();
+    let slots = cats
+        .into_iter()
+        .map(|c| Slot {
+            cat: c.cat_hash,
+            parts: c
+                .items
+                .iter()
+                .enumerate()
+                .map(|(i, &h)| {
+                    (
+                        h,
+                        c.item_names
+                            .get(i)
+                            .filter(|n| !n.trim().is_empty())
+                            .cloned()
+                            .unwrap_or_else(|| format!("Part {}", i + 1)),
+                    )
+                })
+                .collect(),
+            name: c.label,
+            fitted: c.current_item,
+        })
+        .collect();
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    *seen = Parts::seen(&seen, vehicle, slots);
+    seen.clone()
+}
+
 /// The game, through the engine.
 pub(super) struct Real;
 
@@ -692,6 +736,7 @@ impl Game for Real {
             wanted,
             vehicle,
             vehicle_model: model_of(vehicle),
+            parts: parts_read(),
             spawned: d.last_spawned_veh,
             spawns: hook::spawn_success_count(),
             spawn_pending: hook::has_pending_spawn(),
@@ -1181,6 +1226,19 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             button("Repair", "Your vehicle as new.", Cmd::VehicleRepairSilent),
             entry("Paint", "Left and Right paint your vehicle.", Shown::Choice(PAINTS[l.paint].0.into()), Run::Paint),
             entry("Max Upgrades", "Every upgrade your vehicle can take.", Shown::Button, Run::MaxUpgrades),
+            entry(
+                "Customize",
+                "The parts of the vehicle you are in, as the game offers them: hood, bumpers, spoiler, rims, tyres, engine, brakes and the rest.",
+                Shown::Opens(
+                    Live::Parts,
+                    if f.vehicle != 0 && f.parts.vehicle == f.vehicle {
+                        f.parts.slots.len().to_string()
+                    } else {
+                        String::new()
+                    },
+                ),
+                Run::Customize,
+            ),
             toggle(g, "Vehicle God Mode", "Your vehicle takes no damage.", hook::LOOP_VEH_GOD),
             toggle(g, "Auto Repair", "Damage is repaired as it happens.", hook::LOOP_VEH_AUTO_REPAIR),
             toggle(g, "Infinite Fuel", "The tank never empties.", hook::LOOP_VEH_INF_FUEL),
@@ -1191,6 +1249,53 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             button("Into Nearest Vehicle", "You are put in the nearest vehicle.", Cmd::TeleportIntoNearestVehicle),
             button("Delete This Vehicle", "The vehicle you are in is removed.", Cmd::DeleteCurrentVehicle),
         ],
+        Live::Parts => {
+            let again = button(
+                "Read Parts Again",
+                "The game is asked anew which parts this vehicle offers, and which are fitted.",
+                Cmd::ScanVehicleLscMods,
+            );
+            let note = |label: &str, about: &str| {
+                entry(label, about, Shown::Info(String::new()), Run::Nothing)
+            };
+            if f.vehicle == 0 {
+                return vec![note(
+                    "Not in a vehicle",
+                    "Get in the vehicle to change, then open Customize again.",
+                )];
+            }
+            if f.parts.vehicle != f.vehicle {
+                return vec![
+                    note(
+                        "Reading the parts...",
+                        "The game lists them on its next tick, and they are shown here.",
+                    ),
+                    again,
+                ];
+            }
+            if f.parts.slots.is_empty() {
+                return vec![
+                    note(
+                        "No parts to choose",
+                        "The game offers no choice of parts for this vehicle.",
+                    ),
+                    again,
+                ];
+            }
+            let mut out: Vec<Entry> = f
+                .parts
+                .slots
+                .iter()
+                .map(|s| {
+                    let fitted = part_choices(s).into_iter().find(|c| c.0 == s.fitted).map_or_else(|| "other".to_owned(), |c| c.1);
+                    let mut e = entry(s.name.clone(), "Left and Right fit the part before or after; the game reads the part fitted back.", Shown::Choice(fitted), Run::Part(s.cat));
+                    e.key = u64::from(s.cat);
+                    e
+                })
+                .collect();
+            out.push(again);
+            out
+        }
         Live::VehicleClasses => {
             let all = g.vehicles();
             let found = all.iter().filter(|v| matches(v, &l.search)).count();
@@ -1644,6 +1749,13 @@ fn row_state(session: &Session, page: &str, keys: &[&str]) -> (String, String) {
     }
 }
 
+/// What a category of parts offers, in order: its parts, after "None"
+/// where nothing has to be fitted (nothing is, or it has one part only).
+fn part_choices(s: &Slot) -> Vec<(u32, String)> {
+    let none = (s.fitted == 0 || s.parts.len() == 1).then(|| (0, "None".to_owned()));
+    none.into_iter().chain(s.parts.iter().cloned()).collect()
+}
+
 /// The pack at place `at` of the list, if it read.
 fn pack_at(l: &Local, at: u16) -> Option<&packs::Pack> {
     l.packs.found.get(usize::from(at)).and_then(|f| f.pack.as_ref().ok())
@@ -1757,9 +1869,31 @@ fn confirm_or_step(run: &Run) -> bool {
 fn human_only(page: Live, run: &Run) -> bool {
     matches!(
         page,
-        Live::Wardrobe | Live::Outfits | Live::Looks | Live::Weapons | Live::WeaponClasses | Live::WeaponsOf(_) | Live::WeaponSearch | Live::Vehicle | Live::VehicleClasses | Live::Vehicles(_) | Live::VehicleSearch | Live::Builds
-    ) || matches!(run, Run::OutfitStep | Run::Outfit(_) | Run::RestoreOutfit | Run::SpawnChosen | Run::Spawn(_) | Run::Duplicate | Run::Weapon(_) | Run::GiveLoadout | Run::Build(_))
-        || matches!(run, Run::Favorite(fav) if matches!(fav.kind, FavKind::Vehicle | FavKind::Weapon | FavKind::Outfit))
+        Live::Wardrobe
+            | Live::Outfits
+            | Live::Looks
+            | Live::Weapons
+            | Live::WeaponClasses
+            | Live::WeaponsOf(_)
+            | Live::WeaponSearch
+            | Live::Vehicle
+            | Live::VehicleClasses
+            | Live::Vehicles(_)
+            | Live::VehicleSearch
+            | Live::Builds
+            | Live::Parts
+    ) || matches!(
+        run,
+        Run::OutfitStep
+            | Run::Outfit(_)
+            | Run::RestoreOutfit
+            | Run::SpawnChosen
+            | Run::Spawn(_)
+            | Run::Duplicate
+            | Run::Weapon(_)
+            | Run::GiveLoadout
+            | Run::Build(_)
+    ) || matches!(run, Run::Favorite(fav) if matches!(fav.kind, FavKind::Vehicle | FavKind::Weapon | FavKind::Outfit))
 }
 
 /// Puts `actor` first among those used lately.
@@ -1998,6 +2132,37 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             }
             cx.a.note_custom(f.vehicle, |c| c.maxed = true);
             sent(cx.g, Cmd::MaxUpgradeVehicle, label)
+        }
+        Run::Customize if confirm => {
+            if f.vehicle == 0 {
+                return said(Mark::Unavailable, "Customize: get in a vehicle first.");
+            }
+            if !cx.g.send(Cmd::ScanVehicleLscMods) {
+                return said(
+                    Mark::Unavailable,
+                    "Customize: the game's queue is full; try again.",
+                );
+            }
+            Done::Open(Live::Parts)
+        }
+        Run::Part(cat) => {
+            let Some(slot) = f
+                .parts
+                .slot(cat)
+                .filter(|_| f.parts.vehicle == f.vehicle && f.vehicle != 0)
+            else {
+                return said(
+                    Mark::Unavailable,
+                    "This vehicle's parts have not been read yet; Read Parts Again.",
+                );
+            };
+            let choices = part_choices(slot);
+            let to = match choices.iter().position(|c| c.0 == slot.fitted) {
+                Some(at) => step(at, by, choices.len()),
+                None => 0,
+            };
+            let (part, name) = choices[to].clone();
+            Done::Said(cx.a.part(cx.g, cat, part, &name))
         }
         Run::Paint => {
             if f.vehicle == 0 {
@@ -2639,6 +2804,92 @@ pub(super) mod tests {
             Done::Open(p) => format!("opens {p:?}"),
             Done::Type(f, t) => format!("types {f:?} {t}"),
         }
+    }
+
+    #[test]
+    fn customize_reads_the_parts_and_left_and_right_fit_them() {
+        use super::super::actions::tests::{HOOD, TYRES, in_a_car};
+        let mut b = Bench::new();
+        // On foot: nothing is read.
+        assert_eq!(
+            said_mark(b.press(Live::Vehicle, "Customize", 0)).0,
+            Mark::Unavailable
+        );
+        assert_eq!(b.labels(Live::Parts), ["Not in a vehicle"]);
+        b.stage.game = in_a_car();
+        // Opening it asks the game for the parts; the page waits for them.
+        b.stage.game.facts.parts = Parts::default();
+        assert_eq!(text(b.press(Live::Vehicle, "Customize", 0)), "opens Parts");
+        assert!(matches!(b.stage.game.sent[..], [Cmd::ScanVehicleLscMods]));
+        assert_eq!(
+            b.labels(Live::Parts),
+            ["Reading the parts...", "Read Parts Again"]
+        );
+        b.stage.game.tick();
+        assert_eq!(
+            b.labels(Live::Parts),
+            ["Hood / Bonnet", "Tyres", "Read Parts Again"]
+        );
+        assert_eq!(
+            b.row(Live::Vehicle, "Customize").show,
+            Shown::Opens(Live::Parts, "2".into())
+        );
+        assert_eq!(
+            b.row(Live::Parts, "Hood / Bonnet").show,
+            Shown::Choice("Stock Hood".into())
+        );
+        // Right: the next part, fitted and read back.
+        b.stage.game.sent.clear();
+        assert_eq!(
+            said_mark(b.press(Live::Parts, "Hood / Bonnet", 1)).0,
+            Mark::Working
+        );
+        assert!(matches!(
+            b.stage.game.sent[..],
+            [
+                Cmd::ApplyVehicleLscItem {
+                    cat_hash: HOOD,
+                    item_hash: 0xA2
+                },
+                Cmd::ScanVehicleLscMods
+            ]
+        ));
+        assert_eq!(b.settle().last().map(|o| o.mark), Some(Mark::Confirmed));
+        assert_eq!(
+            b.row(Live::Parts, "Hood / Bonnet").show,
+            Shown::Choice("Carbon Hood".into())
+        );
+        // Left from the first part of a category that needs one: the last.
+        b.stage.game.sent.clear();
+        b.press(Live::Parts, "Tyres", -1);
+        assert!(matches!(
+            b.stage.game.sent[..],
+            [
+                Cmd::ApplyVehicleLscItem {
+                    cat_hash: TYRES,
+                    item_hash: 0xB2
+                },
+                _
+            ]
+        ));
+        b.settle();
+        // A category with one part offers None too.
+        let spoiler = Slot {
+            cat: 7,
+            name: "Spoiler".into(),
+            parts: vec![(0x51, "Ducktail".into())],
+            fitted: 0x51,
+        };
+        assert_eq!(
+            part_choices(&spoiler),
+            [(0, "None".to_owned()), (0x51, "Ducktail".to_owned())]
+        );
+        // Played as an animal: not changed.
+        b.stage.game.facts.animal = true;
+        assert_eq!(
+            said_mark(b.press(Live::Parts, "Hood / Bonnet", 1)).0,
+            Mark::Unavailable
+        );
     }
 
     #[test]

@@ -22,7 +22,10 @@ pub enum Mark {
     /// The row opens a page.
     Chevron,
     /// A switch: on or off, and whether it can be used now.
-    Switch { on: bool, usable: bool },
+    Switch {
+        on: bool,
+        usable: bool,
+    },
 }
 
 /// The small picture on a row that opens a page, by what the page is.
@@ -126,7 +129,10 @@ fn unit(width: u32, height: u32) -> f32 {
 pub fn size(rows: usize, output: (u32, u32)) -> (u32, u32) {
     let u = unit(output.0, output.1);
     let px = |v: f32| (v * u).round() as u32;
-    (px(WIDTH), px(HEADER) + px(PATH) + rows.max(1) as u32 * px(ROW) + px(INFO) + px(KEYS) + px(FOOTER))
+    (
+        px(WIDTH),
+        px(HEADER) + px(PATH) + rows.max(1) as u32 * px(ROW) + px(INFO) + px(KEYS) + px(FOOTER),
+    )
 }
 
 /// Where a panel of `size` stands on an output: 15 from its side (the
@@ -182,9 +188,16 @@ impl Canvas {
     /// How much of the pixel at `(x, y)` a rectangle with corners rounded by
     /// `radius` covers (0 to 1), smoothed over one pixel.
     fn round_cover(x: f32, y: f32, (x0, y0, x1, y1): (f32, f32, f32, f32), radius: f32) -> f32 {
-        let (cx, cy) = (x.clamp(x0 + radius, x1 - radius), y.clamp(y0 + radius, y1 - radius));
+        let (cx, cy) = (
+            x.clamp(x0 + radius, x1 - radius),
+            y.clamp(y0 + radius, y1 - radius),
+        );
         let d = (x - cx).hypot(y - cy);
-        if d > 0.0 { (radius - d + 0.5).clamp(0.0, 1.0) } else { 1.0 }
+        if d > 0.0 {
+            (radius - d + 0.5).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
     }
 
     /// A rectangle with corners rounded by `radius`, laid over what is there.
@@ -194,7 +207,9 @@ impl Canvas {
             for x in x0.floor().max(0.0) as usize..(x1.ceil() as usize).min(self.width) {
                 let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
                 let edge = ((px - x0).min(x1 - px).min(py - y0).min(y1 - py) + 0.5).clamp(0.0, 1.0);
-                let cover = Self::round_cover(px, py, (x0, y0, x1, y1), radius).min(edge) * f32::from(colour[3]) / 255.0;
+                let cover = Self::round_cover(px, py, (x0, y0, x1, y1), radius).min(edge)
+                    * f32::from(colour[3])
+                    / 255.0;
                 self.over(x, y, [colour[0], colour[1], colour[2]], cover);
             }
         }
@@ -222,8 +237,12 @@ impl Canvas {
 
     /// A circle's outline, `thick` wide; filled with `thick` at least the radius.
     fn ring(&mut self, cx: f32, cy: f32, radius: f32, thick: f32, rgb: [u8; 3]) {
-        for y in (cy - radius - thick).floor().max(0.0) as usize..=(cy + radius + thick).ceil() as usize {
-            for x in (cx - radius - thick).floor().max(0.0) as usize..=(cx + radius + thick).ceil() as usize {
+        for y in
+            (cy - radius - thick).floor().max(0.0) as usize..=(cy + radius + thick).ceil() as usize
+        {
+            for x in (cx - radius - thick).floor().max(0.0) as usize
+                ..=(cx + radius + thick).ceil() as usize
+            {
                 let d = ((x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy) - radius).abs();
                 self.over(x, y, rgb, (thick / 2.0 - d + 0.5).clamp(0.0, 1.0));
             }
@@ -249,7 +268,16 @@ fn icon(c: &mut Canvas, icon: Icon, x: f32, y: f32, s: f32, t: f32, rgb: [u8; 3]
         Icon::None => {}
         Icon::Player => {
             c.ring(p(0.5, 0.3).0, p(0.5, 0.3).1, 0.15 * s, t, rgb);
-            lines(c, &[(0.22, 0.9), (0.26, 0.68), (0.5, 0.58), (0.74, 0.68), (0.78, 0.9)]);
+            lines(
+                c,
+                &[
+                    (0.22, 0.9),
+                    (0.26, 0.68),
+                    (0.5, 0.58),
+                    (0.74, 0.68),
+                    (0.78, 0.9),
+                ],
+            );
         }
         Icon::Body => {
             c.ring(p(0.5, 0.16).0, p(0.5, 0.16).1, 0.11 * s, t, rgb);
@@ -258,46 +286,160 @@ fn icon(c: &mut Canvas, icon: Icon, x: f32, y: f32, s: f32, t: f32, rgb: [u8; 3]
             lines(c, &[(0.28, 0.94), (0.5, 0.64), (0.72, 0.94)]);
         }
         Icon::Health => {
-            lines(c, &[(0.5, 0.86), (0.14, 0.48), (0.14, 0.3), (0.3, 0.16), (0.5, 0.3), (0.7, 0.16), (0.86, 0.3), (0.86, 0.48), (0.5, 0.86)]);
-            lines(c, &[(0.22, 0.52), (0.38, 0.52), (0.46, 0.38), (0.56, 0.66), (0.62, 0.52), (0.78, 0.52)]);
+            lines(
+                c,
+                &[
+                    (0.5, 0.86),
+                    (0.14, 0.48),
+                    (0.14, 0.3),
+                    (0.3, 0.16),
+                    (0.5, 0.3),
+                    (0.7, 0.16),
+                    (0.86, 0.3),
+                    (0.86, 0.48),
+                    (0.5, 0.86),
+                ],
+            );
+            lines(
+                c,
+                &[
+                    (0.22, 0.52),
+                    (0.38, 0.52),
+                    (0.46, 0.38),
+                    (0.56, 0.66),
+                    (0.62, 0.52),
+                    (0.78, 0.52),
+                ],
+            );
         }
         Icon::Money => {
-            lines(c, &[(0.12, 0.28), (0.88, 0.28), (0.88, 0.84), (0.12, 0.84), (0.12, 0.28)]);
+            lines(
+                c,
+                &[
+                    (0.12, 0.28),
+                    (0.88, 0.28),
+                    (0.88, 0.84),
+                    (0.12, 0.84),
+                    (0.12, 0.28),
+                ],
+            );
             lines(c, &[(0.88, 0.46), (0.62, 0.46), (0.62, 0.66), (0.88, 0.66)]);
             lines(c, &[(0.2, 0.28), (0.62, 0.12), (0.72, 0.28)]);
         }
         Icon::Wardrobe => {
-            lines(c, &[(0.36, 0.14), (0.12, 0.3), (0.2, 0.5), (0.3, 0.44), (0.3, 0.88), (0.7, 0.88), (0.7, 0.44), (0.8, 0.5), (0.88, 0.3), (0.64, 0.14)]);
+            lines(
+                c,
+                &[
+                    (0.36, 0.14),
+                    (0.12, 0.3),
+                    (0.2, 0.5),
+                    (0.3, 0.44),
+                    (0.3, 0.88),
+                    (0.7, 0.88),
+                    (0.7, 0.44),
+                    (0.8, 0.5),
+                    (0.88, 0.3),
+                    (0.64, 0.14),
+                ],
+            );
             lines(c, &[(0.36, 0.14), (0.5, 0.26), (0.64, 0.14)]);
         }
         Icon::Vehicle => {
-            lines(c, &[(0.08, 0.66), (0.08, 0.5), (0.24, 0.46), (0.34, 0.26), (0.66, 0.26), (0.76, 0.46), (0.92, 0.5), (0.92, 0.66), (0.08, 0.66)]);
+            lines(
+                c,
+                &[
+                    (0.08, 0.66),
+                    (0.08, 0.5),
+                    (0.24, 0.46),
+                    (0.34, 0.26),
+                    (0.66, 0.26),
+                    (0.76, 0.46),
+                    (0.92, 0.5),
+                    (0.92, 0.66),
+                    (0.08, 0.66),
+                ],
+            );
             c.ring(p(0.28, 0.72).0, p(0.28, 0.72).1, 0.09 * s, t, rgb);
             c.ring(p(0.72, 0.72).0, p(0.72, 0.72).1, 0.09 * s, t, rgb);
         }
         Icon::Weapon => {
             c.ring(p(0.5, 0.5).0, p(0.5, 0.5).1, 0.3 * s, t, rgb);
-            for (a, b) in [((0.5, 0.06), (0.5, 0.3)), ((0.5, 0.7), (0.5, 0.94)), ((0.06, 0.5), (0.3, 0.5)), ((0.7, 0.5), (0.94, 0.5))] {
+            for (a, b) in [
+                ((0.5, 0.06), (0.5, 0.3)),
+                ((0.5, 0.7), (0.5, 0.94)),
+                ((0.06, 0.5), (0.3, 0.5)),
+                ((0.7, 0.5), (0.94, 0.5)),
+            ] {
                 lines(c, &[a, b]);
             }
         }
         Icon::Teleport => {
             c.ring(p(0.5, 0.36).0, p(0.5, 0.36).1, 0.12 * s, t, rgb);
             lines(c, &[(0.24, 0.48), (0.5, 0.92), (0.76, 0.48)]);
-            lines(c, &[(0.24, 0.48), (0.26, 0.24), (0.5, 0.1), (0.74, 0.24), (0.76, 0.48)]);
+            lines(
+                c,
+                &[
+                    (0.24, 0.48),
+                    (0.26, 0.24),
+                    (0.5, 0.1),
+                    (0.74, 0.24),
+                    (0.76, 0.48),
+                ],
+            );
         }
         Icon::World => {
             c.ring(p(0.36, 0.36).0, p(0.36, 0.36).1, 0.14 * s, t, rgb);
-            for (a, b) in [((0.36, 0.06), (0.36, 0.14)), ((0.06, 0.36), (0.14, 0.36)), ((0.15, 0.15), (0.2, 0.2)), ((0.57, 0.15), (0.52, 0.2))] {
+            for (a, b) in [
+                ((0.36, 0.06), (0.36, 0.14)),
+                ((0.06, 0.36), (0.14, 0.36)),
+                ((0.15, 0.15), (0.2, 0.2)),
+                ((0.57, 0.15), (0.52, 0.2)),
+            ] {
                 lines(c, &[a, b]);
             }
-            lines(c, &[(0.3, 0.84), (0.88, 0.84), (0.94, 0.72), (0.86, 0.58), (0.7, 0.56), (0.6, 0.46), (0.44, 0.5), (0.38, 0.64), (0.26, 0.68), (0.3, 0.84)]);
+            lines(
+                c,
+                &[
+                    (0.3, 0.84),
+                    (0.88, 0.84),
+                    (0.94, 0.72),
+                    (0.86, 0.58),
+                    (0.7, 0.56),
+                    (0.6, 0.46),
+                    (0.44, 0.5),
+                    (0.38, 0.64),
+                    (0.26, 0.68),
+                    (0.3, 0.84),
+                ],
+            );
         }
         Icon::Fun => {
-            lines(c, &[(0.58, 0.06), (0.24, 0.54), (0.5, 0.54), (0.42, 0.94), (0.76, 0.42), (0.5, 0.42), (0.58, 0.06)]);
+            lines(
+                c,
+                &[
+                    (0.58, 0.06),
+                    (0.24, 0.54),
+                    (0.5, 0.54),
+                    (0.42, 0.94),
+                    (0.76, 0.42),
+                    (0.5, 0.42),
+                    (0.58, 0.06),
+                ],
+            );
         }
         Icon::Packs => {
-            lines(c, &[(0.5, 0.08), (0.88, 0.28), (0.88, 0.72), (0.5, 0.92), (0.12, 0.72), (0.12, 0.28), (0.5, 0.08)]);
+            lines(
+                c,
+                &[
+                    (0.5, 0.08),
+                    (0.88, 0.28),
+                    (0.88, 0.72),
+                    (0.5, 0.92),
+                    (0.12, 0.72),
+                    (0.12, 0.28),
+                    (0.5, 0.08),
+                ],
+            );
             lines(c, &[(0.12, 0.28), (0.5, 0.48), (0.88, 0.28)]);
             lines(c, &[(0.5, 0.48), (0.5, 0.92)]);
         }
@@ -314,7 +456,13 @@ fn icon(c: &mut Canvas, icon: Icon, x: f32, y: f32, s: f32, t: f32, rgb: [u8; 3]
             c.ring(p(0.5, 0.5).0, p(0.5, 0.5).1, 0.16 * s, t, rgb);
             for i in 0..8 {
                 let a = std::f32::consts::PI * i as f32 / 4.0;
-                lines(c, &[(0.5 + 0.27 * a.cos(), 0.5 + 0.27 * a.sin()), (0.5 + 0.42 * a.cos(), 0.5 + 0.42 * a.sin())]);
+                lines(
+                    c,
+                    &[
+                        (0.5 + 0.27 * a.cos(), 0.5 + 0.27 * a.sin()),
+                        (0.5 + 0.42 * a.cos(), 0.5 + 0.42 * a.sin()),
+                    ],
+                );
             }
         }
     }
@@ -328,9 +476,30 @@ fn chocolate_bar(c: &mut Canvas, left: f32, top: f32, s: f32) {
         for row in 0..3 {
             let x = left + gap + column as f32 * (square_w + 2.0 * gap);
             let y = top + gap + row as f32 * (square_h + gap);
-            c.round_rect(x, y, x + square_w, y + square_h, edge * 1.5, [92, 54, 31, 255]);
-            c.round_rect(x, y, x + square_w - edge, y + square_h - edge, edge * 1.5, [196, 130, 78, 255]);
-            c.round_rect(x + edge, y + edge, x + square_w - edge, y + square_h - edge, edge, [150, 92, 52, 255]);
+            c.round_rect(
+                x,
+                y,
+                x + square_w,
+                y + square_h,
+                edge * 1.5,
+                [92, 54, 31, 255],
+            );
+            c.round_rect(
+                x,
+                y,
+                x + square_w - edge,
+                y + square_h - edge,
+                edge * 1.5,
+                [196, 130, 78, 255],
+            );
+            c.round_rect(
+                x + edge,
+                y + edge,
+                x + square_w - edge,
+                y + square_h - edge,
+                edge,
+                [150, 92, 52, 255],
+            );
         }
     }
 }
@@ -387,15 +556,27 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
             c.round_rect(pad, top, pad + tile, top + tile, px(9.0), [70, 44, 28, 255]);
             chocolate_bar(&mut c, pad + px(7.0), top + px(5.0), tile - px(14.0));
             let left = pad + tile + px(14.0);
-            let mut name = Face { cap: 20.0 * u, wide: 0.92 };
+            let mut name = Face {
+                cap: 20.0 * u,
+                wide: 0.92,
+            };
             let room = right - left - px(4.0);
             let wide = name.width(&menu.title);
             if wide > room {
                 name.wide *= room / wide;
             }
             c.text(name, &menu.title, left, top + px(4.0), GOLD_CREAM);
-            let sub = Face { cap: 8.5 * u, wide: 1.0 };
-            c.text(sub, "STORY MODE / TRAINER", left, top + tile - sub.cap - px(5.0), MUTED);
+            let sub = Face {
+                cap: 8.5 * u,
+                wide: 1.0,
+            };
+            c.text(
+                sub,
+                "STORY MODE / TRAINER",
+                left,
+                top + tile - sub.cap - px(5.0),
+                MUTED,
+            );
         }
     }
     let mut y = header;
@@ -403,7 +584,10 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
 
     // The path to the page, the page itself brighter.
     let path_h = px(PATH);
-    let small = Face { cap: 9.0 * u, wide: 1.0 };
+    let small = Face {
+        cap: 9.0 * u,
+        wide: 1.0,
+    };
     let mut at = pad;
     let top = y + ((path_h - small.cap) / 2.0).round();
     for part in &menu.path {
@@ -427,8 +611,22 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
     for (i, item) in menu.rows.iter().enumerate() {
         let selected = i == menu.selected;
         if selected {
-            c.round_rect(inset, y + hair, width - inset, y + row - hair, px(8.0), BAND);
-            c.round_rect(inset + px(2.0), y + px(8.0), inset + px(5.0), y + row - px(8.0), px(1.5), [AMBER[0], AMBER[1], AMBER[2], 255]);
+            c.round_rect(
+                inset,
+                y + hair,
+                width - inset,
+                y + row - hair,
+                px(8.0),
+                BAND,
+            );
+            c.round_rect(
+                inset + px(2.0),
+                y + px(8.0),
+                inset + px(5.0),
+                y + row - px(8.0),
+                px(1.5),
+                [AMBER[0], AMBER[1], AMBER[2], 255],
+            );
         }
         let ink = |rgb: [u8; 3]| if item.dim { DIM } else { rgb };
         let middle = y + row / 2.0;
@@ -436,10 +634,29 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
         let mut label_left = pad + px(4.0);
         if item.icon != Icon::None {
             let tile_top = middle - tile / 2.0;
-            let ground = if selected { [AMBER[0], AMBER[1], AMBER[2], 255] } else { TILE };
-            c.round_rect(label_left, tile_top, label_left + tile, tile_top + tile, px(6.0), ground);
+            let ground = if selected {
+                [AMBER[0], AMBER[1], AMBER[2], 255]
+            } else {
+                TILE
+            };
+            c.round_rect(
+                label_left,
+                tile_top,
+                label_left + tile,
+                tile_top + tile,
+                px(6.0),
+                ground,
+            );
             let glyph = if selected { ON_AMBER } else { ink(GOLD_CREAM) };
-            icon(&mut c, item.icon, label_left + tile * 0.2, tile_top + tile * 0.2, tile * 0.6, (1.5 * u).max(1.0), glyph);
+            icon(
+                &mut c,
+                item.icon,
+                label_left + tile * 0.2,
+                tile_top + tile * 0.2,
+                tile * 0.6,
+                (1.5 * u).max(1.0),
+                glyph,
+            );
             label_left += tile + px(10.0);
         }
         // From the right edge leftwards: the mark, then the value.
@@ -447,7 +664,14 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
         match item.mark {
             Mark::None => {}
             Mark::Chevron => {
-                c.chevron(edge - 6.0 * u, middle, 4.5 * u, 9.0 * u, 1.8 * u, if selected { AMBER } else { MUTED });
+                c.chevron(
+                    edge - 6.0 * u,
+                    middle,
+                    4.5 * u,
+                    9.0 * u,
+                    1.8 * u,
+                    if selected { AMBER } else { MUTED },
+                );
                 edge -= px(16.0);
             }
             Mark::Switch { on, usable } => {
@@ -458,10 +682,27 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
                     (true, true) => AMBER,
                     (true, false) => TRACK_OFF,
                 };
-                c.round_rect(x0, middle - track_h / 2.0, edge, middle + track_h / 2.0, track_h / 2.0, [track[0], track[1], track[2], 255]);
+                c.round_rect(
+                    x0,
+                    middle - track_h / 2.0,
+                    edge,
+                    middle + track_h / 2.0,
+                    track_h / 2.0,
+                    [track[0], track[1], track[2], 255],
+                );
                 let knob = track_h / 2.0 - px(2.0);
-                let kx = if on { edge - track_h / 2.0 } else { x0 + track_h / 2.0 };
-                c.ring(kx, middle, knob / 2.0, knob, if on { CREAM } else { [160, 148, 138] });
+                let kx = if on {
+                    edge - track_h / 2.0
+                } else {
+                    x0 + track_h / 2.0
+                };
+                c.ring(
+                    kx,
+                    middle,
+                    knob / 2.0,
+                    knob,
+                    if on { CREAM } else { [160, 148, 138] },
+                );
                 edge -= track_w + px(12.0);
             }
         }
@@ -472,7 +713,13 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
             edge -= wide + px(12.0);
         }
         let label = face.fit(&item.label, edge - label_left);
-        c.text(face, &label, label_left, top, if selected { GOLD_CREAM } else { ink(CREAM) });
+        c.text(
+            face,
+            &label,
+            label_left,
+            top,
+            if selected { GOLD_CREAM } else { ink(CREAM) },
+        );
         y += row;
     }
     if menu.rows.is_empty() {
@@ -482,14 +729,20 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
     // One line: help, or what the last action came to.
     let info = px(INFO);
     c.fill(pad, y, right, y + hair, LINE);
-    let fine = Face { cap: 9.5 * u, wide: 0.92 };
+    let fine = Face {
+        cap: 9.5 * u,
+        wide: 0.92,
+    };
     let line = fine.fit(&menu.info.0, right - pad);
     c.text(fine, &line, pad, y + ((info - fine.cap) / 2.0).round(), menu.info.1);
     y += info;
 
     // The device's buttons, as key caps.
     let keys = px(KEYS);
-    let cap = Face { cap: 8.5 * u, wide: 1.0 };
+    let cap = Face {
+        cap: 8.5 * u,
+        wide: 1.0,
+    };
     let mut at = pad;
     for (key, label) in key_pairs(&menu.hints) {
         let key_w = cap.width(key) + px(10.0);
@@ -499,15 +752,30 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
         }
         let (k0, k1) = (y + px(6.0), y + keys - px(6.0));
         c.round_rect(at, k0, at + key_w, k1, px(4.0), KEYCAP);
-        c.text(cap, key, at + px(5.0), y + ((keys - cap.cap) / 2.0).round(), GOLD_CREAM);
-        c.text(cap, label, at + key_w + px(6.0), y + ((keys - cap.cap) / 2.0).round(), MUTED);
+        c.text(
+            cap,
+            key,
+            at + px(5.0),
+            y + ((keys - cap.cap) / 2.0).round(),
+            GOLD_CREAM,
+        );
+        c.text(
+            cap,
+            label,
+            at + key_w + px(6.0),
+            y + ((keys - cap.cap) / 2.0).round(),
+            MUTED,
+        );
         at += key_w + px(6.0) + label_w + px(16.0);
     }
     y += keys;
 
     // The footer.
     c.fill(pad, y, right, y + hair, LINE);
-    let foot = Face { cap: 9.5 * u, wide: 1.0 };
+    let foot = Face {
+        cap: 9.5 * u,
+        wide: 1.0,
+    };
     let top = y + ((height - y - foot.cap) / 2.0).round();
     let count_wide = foot.width(&menu.count);
     c.text(foot, &menu.count, right - count_wide, top, CREAM);
@@ -524,7 +792,12 @@ pub fn paint(menu: &Menu, out_width: u32, out_height: u32) -> (u32, u32, Vec<[u8
         for x in 0..w as usize {
             let (px_, py_) = (x as f32 + 0.5, y as f32 + 0.5);
             let outer = Canvas::round_cover(px_, py_, (0.0, 0.0, width, height), r);
-            let inner = Canvas::round_cover(px_, py_, (hair, hair, width - hair, height - hair), (r - hair).max(0.0));
+            let inner = Canvas::round_cover(
+                px_,
+                py_,
+                (hair, hair, width - hair, height - hair),
+                (r - hair).max(0.0),
+            );
             let ring = (outer - inner).clamp(0.0, 1.0);
             if ring > 0.0 {
                 c.over(x, y, BORDER, ring);
@@ -554,8 +827,19 @@ mod tests {
                     label: format!("Row {i}"),
                     value: if i == 0 { "+$100,000".into() } else { String::new() },
                     tint: CREAM,
-                    mark: [Mark::None, Mark::Chevron, Mark::Switch { on: true, usable: true }][i % 3],
-                    icon: if i % 3 == 1 { Icon::Vehicle } else { Icon::None },
+                    mark: [
+                        Mark::None,
+                        Mark::Chevron,
+                        Mark::Switch {
+                            on: true,
+                            usable: true,
+                        },
+                    ][i % 3],
+                    icon: if i % 3 == 1 {
+                        Icon::Vehicle
+                    } else {
+                        Icon::None
+                    },
                     dim: false,
                 })
                 .collect(),
@@ -572,7 +856,10 @@ mod tests {
         // 1080p: 440 wide, 15 from the right, 115 from the top; rows of 30.
         let (w, h) = size(16, (1920, 1080));
         assert_eq!((w, h), (440, 74 + 30 + 16 * 30 + 26 + 30 + 30));
-        assert_eq!(place((w, h), (1920, 1080), true), Some((1920 - 440 - 15, 115)));
+        assert_eq!(
+            place((w, h), (1920, 1080), true),
+            Some((1920 - 440 - 15, 115))
+        );
         assert_eq!(place((w, h), (1920, 1080), false), Some((15, 115)));
         assert_eq!(size(17, (1920, 1080)).1 - h, 30);
         // The same share of the height at 1440p, 4K and ultrawide.
@@ -582,7 +869,10 @@ mod tests {
         assert_eq!(size(16, (800, 1080)).0, 336);
         // The menu's eighteen rows fit under the top at 1080p; a list too
         // long is raised, and one too long for the output is not placed.
-        assert_eq!(place(size(18, (1920, 1080)), (1920, 1080), true).map(|p| p.1), Some(115));
+        assert_eq!(
+            place(size(18, (1920, 1080)), (1920, 1080), true).map(|p| p.1),
+            Some(115)
+        );
         assert_eq!(place((440, 1000), (1920, 1080), true), Some((1465, 80)));
         assert_eq!(place((440, 1081), (1920, 1080), true), None);
     }
@@ -597,7 +887,14 @@ mod tests {
         // The selected row's band, inside the panel's inset, solid; the
         // ground beside it is the see-through panel.
         let band = at(220, first + 15);
-        assert!(band[..3].iter().zip(&BAND[..3]).all(|(a, b)| a.abs_diff(*b) <= 2) && band[3] == 255, "{band:?}");
+        assert!(
+            band[..3]
+                .iter()
+                .zip(&BAND[..3])
+                .all(|(a, b)| a.abs_diff(*b) <= 2)
+                && band[3] == 255,
+            "{band:?}"
+        );
         assert_eq!(at(3, first + 15), GROUND);
         assert!(GROUND[3] < 255, "the game shows through");
         // Outside the rounded corners: nothing at all.
@@ -616,7 +913,10 @@ mod tests {
         let mut m = menu(3);
         m.selected = 1;
         let on = paint(&m, 1920, 1080).2;
-        m.rows[2].mark = Mark::Switch { on: false, usable: true };
+        m.rows[2].mark = Mark::Switch {
+            on: false,
+            usable: true,
+        };
         let off = paint(&m, 1920, 1080).2;
         assert_ne!(on, off, "a switch off is drawn apart from one on");
         m.rows[1].icon = Icon::None;
@@ -624,10 +924,25 @@ mod tests {
         // Every icon draws something, and none the same as another.
         let mut seen = Vec::new();
         for i in [
-            Icon::Player, Icon::Health, Icon::Body, Icon::Money, Icon::Wardrobe, Icon::Vehicle, Icon::Weapon,
-            Icon::Teleport, Icon::World, Icon::Fun, Icon::Packs, Icon::Favorites, Icon::Settings,
+            Icon::Player,
+            Icon::Health,
+            Icon::Body,
+            Icon::Money,
+            Icon::Wardrobe,
+            Icon::Vehicle,
+            Icon::Weapon,
+            Icon::Teleport,
+            Icon::World,
+            Icon::Fun,
+            Icon::Packs,
+            Icon::Favorites,
+            Icon::Settings,
         ] {
-            let mut c = Canvas { width: 40, height: 40, pixels: vec![[0; 4]; 1600] };
+            let mut c = Canvas {
+                width: 40,
+                height: 40,
+                pixels: vec![[0; 4]; 1600],
+            };
             icon(&mut c, i, 4.0, 4.0, 32.0, 2.0, CREAM);
             assert!(c.pixels.iter().any(|p| p[3] > 0), "{i:?}");
             assert!(!seen.contains(&c.pixels), "{i:?}");
@@ -637,7 +952,10 @@ mod tests {
 
     #[test]
     fn the_prompts_are_key_caps() {
-        assert_eq!(key_pairs("Enter Select  Esc Back  PgUp/Dn Page"), [("Enter", "Select"), ("Esc", "Back"), ("PgUp/Dn", "Page")]);
+        assert_eq!(
+            key_pairs("Enter Select  Esc Back  PgUp/Dn Page"),
+            [("Enter", "Select"), ("Esc", "Back"), ("PgUp/Dn", "Page")]
+        );
         assert_eq!(key_pairs("\u{2715} Select"), [("\u{2715}", "Select")]);
         assert!(key_pairs("  ").is_empty());
     }
@@ -649,16 +967,31 @@ mod tests {
         m.rows[0].value = "and a value that is also much too long to fit".into();
         m.info.0 = "Help that runs on and on past the edge of the panel and would spill out of it otherwise.".into();
         m.page = "A page name that is too long to fit beside anything at all in here".into();
-        m.path = vec!["Main Menu".into(), "Wardrobe".into(), "Body & Physique".into()];
-        for output in [(1280, 720), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)] {
+        m.path = vec![
+            "Main Menu".into(),
+            "Wardrobe".into(),
+            "Body & Physique".into(),
+        ];
+        for output in [
+            (1280, 720),
+            (1920, 1080),
+            (2560, 1440),
+            (3440, 1440),
+            (3840, 2160),
+        ] {
             let (w, h, pixels) = paint(&m, output.0, output.1);
             assert_eq!((w, h), size(18, output));
             // The panel's last column is its edge and the game beyond: no
             // text reaches it.
-            let hair = (h as f32 / size(18, (1920, 1080)).1 as f32).round().max(1.0) as u32;
+            let hair = (h as f32 / size(18, (1920, 1080)).1 as f32)
+                .round()
+                .max(1.0) as u32;
             for y in (h / 8)..(h - h / 8) {
                 let p = pixels[(y * w + w - 1) as usize];
-                assert!(p[3] == 0 || p[0..3] == BORDER[..] || hair > 1, "{output:?} row {y}: {p:?}");
+                assert!(
+                    p[3] == 0 || p[0..3] == BORDER[..] || hair > 1,
+                    "{output:?} row {y}: {p:?}"
+                );
             }
             assert!(place((w, h), output, true).is_some(), "{output:?}");
         }

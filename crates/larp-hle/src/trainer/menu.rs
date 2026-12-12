@@ -648,11 +648,39 @@ fn items(s: &State, f: &Facts) -> Vec<Item> {
                 layer("upscaler", "Upscaler"),
                 item("Performance Panel", Show::Dot { on: larp_gpu::overlay::perf::shown(), usable: true }, Id::Perf, "The F9 panel: frame rate, frame times, memory."),
                 speed_item(),
-                item("Keep Game Speed at Start", Show::Dot { on: p.keep_speed, usable: true }, Id::KeepSpeed, "Start at the game speed set above."),
-                item("Mods", Show::Opens(loaded.to_string(), side::Icon::None), Id::Go(Page::Mods), "The .dll and .asi mods loaded from the mods folders, and where to put them."),
-                item("Runtimes", Show::Opens(String::new(), side::Icon::None), Id::Go(Page::Runtimes), "DLSS, FSR, Streamline, the Direct3D 12 runtime and SDL3: what is installed, what this run loaded, install or repair."),
-                item(Live::Engine.title(), Show::Opens(f.session.word().to_lowercase(), side::Icon::None), Id::Go(Page::Live(Live::Engine)), "Whether the engine knows this game build and the session is ready."),
-                item(format!("Chocolate Menu {VERSION}"), Show::Text("saved as changed".into(), Tone::Dim), Id::Info, "Kept in chocolate-menu.toml. Arrows or number pad 8 2 4 6 move; Enter selects; Esc goes back; Tab marks a favorite."),
+                item(
+                    "Keep Game Speed at Start",
+                    Show::Dot {
+                        on: p.keep_speed,
+                        usable: true,
+                    },
+                    Id::KeepSpeed,
+                    "Start at the game speed set above.",
+                ),
+                item(
+                    "Mods",
+                    Show::Opens(loaded.to_string(), side::Icon::None),
+                    Id::Go(Page::Mods),
+                    "The .dll and .asi mods loaded from the mods folders, and where to put them.",
+                ),
+                item(
+                    "Runtimes",
+                    Show::Opens(String::new(), side::Icon::None),
+                    Id::Go(Page::Runtimes),
+                    "DLSS, FSR, Streamline, the Direct3D 12 runtime and SDL3: what is installed, what this run loaded, install or repair.",
+                ),
+                item(
+                    Live::Engine.title(),
+                    Show::Opens(f.session.word().to_lowercase(), side::Icon::None),
+                    Id::Go(Page::Live(Live::Engine)),
+                    "Whether the engine knows this game build and the session is ready.",
+                ),
+                item(
+                    format!("Chocolate Menu {VERSION}"),
+                    Show::Text("saved as changed".into(), Tone::Dim),
+                    Id::Info,
+                    "Kept in chocolate-menu.toml. Arrows or number pad 8 2 4 6 move; Enter selects; Esc goes back; Tab marks a favorite.",
+                ),
             ]
         }
     }
@@ -873,7 +901,14 @@ fn panel(s: &mut State) -> side::Menu {
         let (value, mark, colour) = match (&it.show, editing) {
             (_, Some(e)) => (format!("[{}_]", e.text), side::Mark::None, VALUE),
             (Show::Nothing, None) => (String::new(), side::Mark::None, VALUE),
-            (Show::Dot { on, usable }, None) => (String::new(), side::Mark::Switch { on: *on, usable: *usable }, VALUE),
+            (Show::Dot { on, usable }, None) => (
+                String::new(),
+                side::Mark::Switch {
+                    on: *on,
+                    usable: *usable,
+                },
+                VALUE,
+            ),
             (Show::Text(t, tone), None) => (t.clone(), side::Mark::None, tint(*tone)),
             (Show::Choice(t), None) => (t.clone(), side::Mark::None, VALUE),
             (Show::Entry(t), None) => (format!("[{t}]"), side::Mark::None, VALUE),
@@ -883,7 +918,14 @@ fn panel(s: &mut State) -> side::Menu {
                 (t.clone(), side::Mark::Chevron, UNUSABLE)
             }
         };
-        rows.push(side::Item { label: it.label.clone(), value, tint: colour, mark, icon, dim: it.dim });
+        rows.push(side::Item {
+            label: it.label.clone(),
+            value,
+            tint: colour,
+            mark,
+            icon,
+            dim: it.dim,
+        });
     }
     // One line under the list: how to type, what the last press came to,
     // or what the row is. The panel's size does not change with it.
@@ -906,7 +948,14 @@ fn panel(s: &mut State) -> side::Menu {
         (_, _, other) => Some((other.word().to_uppercase(), AMBER)),
     };
     // The pages before this one, from the first: the path to it.
-    let path = if page == Page::Main { Vec::new() } else { std::iter::once(Page::Main).chain(s.menu.stack.iter().rev().skip(1).rev().copied()).map(|p| p.title().to_owned()).collect() };
+    let path = if page == Page::Main {
+        Vec::new()
+    } else {
+        std::iter::once(Page::Main)
+            .chain(s.menu.stack.iter().rev().skip(1).rev().copied())
+            .map(|p| p.title().to_owned())
+            .collect()
+    };
     side::Menu {
         title: TITLE.into(),
         banner: s.banner.clone(),
@@ -1800,7 +1849,10 @@ mod tests {
         // rounded corners, is the edge alone.
         let (w, h, pixels) = side::paint(&p, 1920, 1080);
         assert_eq!((w, h), side::size(p.rows.len(), (1920, 1080)));
-        assert!((20..h - 20).all(|y| pixels[(y * w + w - 1) as usize] == pixels[(h / 2 * w + w - 1) as usize]));
+        assert!(
+            (20..h - 20)
+                .all(|y| pixels[(y * w + w - 1) as usize] == pixels[(h / 2 * w + w - 1) as usize])
+        );
     }
 
     /// Writes the pages' pictures as raw RGBA, for the docs

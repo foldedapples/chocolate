@@ -16,6 +16,7 @@
 //!   With `LARP_MAP_MOUSE=wheel` it stays captured there (no cursor): the wheel
 //!   zooms and the buttons press what they press in play
 
+use larp_core::atomic::CasUpdate;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -3442,7 +3443,7 @@ fn wheel_press() -> i32 {
         return 0;
     }
     let mut notch = 0;
-    let _ = WHEEL_ACCUM.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |acc| {
+    let _ = WHEEL_ACCUM.cas_update(Ordering::Relaxed, Ordering::Relaxed, |acc| {
         notch = acc.clamp(-NOTCH, NOTCH);
         let most = WHEEL_BACKLOG * NOTCH;
         Some((acc - notch).clamp(-most, most))

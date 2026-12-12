@@ -7,6 +7,7 @@
 // API would trust.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+use larp_core::atomic::CasUpdate;
 use std::alloc::{Layout, alloc, dealloc};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
@@ -145,7 +146,7 @@ fn saturating_sub_bytes(current: usize, by: usize) -> usize {
 /// Adds to a byte counter without wrapping.
 fn counter_add(counter: &AtomicUsize, by: usize) {
     counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+        .cas_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
             Some(saturating_add_bytes(v, by))
         })
         .ok();
@@ -154,7 +155,7 @@ fn counter_add(counter: &AtomicUsize, by: usize) {
 /// Subtracts from a byte counter without wrapping.
 fn counter_sub(counter: &AtomicUsize, by: usize) {
     counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+        .cas_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
             Some(saturating_sub_bytes(v, by))
         })
         .ok();
@@ -1989,7 +1990,7 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
     let standard = larp_gpu::console::current().title_memory().1;
     let moved = kind == TITLE_TO_SYSTEM
         && TRANSFERRED
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |t| {
+            .cas_update(Ordering::Relaxed, Ordering::Relaxed, |t| {
                 t.checked_add(size).filter(|&t| t <= standard)
             })
             .is_ok();

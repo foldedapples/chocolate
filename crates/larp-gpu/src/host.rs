@@ -6,6 +6,7 @@
 //! in the timing run every submission is waited for, so CPU and GPU never
 //! overlap there.
 
+use larp_core::atomic::CasUpdate;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -12881,7 +12882,7 @@ impl HostList {
     pub(crate) fn pix_end_event(&self) {
         if self
             .pix_depth
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |d| d.checked_sub(1))
+            .cas_update(Ordering::Relaxed, Ordering::Relaxed, |d| d.checked_sub(1))
             .is_ok()
         {
             // SAFETY: an open host list with a matching open BeginEvent on this list.
@@ -17130,7 +17131,7 @@ mod execute_own_retirement_tests {
                 let mut iter = 0u64;
                 loop {
                     let claimed =
-                        current_slot.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
+                        current_slot.cas_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
                             if cur < MAX_RETIRES && (!done.load(Ordering::Relaxed) || cur < 400) {
                                 Some(cur + 1)
                             } else {

@@ -35,6 +35,7 @@
 mod insertq_thunk;
 
 use iced_x86::{Code, Decoder, DecoderError, DecoderOptions, OpKind, Register};
+use larp_core::atomic::CasUpdate;
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -1211,7 +1212,7 @@ unsafe fn jump_over(at: u64, len: usize) -> bool {
         let writable = VirtualProtect(word as *const _, 8, PAGE_EXECUTE_READWRITE, &mut old) != 0;
         if writable {
             let cell = AtomicU64::from_ptr(word as *mut u64);
-            let _ = cell.fetch_update(Relaxed, Relaxed, |v| Some((v & !mask) | jump));
+            let _ = cell.cas_update(Relaxed, Relaxed, |v| Some((v & !mask) | jump));
             VirtualProtect(word as *const _, 8, old, &mut old);
             FlushInstructionCache(GetCurrentProcess(), at as *const _, 2);
         }

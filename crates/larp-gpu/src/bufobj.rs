@@ -54,6 +54,7 @@
 //! title bytes at each event, taken again where no write lock is open; a
 //! difference is a write with no event.
 
+use larp_core::atomic::CasUpdate;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}, fence};
 use std::sync::{Arc, RwLock};
@@ -923,7 +924,10 @@ pub(crate) fn opened() -> u64 {
 /// A write lock on `object` closes (`tex_unlock` at entry): whether one
 /// was seen open.
 pub(crate) fn lock_closing(object: &Object) -> bool {
-    let seen = object.open.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_ok();
+    let seen = object
+        .open
+        .cas_update(Relaxed, Relaxed, |n| n.checked_sub(1))
+        .is_ok();
     object.events.fetch_add(1, Relaxed);
     if !seen {
         add(CLOSES_UNSEEN, 1);
@@ -935,7 +939,10 @@ pub(crate) fn lock_closing(object: &Object) -> bool {
 /// Returns `true` if an open lock count was decremented, or `false` if none
 /// was open (so the unlock belongs to a lock opened after the object left).
 pub(crate) fn lock_closing_left(object: &Object) -> bool {
-    let seen = object.open.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_ok();
+    let seen = object
+        .open
+        .cas_update(Relaxed, Relaxed, |n| n.checked_sub(1))
+        .is_ok();
     if seen {
         object.events.fetch_add(1, Relaxed);
     }

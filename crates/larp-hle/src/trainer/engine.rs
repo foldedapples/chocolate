@@ -1718,6 +1718,9 @@ pub(super) enum Done {
     AllOff(Outcome),
 }
 
+/// Said of what is sent with nothing read back ([`Mark::Sent`]).
+pub(super) const UNVERIFIED: &str = "sent, unverified";
+
 fn said(mark: Mark, text: impl Into<String>) -> Done {
     Done::Said(Outcome { mark, text: text.into() })
 }
@@ -1937,8 +1940,18 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                 return Done::Quiet;
             }
             let n = all_off(cx.g, cx.l);
-            let text = if n == 0 { "No toggle was on.".to_owned() } else { format!("{n} toggle{} turned off.", if n == 1 { "" } else { "s" }) };
-            return Done::AllOff(Outcome { mark: Mark::Confirmed, text });
+            let text = if n == 0 {
+                "No toggle was on.".to_owned()
+            } else {
+                format!(
+                    "{n} toggle{} turned off: {UNVERIFIED}.",
+                    if n == 1 { "" } else { "s" }
+                )
+            };
+            return Done::AllOff(Outcome {
+                mark: Mark::Sent,
+                text,
+            });
         }
         _ => {}
     }
@@ -1959,7 +1972,10 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                 cx.g.send(Cmd::ClearWantedIfActive);
                 cx.l.wanted = 0;
             }
-            said(Mark::Confirmed, format!("{label} {}.", if on { "on" } else { "off" }))
+            said(
+                Mark::Sent,
+                format!("{label} {}: {UNVERIFIED}.", if on { "on" } else { "off" }),
+            )
         }
         Run::Deposit => {
             if confirm {
@@ -2297,7 +2313,17 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                     cx.g.set_flag(Flag::Loop(bit), false);
                 }
             }
-            said(Mark::Confirmed, if n == 0 { "No effect was on.".to_owned() } else { format!("{n} effect{} reset.", if n == 1 { "" } else { "s" }) })
+            said(
+                Mark::Sent,
+                if n == 0 {
+                    "No effect was on.".to_owned()
+                } else {
+                    format!(
+                        "{n} effect{} reset: {UNVERIFIED}.",
+                        if n == 1 { "" } else { "s" }
+                    )
+                },
+            )
         }
         Run::Do(cmd) if confirm => sent(cx.g, cmd, label),
         Run::Step(s) => match s {
@@ -2606,12 +2632,25 @@ pub(super) mod tests {
             let mut out = Vec::new();
             for _ in 0..4000 {
                 self.stage.game.tick();
-                out.extend(self.a.poll(&mut self.stage));
+                out.extend(
+                    self.a
+                        .poll(&mut self.stage, super::super::actions::tests::at())
+                        .into_iter()
+                        .map(|(_, o)| o),
+                );
                 if !self.a.working() {
                     break;
                 }
             }
             out
+        }
+    }
+
+    /// What a press said, with its mark.
+    fn said_mark(d: Done) -> (Mark, String) {
+        match d {
+            Done::Said(o) | Done::AllOff(o) => (o.mark, o.text),
+            _ => panic!("nothing said"),
         }
     }
 
@@ -2756,13 +2795,22 @@ pub(super) mod tests {
             b.labels(Live::Fun),
             ["Low Gravity", "Moon Jump", "Super Speed", "Ragdoll Now", "Slow Motion", "Rainbow Cars", "Rainbow Paint", "Horn Boost", "Bounce Cars", "Car Jump", "Traffic Randomizer", "Spawn Random Actor", "Clean Up Spawned", "Reset All Effects"]
         );
-        assert_eq!(text(b.press(Live::Fun, "Super Speed", 0)), "Super Speed on.");
-        assert_eq!(text(b.press(Live::Fun, "Car Jump", 0)), "Car Jump on.");
+        assert_eq!(
+            text(b.press(Live::Fun, "Super Speed", 0)),
+            "Super Speed on: sent, unverified."
+        );
+        assert_eq!(
+            text(b.press(Live::Fun, "Car Jump", 0)),
+            "Car Jump on: sent, unverified."
+        );
         // The same flag as Player & Movement's row: one effect, two places.
         assert_eq!(b.row(Live::Player, "Fast Run").show, Shown::Toggle(true));
         b.press(Live::Fun, "Moon Jump", 0);
         b.press(Live::Fun, "Traffic Randomizer", 0);
-        assert_eq!(text(b.press(Live::Fun, "Reset All Effects", 0)), "4 effects reset.");
+        assert_eq!(
+            text(b.press(Live::Fun, "Reset All Effects", 0)),
+            "4 effects reset: sent, unverified."
+        );
         assert!(b.stage.flags.is_empty() && b.l.gravity == NORMAL_GRAVITY && !b.l.randomizer);
         // A civilian, tracked for the clean-up; the player stays who they are.
         let said = text(b.press(Live::Fun, "Spawn Random Actor", 0));
@@ -2875,15 +2923,33 @@ pub(super) mod tests {
     #[test]
     fn toggles_go_on_and_all_off_turns_them_off() {
         let mut b = Bench::new();
-        assert_eq!(text(b.press(Live::Player, "Never Wanted", 0)), "Never Wanted on.");
-        assert_eq!(text(b.press(Live::Player, "God Mode", 0)), "God Mode on.");
+        assert_eq!(
+            text(b.press(Live::Player, "Never Wanted", 0)),
+            "Never Wanted on: sent, unverified."
+        );
+        // A flag set is sent, not read back: never APPLIED.
+        let god = said_mark(b.press(Live::Player, "God Mode", 0));
+        assert_ne!(god.0, Mark::Confirmed);
+        assert_eq!(
+            god,
+            (Mark::Sent, "God Mode on: sent, unverified.".to_owned())
+        );
         b.press(Live::World, "Freeze Clock", 0);
         assert_eq!(b.row(Live::Home, "All Toggles Off").show, Shown::Info("3 on".into()));
-        assert_eq!(text(b.press(Live::Home, "All Toggles Off", 0)), "3 toggles turned off.");
+        assert_eq!(
+            said_mark(b.press(Live::Home, "All Toggles Off", 0)),
+            (
+                Mark::Sent,
+                "3 toggles turned off: sent, unverified.".to_owned()
+            )
+        );
         assert!(b.stage.flags.is_empty() && !b.l.clock_frozen);
         assert!(b.stage.game.sent.iter().any(|c| matches!(c, Cmd::SetPlayerGodMode(false))));
         assert!(matches!(b.stage.game.sent.last(), Some(Cmd::SetClockPaused(false))));
-        assert_eq!(text(b.press(Live::Home, "All Toggles Off", 0)), "No toggle was on.");
+        assert_eq!(
+            said_mark(b.press(Live::Home, "All Toggles Off", 0)),
+            (Mark::Sent, "No toggle was on.".to_owned())
+        );
         // Never Wanted is apart from the one-press clear.
         b.stage.game.level = 2;
         b.stage.game.facts.wanted = Some(2);
@@ -3123,7 +3189,10 @@ pub(super) mod tests {
         b.press(Live::Fun, "Horn Boost", 0);
         assert_eq!(text(b.press(Live::Fun, "Bounce Cars", 0)), "Bounce Cars: queued for the game.");
         let before = b.stage.game.sent.len();
-        assert_eq!(text(b.press(Live::Fun, "Reset All Effects", 0)), "5 effects reset.");
+        assert_eq!(
+            said_mark(b.press(Live::Fun, "Reset All Effects", 0)),
+            (Mark::Sent, "5 effects reset: sent, unverified.".to_owned())
+        );
         let undone = &b.stage.game.sent[before..];
         assert!(matches!(undone, [Cmd::SetWorldGravity(g), Cmd::SetTimeScale(s), Cmd::SetRainbomizerTraffic { enabled: false, .. }] if *g == 1.0 && *s == 1.0), "{undone:?}");
         assert!(!b.stage.flags.iter().any(|f| matches!(f, Flag::Loop(bit) if [hook::LOOP_RAINBOW_TRAFFIC, hook::LOOP_VEH_HORN_BOOST].contains(bit))));

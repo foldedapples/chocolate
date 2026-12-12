@@ -40,6 +40,25 @@ impl Pad {
     pub fn of(buttons: u32) -> Pad {
         Pad { buttons, ..Pad::default() }
     }
+
+    /// The host's pads as one: every button held on any, each trigger as
+    /// far as on the pad that holds it furthest, each stick from the pad
+    /// where it is furthest off its rest.
+    pub fn merged(pads: &[Option<Pad>]) -> Pad {
+        let mut one = Pad::default();
+        for p in pads.iter().flatten() {
+            one.buttons |= p.buttons;
+            one.left_trigger = one.left_trigger.max(p.left_trigger);
+            one.right_trigger = one.right_trigger.max(p.right_trigger);
+            if p.left_x.hypot(p.left_y) > one.left_x.hypot(one.left_y) {
+                (one.left_x, one.left_y) = (p.left_x, p.left_y);
+            }
+            if p.right_x.hypot(p.right_y) > one.right_x.hypot(one.right_y) {
+                (one.right_x, one.right_y) = (p.right_x, p.right_y);
+            }
+        }
+        one
+    }
 }
 
 /// Where one pad is in the shortcut.

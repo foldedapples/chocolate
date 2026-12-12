@@ -9746,9 +9746,10 @@ fn resolve_model_id_any(base: u64, rvas: &RvaTable, hash64: u64) -> u32 {
     model_id
 }
 
-/// Drops a newly spawned `CVehicle*` cleanly right in front of the player (unfrozen; skips the
-/// harsh downward velocity slam when `warp_inside == true` so driver-seat warp never glitches!).
-fn drop_vehicle_in_front_of_player(base: u64, rvas: &RvaTable, veh: u64, warp_inside: bool) {
+/// Drops a newly spawned `CVehicle*` cleanly right in front of the player (unfrozen, at rest).
+/// Chocolate: set down on the ground found under its front, middle and rear, the highest of
+/// them, so that on a slope or a curb no end starts inside the ground ([`vehicle_drop_z`]).
+fn drop_vehicle_in_front_of_player(base: u64, rvas: &RvaTable, veh: u64, _warp_inside: bool) {
     if veh < 0x10000 {
         return;
     }
@@ -9761,9 +9762,22 @@ fn drop_vehicle_in_front_of_player(base: u64, rvas: &RvaTable, veh: u64, warp_in
         let rlen = right[0].hypot(right[1]).max(0.001);
         let rx = right[0] / rlen;
         let ry = right[1] / rlen;
-        // Place 5.8m right in front of player at ground-drop height (+0.55m above ped feet)
-        // instead of the engine cheat's +2.0m floating sky offset!
-        let drop_pos = [pos[0] + fx * 5.8, pos[1] + fy * 5.8, pos[2] + 0.55];
+        // Chocolate: 5.8 m in front of the player, its lowest point on the ground found there,
+        // not at the ped's origin + 0.55 m. The ped's origin is its pelvis (~1.0 m above the
+        // feet), so that put a car ~0.8 m in the air on flat ground (it fell and bounced), and
+        // into the road where the ground ahead was higher.
+        let (x, y) = (pos[0] + fx * 5.8, pos[1] + fy * 5.8);
+        let bbox = vehicle_model_box(veh);
+        let reach = vehicle_half_length(bbox.map(|(min, max)| (min[1], max[1])));
+        let probe = |d: f32| {
+            probe_ground_z_raycast(base, rvas, veh, x + fx * d, y + fy * d, Some(pos[2]), None)
+        };
+        let ground = highest_ground(&[probe(0.0), probe(reach), probe(-reach)]);
+        let drop_pos = [
+            x,
+            y,
+            vehicle_drop_z(ground, bbox.map(|(min, _)| min[2]), pos[2]),
+        ];
         let _ = teleport_entity_native(
             base,
             rvas,
@@ -9778,11 +9792,52 @@ fn drop_vehicle_in_front_of_player(base: u64, rvas: &RvaTable, veh: u64, warp_in
             unsafe { std::mem::transmute((base + rvas.fn_phys_unfreeze) as usize) };
         unfreeze(veh);
     }
-    if warp_inside {
-        set_entity_velocity_native(base, rvas, veh, [0.0, 0.0, 0.0]);
-    } else {
-        // Gentle downward settle impulse ensures immediate ground contact with zero hovering.
-        set_entity_velocity_native(base, rvas, veh, [0.0, 0.0, -1.5]);
+    // Chocolate: at rest. It is set down on the ground found below it (or drops a few cm), so
+    // the downward push it was given (-1.5 m/s) only made it land harder and bounce.
+    set_entity_velocity_native(base, rvas, veh, [0.0, 0.0, 0.0]);
+}
+
+/// The vehicle's model bounding box, relative to its origin (`CBaseModelInfo`: min at `+0x30`,
+/// max at `+0x40`, as `trainer.rs` reads props' and peds'); `None` when unread.
+fn vehicle_model_box(veh: u64) -> Option<([f32; 4], [f32; 4])> {
+    let mi = trainer::safe_read::<u64>((veh + 0x20) as usize).filter(|&mi| mi > 0x10000)?;
+    let min = trainer::safe_read::<[f32; 4]>((mi + 0x30) as usize)?;
+    let max = trainer::safe_read::<[f32; 4]>((mi + 0x40) as usize)?;
+    Some((min, max))
+}
+
+/// How far ahead and behind the middle to look for the ground: most of half the box's length
+/// (its `y` from `min` to `max`, forward), near the wheels; 1.2 m where that is not plausible.
+fn vehicle_half_length(y_extent: Option<(f32, f32)>) -> f32 {
+    y_extent
+        .map(|(min, max)| 0.4 * (max - min))
+        .filter(|r| r.is_finite() && (0.3..=6.0).contains(r))
+        .unwrap_or(1.2)
+}
+
+/// The highest ground among those found (none found: `None`).
+fn highest_ground(found: &[Option<f32>]) -> Option<f32> {
+    found
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|g| g.is_finite())
+        .reduce(f32::max)
+}
+
+/// The height to set a spawned vehicle's origin at: its lowest point `DROP_GAP` above the
+/// `ground` found under it. A box bottom that is not plausible for a vehicle, or no ground,
+/// falls back to the engine's own vehicle clearance (`apply_teleport_safe`: 0.85 m) over the
+/// ground, or over the ped's feet (its origin is its pelvis, ~1.0 m up) when none was found.
+fn vehicle_drop_z(ground: Option<f32>, model_min_z: Option<f32>, ped_z: f32) -> f32 {
+    const DROP_GAP: f32 = 0.05;
+    const CLEARANCE: f32 = 0.85;
+    let lift = model_min_z
+        .filter(|z| z.is_finite() && (-4.0..=-0.1).contains(z))
+        .map_or(CLEARANCE, |z| -z + DROP_GAP);
+    match ground.filter(|g| g.is_finite()) {
+        Some(g) => g + lift,
+        None => ped_z - 1.0 + lift,
     }
 }
 
@@ -44672,6 +44727,70 @@ fn step_goofy_systems(base: u64, rvas: &RvaTable, tick: u64, loops_ex: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chocolate: a spawned vehicle is set down with its lowest point just above the ground
+    /// found under it, whatever its size; it was set at the ped's pelvis + 0.55 m and bounced.
+    #[test]
+    fn a_spawned_vehicle_is_set_down_on_the_ground_found_under_it() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        // A car whose lowest point is 0.62 m below its origin, on ground 10 m up: 10.67.
+        assert!(close(vehicle_drop_z(Some(10.0), Some(-0.62), 11.0), 10.67));
+        // A truck and a bike on the same ground sit at their own heights.
+        assert!(close(vehicle_drop_z(Some(10.0), Some(-1.3), 11.0), 11.35));
+        assert!(close(vehicle_drop_z(Some(10.0), Some(-0.45), 11.0), 10.50));
+        // Ground lower and higher than the player (slopes, curbs) is followed.
+        assert!(close(vehicle_drop_z(Some(8.2), Some(-0.62), 11.0), 8.87));
+        assert!(close(vehicle_drop_z(Some(12.4), Some(-0.62), 11.0), 13.07));
+        // The old placement for the same car on flat ground was 0.88 m higher.
+        assert!(11.0 + 0.55 - vehicle_drop_z(Some(10.0), Some(-0.62), 11.0) > 0.8);
+        // A box bottom that is not a vehicle's, or unread: the engine's 0.85 m clearance.
+        for bad in [None, Some(0.0), Some(0.3), Some(-9.0), Some(f32::NAN)] {
+            assert!(
+                close(vehicle_drop_z(Some(10.0), bad, 11.0), 10.85),
+                "{bad:?}"
+            );
+        }
+        // No ground found: from the player's feet (pelvis 1.0 m above them).
+        assert!(close(vehicle_drop_z(None, Some(-0.62), 11.0), 10.67));
+        assert!(close(
+            vehicle_drop_z(Some(f32::INFINITY), Some(-0.62), 11.0),
+            10.67
+        ));
+    }
+
+    /// Chocolate: on a slope or a curb the highest ground under the front, middle and rear
+    /// is the one set on, so no end starts inside it; the ground is looked for near the wheels.
+    #[test]
+    fn a_spawned_vehicle_is_set_on_the_highest_ground_under_it() {
+        // Uphill at the front, a curb at the rear, a hole in the middle: the highest wins.
+        assert_eq!(
+            highest_ground(&[Some(10.0), Some(10.24), Some(9.9)]),
+            Some(10.24)
+        );
+        assert_eq!(
+            highest_ground(&[Some(10.0), None, Some(10.15)]),
+            Some(10.15)
+        );
+        assert_eq!(
+            highest_ground(&[None, Some(f32::NAN), Some(f32::INFINITY)]),
+            None
+        );
+        assert_eq!(highest_ground(&[None, None, None]), None);
+        // A 4.6 m car: 1.84 m ahead and behind; a bike or truck by its own length.
+        assert!((vehicle_half_length(Some((-2.3, 2.3))) - 1.84).abs() < 1e-4);
+        assert!((vehicle_half_length(Some((-1.0, 1.1))) - 0.84).abs() < 1e-4);
+        assert!((vehicle_half_length(Some((-5.5, 5.5))) - 4.4).abs() < 1e-4);
+        // Unread or not a vehicle's box: 1.2 m.
+        for bad in [
+            None,
+            Some((0.0, 0.0)),
+            Some((2.0, -2.0)),
+            Some((-40.0, 40.0)),
+            Some((f32::NAN, 1.0)),
+        ] {
+            assert_eq!(vehicle_half_length(bad), 1.2, "{bad:?}");
+        }
+    }
 
     static ORIG_HITS: AtomicU32 = AtomicU32::new(0);
     static CB_HITS: AtomicU32 = AtomicU32::new(0);

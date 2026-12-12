@@ -34,7 +34,7 @@ that is offline, always.
 
 | | Keyboard | Xbox pad | PlayStation pad |
 |---|---|---|---|
-| Open / close | **F11** | **View + RS** (pressed together) | **Create + R3** |
+| Open / close | **F11** | **Menu + Y** (pressed together) | **Options + △** |
 | Move | Up / Down, or number pad 8 / 2 | d-pad or left stick | d-pad or left stick |
 | Change a value | Left / Right, or number pad 4 / 6 | d-pad left / right | d-pad left / right |
 | Select | Enter, or number pad 5 | A | ✕ |
@@ -55,7 +55,7 @@ settings menu, F7/F8 in diagnostics builds). The menu's key is never passed to t
 ### The pad shortcut
 
 Two buttons pressed together, in either order, within 0.06 s of each other, open and close the
-menu. The default is **View + RS** (Create + R3). It is not the two stick clicks: the game has
+menu. The default is **Menu + Y** (Options + Triangle). It is not the two stick clicks: the game has
 Focus / Special on LS + RS. Settings has **Pad Shortcut** (on or off) and **Shortcut Button 1**
 and **2**: View, RS, LS, LB, RB, Menu, the d-pad's four, A, B, X, Y; any two different ones but
 View with Menu, which is the F10 settings menu's. F11 always works.
@@ -385,8 +385,8 @@ the footer word, the menu's message and the `menu` lines of `play.log`.
     cutscene. Then save, load that save: you are the story's character, with the same
     inventory, money and story progress as before the swap.
 13. **Pads**, each with an Xbox pad and a DualSense, over USB and Bluetooth:
-    - View alone opens the map and R3 alone looks behind, as before.
-    - View + RS opens the menu on foot and while driving; no map, no look behind.
+    - Menu alone pauses and Y alone enters a vehicle, as before (0.06 s late).
+    - Menu + Y opens the menu on foot and while driving; no pause, no vehicle entry.
     - With the menu open: the d-pad and left stick move it; both sticks and both triggers do
       nothing in the game. The page's line names the pad's own buttons.
     - Close with B / ○ while holding a trigger or a stick: no crouch, no shot, no movement until
@@ -609,6 +609,7 @@ panel shown, from a capture or by eye. A Tracy build (`dev.ps1 build -Tracy`) sh
 
 Also unknown until then: the panel's look in the game (it is blended over the picture where the
 overlay's blend pass is available, and drawn opaque where it is not), and the open key and pad
-shortcut against the game's own bindings: View + RS was chosen from the controls table in
-`docs/controls-and-input.md` (View is the map, R3 looks behind, LS + RS is Focus), not from a
-run of the game's on-foot and vehicle layouts.
+shortcut against the game's own bindings: Menu + Y (Options + Triangle) replaced View + RS at a
+player's request, View + RS being hard to find on a DualSense. Neither was run against the game's
+on-foot and vehicle layouts; `docs/controls-and-input.md` has Menu as Pause and Y as Interact /
+Enter or Exit Vehicle, each of which reaches the game 0.06 s late when pressed alone.

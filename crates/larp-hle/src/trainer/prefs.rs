@@ -61,10 +61,10 @@ pub const BUTTONS: [(&str, &str, u32); 14] = [
     ("Y", "\u{25B3}", pad::Y),
 ];
 
-/// The shortcut's two buttons at first, indexes into [`BUTTONS`]: View
-/// and the right stick's click. Not the two sticks' clicks: the game has
+/// The shortcut's two buttons at first, indexes into [`BUTTONS`]: Menu
+/// and Y (Options and Triangle). Not the two sticks' clicks: the game has
 /// its Focus / Special on those two together.
-pub const SHORTCUT: (usize, usize) = (0, 1);
+pub const SHORTCUT: (usize, usize) = (5, 13);
 
 /// Whether the two of [`BUTTONS`] may be the shortcut: two buttons, and
 /// not View with Menu, which opens the layer's settings menu (F10's).
@@ -73,10 +73,20 @@ pub fn pair_allowed(first: usize, second: usize) -> bool {
     first != second && bits != pad::VIEW | pad::MENU
 }
 
-/// The button of [`BUTTONS`] with this name, on either pad.
+/// The button of [`BUTTONS`] with this name, on either pad; the
+/// PlayStation face buttons also by the word for their symbol.
 fn button_named(name: &str) -> Option<usize> {
     let squash = |t: &str| t.replace([' ', '-'], "").to_ascii_lowercase();
-    BUTTONS.iter().position(|b| squash(b.0) == squash(name) || squash(b.1) == squash(name))
+    let name = match squash(name).as_str() {
+        "cross" => "A".to_owned(),
+        "circle" => "B".to_owned(),
+        "square" => "X".to_owned(),
+        "triangle" => "Y".to_owned(),
+        _ => name.to_owned(),
+    };
+    BUTTONS
+        .iter()
+        .position(|b| squash(b.0) == squash(&name) || squash(b.1) == squash(&name))
 }
 
 /// The game speeds offered.
@@ -226,8 +236,8 @@ impl Prefs {
         self.shortcut.then_some((BUTTONS[self.first].2, BUTTONS[self.second].2))
     }
 
-    /// The shortcut as shown: `View + RS`, on a PlayStation pad
-    /// `Create + R3`; `off` when it is off.
+    /// The shortcut as shown: `Menu + Y`, on a PlayStation pad
+    /// `Options + △`; `off` when it is off.
     pub fn shortcut_name(&self, playstation: bool) -> String {
         if !self.shortcut {
             return "off".into();
@@ -462,13 +472,31 @@ mod tests {
     #[test]
     fn the_pad_shortcut_is_two_buttons_by_either_pads_names_and_never_f10s() {
         let d = Prefs::default();
-        assert_eq!(d.pair(), Some((pad::VIEW, pad::RS)), "not the two stick clicks: the game's Focus");
-        assert_eq!((d.shortcut_name(false), d.shortcut_name(true)), ("View + RS".to_owned(), "Create + R3".to_owned()));
+        assert_eq!(
+            d.pair(),
+            Some((pad::MENU, pad::Y)),
+            "not the two stick clicks: the game's Focus"
+        );
+        assert_eq!(
+            (d.shortcut_name(false), d.shortcut_name(true)),
+            ("Menu + Y".to_owned(), "Options + \u{25B3}".to_owned())
+        );
         // PlayStation names are read too; the file is written with Xbox's.
         let (p, wrong) = Prefs::parse("pad_button_1 = \"L3\"\npad_button_2 = \"d-pad down\"\n");
         assert!(wrong.is_empty(), "{wrong:?}");
         assert_eq!(p.pair(), Some((pad::LS, pad::DOWN)));
         assert!(p.text().contains("pad_button_1 = \"LS\"\npad_button_2 = \"D-pad Down\"\n"));
+        // The face buttons by the word for their symbol.
+        let (p, wrong) = Prefs::parse("pad_button_1 = \"Options\"\npad_button_2 = \"Triangle\"\n");
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(p.pair(), d.pair());
+        for (word, bit) in [("cross", pad::A), ("Circle", pad::B), ("SQUARE", pad::X)] {
+            assert_eq!(
+                button_named(word).map(|i| BUTTONS[i].2),
+                Some(bit),
+                "{word}"
+            );
+        }
         // Off; and an older file's "none".
         let (p, _) = Prefs::parse("pad_shortcut = false\n");
         assert_eq!((p.pair(), p.shortcut_name(true)), (None, "off".to_owned()));
@@ -478,7 +506,10 @@ mod tests {
         assert!(wrong.is_empty());
         assert_eq!(p.pair(), d.pair());
         // The same button twice, or F10's View with Menu: the default, and said.
-        for text in ["pad_button_1 = \"RS\"\n", "pad_button_1 = \"Menu\"\npad_button_2 = \"View\"\n"] {
+        for text in [
+            "pad_button_1 = \"Y\"\n",
+            "pad_button_1 = \"Menu\"\npad_button_2 = \"View\"\n",
+        ] {
             let (p, wrong) = Prefs::parse(text);
             assert_eq!(p.pair(), d.pair(), "{text}");
             assert_eq!(wrong.len(), 1, "{text}");

@@ -5,8 +5,8 @@
 //!   game-derived data into the source tree.
 //! * [`logging`]: one tracing setup for all binaries.
 //! * [`runinfo`]: facts about the run that the log's summaries repeat.
-//! * [`atomic`]: `cas_update`, the atomic update by a closure that neither
-//!   deprecated `fetch_update` nor 1.95's `try_update` is on every toolchain.
+//! * [`atomic`]: `cas_update`, an atomic update by a closure on every
+//!   toolchain (`fetch_update` is deprecated in 1.100, `try_update` is 1.95+).
 
 pub mod atomic;
 pub mod config;

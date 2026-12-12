@@ -35,6 +35,7 @@
 mod insertq_thunk;
 
 use iced_x86::{Code, Decoder, DecoderError, DecoderOptions, OpKind, Register};
+#[cfg(windows)]
 use larp_core::atomic::CasUpdate;
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicU32};

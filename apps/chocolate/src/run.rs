@@ -603,11 +603,13 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
 }
 
 /// What to say where neither the `fsr` nor the `dlss` folder is in
-/// `exe_dir` (chocolate.exe's): an UPDATE package extracted into a new folder
-/// has neither, and then no upscaler or frame generation of the layer's.
+/// `exe_dir` (chocolate.exe's): no zip carries them (the FULL one has the
+/// D3D12 runtime only), so a new install, an UPDATE package extracted into a
+/// new folder and a build of one's own all have neither until `runtimes.cmd`
+/// downloads them, and then no upscaler or frame generation of the layer's.
 fn runtimes_hint(exe_dir: &Path) -> Option<&'static str> {
     (!exe_dir.join("fsr").is_dir() && !exe_dir.join("dlss").is_dir()).then_some(
-        "neither an fsr nor a dlss folder is beside chocolate.exe: the FULL package carries both, the UPDATE package neither (it goes over a FULL install)",
+        "neither an fsr nor a dlss folder is beside chocolate.exe: no Chocolate zip carries them (the FULL one has the D3D12 runtime only); runtimes.cmd -Action All (or F11, Runtimes) downloads DLSS, FSR and Streamline from NVIDIA and AMD, and for a build of your own: runtimes.ps1 -Action All -Destination <the folder of chocolate.exe>",
     )
 }
 
@@ -623,6 +625,24 @@ mod runtimes_hint_tests {
         std::fs::create_dir_all(dir.join("fsr")).unwrap();
         assert!(super::runtimes_hint(&dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The FULL zip has `D3D12\` only (DLSS and FSR are downloaded by
+    /// `runtimes.cmd`): the hint names the installer, not the zip.
+    #[test]
+    fn the_hint_names_the_runtime_installer_not_the_zip() {
+        let dir =
+            std::env::temp_dir().join(format!("larp-runtimes-hint-text-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let hint = super::runtimes_hint(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            hint.contains("runtimes.cmd -Action All") && hint.contains("runtimes.ps1"),
+            "{hint}"
+        );
+        assert!(hint.contains("D3D12 runtime only"), "{hint}");
+        assert!(!hint.contains("carries both"), "{hint}");
     }
 }
 

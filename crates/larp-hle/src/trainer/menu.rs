@@ -992,7 +992,7 @@ fn icon(page: Live) -> side::Icon {
         Live::Fun => side::Icon::Fun,
         Live::Packs => side::Icon::Packs,
         Live::Favorites => side::Icon::Favorites,
-        Live::PlayAs | Live::Character => side::Icon::Body,
+        Live::PlayAs | Live::Character | Live::Body => side::Icon::Body,
         _ => side::Icon::None,
     }
 }

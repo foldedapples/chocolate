@@ -67,6 +67,14 @@ pub(super) enum Lead {
 }
 
 impl Lead {
+    /// Its place in a pair kept for both leads.
+    pub(super) fn at(self) -> usize {
+        match self {
+            Lead::Lucia => 0,
+            Lead::Jason => 1,
+        }
+    }
+
     pub(super) fn name(self) -> &'static str {
         match self {
             Lead::Lucia => "Lucia",
@@ -360,6 +368,98 @@ pub(super) struct Actions {
     customs: Vec<(u64, Custom)>,
     /// This menu changed who the player is, and has not seen it undone.
     swapped: bool,
+    /// Lucia's and Jason's physiques as this menu set them ([`Lead::at`]).
+    bodies: [Physique; 2],
+    /// The lead whose physique the game's body was last given; none before
+    /// this menu changed a body. When the lead played changes, the other's
+    /// is given (the engine keeps one body, the player's).
+    body_lead: Option<Lead>,
+}
+
+/// A body as this menu sets it: the game's fat and muscle
+/// (`ApplyBodyFatMuscle`, fat -1 to 1, muscle -0.5 to 1) and its body morphs
+/// (`SetGranularBodyMorph`, by expression hash, each in the game's range).
+/// The game gives no read-back of a shape: this is what was set.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct Physique {
+    pub fat: f32,
+    pub muscle: f32,
+    pub morphs: Vec<(u32, f32)>,
+}
+
+impl Physique {
+    /// The value set for the morph `hash`; 0 where none is.
+    pub(super) fn morph(&self, hash: u32) -> f32 {
+        self.morphs
+            .iter()
+            .find(|m| m.0 == hash)
+            .map_or(0.0, |m| m.1)
+    }
+
+    /// Sets the morph `hash` to `value` (0 takes it off the list).
+    pub(super) fn set_morph(&mut self, hash: u32, value: f32) {
+        self.morphs.retain(|m| m.0 != hash);
+        if value.abs() >= 0.005 {
+            self.morphs.push((hash, value));
+        }
+    }
+
+    pub(super) fn is_default(&self) -> bool {
+        self.fat.abs() < 0.005 && self.muscle.abs() < 0.005 && self.morphs.is_empty()
+    }
+
+    /// What gives the game's body this physique: every morph of this menu's
+    /// cleared, then fat and muscle, then each morph.
+    pub(super) fn commands(&self) -> Vec<Cmd> {
+        let mut out = vec![
+            Cmd::ResetAllGranularBodyMorphs { nearest_npc: false },
+            Cmd::ApplyBodyFatMuscle {
+                fat: self.fat,
+                muscle: self.muscle,
+            },
+        ];
+        out.extend(
+            self.morphs
+                .iter()
+                .map(|&(expr_hash, value)| Cmd::SetGranularBodyMorph {
+                    expr_hash,
+                    value,
+                    nearest_npc: false,
+                }),
+        );
+        out
+    }
+
+    /// As the menu's settings file keeps it: `fat,muscle` then `;hash=value`.
+    pub(super) fn text(&self) -> String {
+        let mut out = format!("{:.2},{:.2}", self.fat, self.muscle);
+        for (h, v) in &self.morphs {
+            out.push_str(&format!(";{h:08X}={v:.2}"));
+        }
+        out
+    }
+
+    /// Reads [`Physique::text`]; none for anything else.
+    pub(super) fn parse(text: &str) -> Option<Physique> {
+        let mut parts = text.trim().split(';');
+        let (fat, muscle) = parts.next()?.split_once(',')?;
+        let mut p = Physique {
+            fat: fat.trim().parse().ok()?,
+            muscle: muscle.trim().parse().ok()?,
+            morphs: Vec::new(),
+        };
+        if !p.fat.is_finite() || !p.muscle.is_finite() {
+            return None;
+        }
+        p.fat = p.fat.clamp(-1.0, 1.0);
+        p.muscle = p.muscle.clamp(-0.5, 1.0);
+        for m in parts {
+            let (h, v) = m.split_once('=')?;
+            let v: f32 = v.trim().parse().ok().filter(|v: &f32| v.is_finite())?;
+            p.set_morph(u32::from_str_radix(h.trim(), 16).ok()?, v.clamp(-1.0, 1.5));
+        }
+        Some(p)
+    }
 }
 
 pub(super) fn dollars(n: i64) -> String {
@@ -404,7 +504,58 @@ impl Actions {
     /// Whether the game is to be looked at: an action awaits its answer,
     /// or the player is someone the game may change back itself.
     pub(super) fn watching(&self) -> bool {
-        self.working() || self.swapped
+        self.working() || self.swapped || self.body_lead.is_some()
+    }
+
+    /// The lead whose physique the body has, while either lead's is other
+    /// than the game's own. With both the game's own there is nothing to
+    /// give on a switch, and so nothing to watch the game for.
+    fn body_given(&self, lead: Lead) -> Option<Lead> {
+        if self.bodies.iter().all(Physique::is_default) {
+            None
+        } else {
+            Some(lead)
+        }
+    }
+
+    /// The physique this menu keeps for `lead`.
+    pub(super) fn body(&self, lead: Lead) -> &Physique {
+        &self.bodies[lead.at()]
+    }
+
+    /// Changes the physique of the lead played by `change`, and gives the
+    /// game's body the result. Said as sent: the game gives no read-back of
+    /// a shape. Only Lucia and Jason, in the world, as themselves.
+    pub(super) fn change_body(
+        &mut self,
+        g: &mut (impl Game + ?Sized),
+        what: &str,
+        change: impl FnOnce(&mut Physique),
+    ) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        let Some(lead) = f.lead.filter(|_| !f.animal) else {
+            return outcome(
+                Mark::Unavailable,
+                "Body editing is for Lucia and Jason: play as one of them (Play As, Restore Original Character).",
+            );
+        };
+        change(&mut self.bodies[lead.at()]);
+        for cmd in self.bodies[lead.at()].commands() {
+            if let Err(o) = Self::sent(g, cmd) {
+                return o;
+            }
+        }
+        self.body_lead = self.body_given(lead);
+        outcome(
+            Mark::Sent,
+            format!(
+                "{what}: set on {}'s body (the game gives no read-back of a shape).",
+                lead.name()
+            ),
+        )
     }
 
     fn sent(g: &mut (impl Game + ?Sized), cmd: Cmd) -> Result<(), Outcome> {
@@ -791,11 +942,35 @@ impl Actions {
         g: &mut (impl Game + ?Sized),
         now: Instant,
     ) -> Vec<(String, Outcome)> {
-        if self.pending.is_empty() && !self.swapped {
+        if self.pending.is_empty() && !self.swapped && self.body_lead.is_none() {
             return Vec::new();
         }
         let f = g.facts();
         let mut done = Vec::new();
+        // The lead played changed (the story's switch): the engine keeps one
+        // body, so the other lead's physique is given to it.
+        if let (Some(was), Some(now)) = (self.body_lead, f.lead)
+            && was != now
+            && f.session == Session::Ready
+            && !f.animal
+        {
+            let body = self.bodies[now.at()].clone();
+            if body.commands().into_iter().all(|cmd| g.send(cmd)) {
+                self.body_lead = self.body_given(now);
+                let what = if body.is_default() {
+                    "the game's own"
+                } else {
+                    "the one this menu kept"
+                };
+                done.push((
+                    "Body & Physique".to_owned(),
+                    outcome(
+                        Mark::Sent,
+                        format!("Now {}: {what} physique given to the body.", now.name()),
+                    ),
+                ));
+            }
+        }
         // The game puts the story's character back itself at times (a
         // death, a cutscene, a mission's start): that is said, once.
         if self.swapped && f.session == Session::Ready && f.model != 0 && !f.playing_as_another() && !self.busy(|p| matches!(p, Pending::Model { .. } | Pending::Unswap { .. })) {

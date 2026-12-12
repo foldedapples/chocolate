@@ -590,7 +590,13 @@ fn keep(s: &mut State) {
 /// The rows of a page over the game.
 fn live_items(s: &State, f: &Facts, page: Live) -> Vec<Item> {
     let usable = f.session == Session::Ready;
-    let view = engine::View { g: &*s.menu.world, f, l: &s.menu.local, p: &s.prefs };
+    let view = engine::View {
+        g: &*s.menu.world,
+        f,
+        l: &s.menu.local,
+        p: &s.prefs,
+        a: &s.menu.actions,
+    };
     engine::entries(page, &view)
         .into_iter()
         .enumerate()
@@ -1131,6 +1137,10 @@ mod tests {
 
         fn items(&self) -> Vec<super::super::engine::Item> {
             self.stage().items()
+        }
+
+        fn body_morphs(&self) -> Vec<super::super::engine::Morph> {
+            self.stage().body_morphs()
         }
 
         fn tune(&mut self, tune: super::super::packs::Tune) {

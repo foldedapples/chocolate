@@ -409,6 +409,9 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
         for pad in pads.iter_mut().flatten() {
             *pad = Pad::default();
         }
+        // The engine's own reads of the pad see it at rest too: the
+        // menu's buttons are not its Car Jump or Horn Boost.
+        s.menu.world.pad(&Pad::default());
         taken.all = true;
         return taken;
     }
@@ -417,6 +420,10 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
             s.menu.after[slot].apply(pad);
         }
     }
+    // The engine reads the pad as the title gets it (RB for Car Jump, L3
+    // for Horn Boost, the stick and A for Fast Run, an animal's moves).
+    let merged = Pad::merged(pads);
+    s.menu.world.pad(&merged);
     s.menu.keys_after.retain(|k| keys.contains(k));
     taken.keys = s.menu.keys_after.clone();
     // The abilities of the pack played as: their keys are theirs, not the
@@ -430,7 +437,7 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
                 f
             }
         };
-        let buttons = pads.iter().flatten().fold(0, |all, p| all | p.buttons);
+        let buttons = merged.buttons;
         let mine = s.menu.local.packs.powers.keys();
         let held: Vec<u8> = keys.iter().copied().filter(|k| mine.contains(k) && !taken.keys.contains(k)).collect();
         if let Some(text) = s.menu.local.packs.powers.step(&held, buttons, &facts, now, s.menu.world.as_mut()) {
@@ -1061,6 +1068,9 @@ mod tests {
         fn wear_look(&mut self, name: &str) -> Result<String, String> {
             self.stage().wear_look(name)
         }
+        fn pad(&mut self, pad: &Pad) {
+            self.stage().pad(pad);
+        }
     }
 
     /// A menu over a made-up game that is in the world.
@@ -1461,6 +1471,53 @@ mod tests {
         // The trigger let go and squeezed again.
         pad_poll(&mut s, Pad::default(), t + ms(700));
         assert_eq!(pad_poll(&mut s, closing, t + ms(800)).0, closing);
+    }
+
+    #[test]
+    fn the_engine_reads_the_pad_with_the_menu_closed_and_at_rest_while_open() {
+        use prefs::pad::{A, RB, RS, VIEW};
+        let ms = Duration::from_millis;
+        let (mut s, game) = test_state();
+        let t = Instant::now();
+        // Closed, RB held (Car Jump): the engine has it, as the game does.
+        let (got, _) = pad_poll(&mut s, Pad::of(RB), t);
+        assert_eq!(got, Pad::of(RB));
+        assert_eq!(game.stage().pad.map(|p| p.buttons), Some(0x800));
+        // Two pads: one pad to the engine, the stick from the one pushed.
+        let pushed = Pad {
+            buttons: RB,
+            left_y: 1.0,
+            right_trigger: 0.5,
+            ..Pad::default()
+        };
+        let mut two = [Some(Pad::of(A)), Some(pushed), None, None];
+        poll(&mut s, &[], &mut two, Prompts::Xbox, t + ms(8));
+        let both = Pad {
+            buttons: A | RB,
+            ..pushed
+        };
+        assert_eq!(game.stage().pad, Some(both));
+        pad_poll(&mut s, Pad::default(), t + ms(16));
+        // Open: RB is the menu's (next page); the engine reads a pad at rest.
+        pad_poll(&mut s, Pad::of(VIEW | RS), t + ms(100));
+        assert!(s.menu.open);
+        assert_eq!(game.stage().pad, Some(Pad::default()));
+        pad_poll(&mut s, Pad::default(), t + ms(200));
+        pad_poll(&mut s, pushed, t + ms(300));
+        assert!(s.menu.open);
+        assert_eq!(game.stage().pad, Some(Pad::default()));
+        // Closed with RB still held: kept from the engine until let go.
+        pad_poll(&mut s, Pad::default(), t + ms(400));
+        pad_poll(&mut s, Pad::of(VIEW | RS | RB), t + ms(500));
+        assert!(!s.menu.open);
+        assert_eq!(game.stage().pad, Some(Pad::default()));
+        pad_poll(&mut s, Pad::of(RB), t + ms(600));
+        let at_rest = Some(Pad::default());
+        assert_eq!(game.stage().pad, at_rest, "held through the close");
+        pad_poll(&mut s, Pad::default(), t + ms(700));
+        pad_poll(&mut s, Pad::of(RB), t + ms(800));
+        let buttons = game.stage().pad.map(|p| p.buttons);
+        assert_eq!(buttons, Some(0x800), "pressed anew");
     }
 
     #[test]

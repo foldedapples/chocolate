@@ -11,10 +11,11 @@ leonida-formats, zlib-rs).
 - Changed: the `description` line of `Cargo.toml` names Chocolate Menu instead of the game's
   title (Chocolate does not ship trademarked titles).
 - Changed: `src/hook.rs` `drop_vehicle_in_front_of_player` sets a spawned vehicle down on the
-  ground found under it (`probe_ground_z_raycast`), its lowest point (its model's bounding box)
-  5 cm above it, at rest; upstream placed it at the ped's origin (its pelvis) + 0.55 m with a
-  -1.5 m/s push, so it fell and bounced (still so in upstream v1.7.9). New: `vehicle_model_min_z`,
-  `vehicle_drop_z` and its test. Each change is marked `Chocolate:` in the source.
+  highest ground found under its front, middle and rear (`probe_ground_z_raycast`), its lowest
+  point (its model's bounding box) 5 cm above it, at rest; upstream placed it at the ped's origin
+  (its pelvis) + 0.55 m with a -1.5 m/s push, so it fell and bounced (still so in upstream
+  v1.7.9). New: `vehicle_model_box`, `vehicle_half_length`, `highest_ground`, `vehicle_drop_z`
+  and their tests. Each change is marked `Chocolate:` in the source.
   Nothing else in the engine is changed.
 - Not copied: M0's own menu, renderer, performance suite, installer and proxy.
 

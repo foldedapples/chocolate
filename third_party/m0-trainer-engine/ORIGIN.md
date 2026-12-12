@@ -9,7 +9,12 @@ leonida-formats, zlib-rs).
 - Copied unchanged: `trainer-engine/src/` → `src/`, `trainer-engine/Cargo.toml`,
   `assets/trainer/rvas.json` and `assets/trainer/names.json` → `assets/`, `LICENSE`.
 - Changed: the `description` line of `Cargo.toml` names Chocolate Menu instead of the game's
-  title (Chocolate does not ship trademarked titles). Nothing else in the engine is changed.
+  title (Chocolate does not ship trademarked titles).
+- Changed: `custom_chars::CustomCharApplySpec` has an `apply_body` field (`true` wherever the
+  engine builds a spec, as upstream behaves); `hook.rs`'s custom-character applier skips the
+  physique step (granular-morph reset, fat/muscle, height, scale, morphs) when it is `false`.
+  Chocolate's Saved Looks set it `false`: the engine cannot read the player's body, so a look
+  carries none (`crates/larp-hle/src/trainer/engine.rs`, `look_spec`). Nothing else is changed.
 - Not copied: M0's own menu, renderer, performance suite, installer and proxy.
 
 Chocolate uses the engine through its public interface only (`init`, `status`, the

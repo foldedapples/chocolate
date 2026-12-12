@@ -1065,6 +1065,9 @@ mod tests {
             self.stage().wear_pack(folder, outfit)
         }
 
+        fn wear_look(&mut self, name: &str) -> Result<String, String> {
+            self.stage().wear_look(name)
+        }
         fn pad(&mut self, pad: &Pad) {
             self.stage().pad(pad);
         }

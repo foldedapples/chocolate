@@ -387,6 +387,9 @@ pub(super) trait World: Game {
     /// Puts look `outfit` of the pack in `folder` on the player, through
     /// the engine's loader and its game-thread applier: what was queued.
     fn wear_pack(&mut self, folder: &Path, outfit: usize) -> Result<String, String>;
+    /// Puts the saved look `name` on the player (its outfit and pieces,
+    /// [`look_spec`]): what was queued.
+    fn wear_look(&mut self, name: &str) -> Result<String, String>;
     /// The pads as the title gets them, for the engine's own reads of the
     /// pad (Car Jump on RB, Horn Boost on L3, Fast Run, an animal's moves):
     /// at rest while the menu is open. Every poll of the input.
@@ -450,6 +453,7 @@ enum Run {
     OutfitStep,
     Outfit(u32),
     RestoreOutfit,
+    RandomOutfit,
     SaveLook,
     Look(String),
     SpawnChosen,
@@ -557,8 +561,9 @@ pub(super) fn allowed() -> bool {
     *ON.get_or_init(|| !larp_core::switch::on("LARP_NO_MENU_ENGINE"))
 }
 
-fn started() -> &'static OnceLock<Result<(), String>> {
-    static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
+/// The engine's folder once it started, or why it did not.
+fn started() -> &'static OnceLock<Result<PathBuf, String>> {
+    static STARTED: OnceLock<Result<PathBuf, String>> = OnceLock::new();
     &STARTED
 }
 
@@ -584,7 +589,7 @@ pub(super) fn start(dir: Option<&Path>) {
         eng::set_log_callback(|line| println!("menu engine    {line}"));
         eng::init(dir.clone());
         println!("menu           live engine started (files in {})", dir.display());
-        Ok(())
+        Ok(dir)
     });
 }
 
@@ -617,6 +622,24 @@ fn model_of(entity: u64) -> u64 {
         .unwrap_or(0)
 }
 
+/// The body Save Current Look writes into a look's file. The engine has
+/// no reader of the player's body (it keeps only what it applied itself),
+/// so the menu keeps none: these are the engine's own values for a look
+/// file without body fields, and a look is worn without its body
+/// ([`look_spec`]).
+const LOOK_BODY: (f32, f32, u16, f32) = (0.0, 0.0, 180, 1.0);
+
+/// How the saved look `saved` is worn: its outfit and pieces, through the
+/// engine's applier, on the player; the body is left as it is, whatever
+/// the file says (older looks carry fat 0, muscle 0 and 120 cm).
+pub(super) fn look_spec(
+    saved: &eng::trainer::SavedOutfit,
+) -> eng::custom_chars::CustomCharApplySpec {
+    let mut spec = eng::custom_chars::spec_from_saved_outfit(saved, false);
+    spec.apply_body = false;
+    spec
+}
+
 /// The game, through the engine.
 pub(super) struct Real;
 
@@ -637,7 +660,7 @@ impl Game for Real {
         match started().get() {
             None => return session(Session::NotStarted("it starts when the menu first opens".into())),
             Some(Err(e)) => return session(Session::NotStarted(e.clone())),
-            Some(Ok(())) => {}
+            Some(Ok(_)) => {}
         }
         eng::poll_telemetry_if_due();
         let s = eng::status();
@@ -769,6 +792,17 @@ impl World for Real {
         Ok(label)
     }
 
+    fn wear_look(&mut self, name: &str) -> Result<String, String> {
+        let Some(Ok(dir)) = started().get() else {
+            return Err("the menu's engine has not started".into());
+        };
+        let saved =
+            eng::trainer::load_outfit(dir, name).ok_or("not found among the saved looks")?;
+        let spec = look_spec(&saved);
+        let label = spec.label.clone();
+        hook::enqueue_custom_character(spec);
+        Ok(label)
+    }
     fn pad(&mut self, pad: &Pad) {
         // Not started: nothing reads the bridge, and nothing is written.
         if started().get().is_some_and(Result::is_ok) {
@@ -1114,10 +1148,30 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                     Shown::Choice(whose),
                     Run::Step(Stepper::Whose),
                 ),
-                entry("Restore Original Outfit", "The outfit worn before this menu changed it or took pieces off.", Shown::Button, Run::RestoreOutfit),
-                entry("Save Current Look", "The outfit and body as they are now, kept as a look.", Shown::Button, Run::SaveLook),
-                entry("Saved Looks", "Looks kept; Enter wears one.", Shown::Opens(Live::Looks, eng::saved_outfits().len().to_string()), Run::Open(Live::Looks)),
-                button("Random Outfit", "A random outfit from your character's wardrobe.", Cmd::RandomizePlayerWardrobe),
+                entry(
+                    "Restore Original Outfit",
+                    "The outfit worn before this menu changed it or took pieces off.",
+                    Shown::Button,
+                    Run::RestoreOutfit,
+                ),
+                entry(
+                    "Save Current Look",
+                    "The outfit and its pieces as they are now, kept as a look. The body is not kept.",
+                    Shown::Button,
+                    Run::SaveLook,
+                ),
+                entry(
+                    "Saved Looks",
+                    "Looks kept; Enter wears one.",
+                    Shown::Opens(Live::Looks, eng::saved_outfits().len().to_string()),
+                    Run::Open(Live::Looks),
+                ),
+                entry(
+                    "Random Outfit",
+                    "A random outfit from your character's wardrobe. Restore Original Outfit undoes it.",
+                    Shown::Button,
+                    Run::RandomOutfit,
+                ),
             ];
             for (slot, name) in SLOTS.iter().enumerate() {
                 out.push(entry(*name, "Left and Right step this part of the outfit.", Shown::Choice("< >".into()), Run::Step(Stepper::Slot(slot as u8))));
@@ -1164,7 +1218,17 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             if looks.is_empty() {
                 return vec![entry("No looks saved", "Wardrobe, Save Current Look keeps one.", Shown::Info(String::new()), Run::Nothing)];
             }
-            looks.into_iter().map(|name| entry(name.clone(), "Outfit, accessories and body as saved.", Shown::Button, Run::Look(name))).collect()
+            looks
+                .into_iter()
+                .map(|name| {
+                    entry(
+                        name.clone(),
+                        "Outfit and accessories as saved; the body is left as it is.",
+                        Shown::Button,
+                        Run::Look(name),
+                    )
+                })
+                .collect()
         }
         Live::Vehicle => vec![
             entry("Spawn Vehicle", "Search, classes and every vehicle the game lists.", Shown::Opens(Live::VehicleClasses, g.vehicles().len().to_string()), Run::Open(Live::VehicleClasses)),
@@ -1968,12 +2032,28 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             cx.l.outfit = None;
             Done::Said(cx.a.restore_outfit(cx.g))
         }
-        Run::SaveLook if confirm => match eng::save_current_look(None, 0.0, 0.0, 0, 1.0) {
-            Ok(name) => said(Mark::Confirmed, format!("Look saved as {name}.")),
-            Err(e) => said(Mark::Failed, format!("Look not saved: {e}.")),
-        },
-        Run::Look(name) if confirm => match eng::load_and_apply_saved_look(&name, false) {
-            Ok(_) => said(Mark::Working, format!("{name}: queued for the game.")),
+        Run::RandomOutfit if confirm => {
+            cx.a.keep_outfit(f);
+            sent(cx.g, Cmd::RandomizePlayerWardrobe, label)
+        }
+        Run::SaveLook if confirm => {
+            let (fat, muscle, height_cm, scale) = LOOK_BODY;
+            match eng::save_current_look(None, fat, muscle, height_cm, scale) {
+                Ok(name) => said(
+                    Mark::Confirmed,
+                    format!("Look saved as {name} (outfit and pieces; the body is not kept)."),
+                ),
+                Err(e) => said(Mark::Failed, format!("Look not saved: {e}.")),
+            }
+        }
+        Run::Look(name) if confirm => match cx.g.wear_look(&name) {
+            Ok(label) => {
+                cx.a.keep_outfit(f);
+                said(
+                    Mark::Working,
+                    format!("{label}: queued for the game; the body is left as it is."),
+                )
+            }
             Err(e) => said(Mark::Unavailable, format!("{name}: {e}.")),
         },
         Run::SpawnChosen if confirm => match cx.p.vehicle.clone() {
@@ -2120,6 +2200,7 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                     }
                     match cx.g.wear_pack(&pack.folder, outfit) {
                         Ok(label) => {
+                            cx.a.keep_outfit(f);
                             cx.l.packs.look = true;
                             Outcome { mark: Mark::Working, text: format!("{label}: queued for the game.") }
                         }
@@ -2309,7 +2390,14 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                 cx.l.crowd = step(cx.l.crowd, by, DENSITY.len());
                 sent(cx.g, Cmd::SetPedDensity(DENSITY[cx.l.crowd].1), "Pedestrians")
             }
-            Stepper::Slot(slot) => sent(cx.g, Cmd::SetPedWardrobeSlot { slot, delta: by }, SLOTS[usize::from(slot).min(5)]),
+            Stepper::Slot(slot) => {
+                cx.a.keep_outfit(f);
+                sent(
+                    cx.g,
+                    Cmd::SetPedWardrobeSlot { slot, delta: by },
+                    SLOTS[usize::from(slot).min(5)],
+                )
+            }
             Stepper::Lead | Stepper::Whose | Stepper::Character | Stepper::Look => Done::Quiet,
         },
         _ => Done::Quiet,
@@ -2436,6 +2524,8 @@ pub(super) mod tests {
         /// What the abilities tuned, and the packs' looks worn.
         pub tuned: Vec<Tune>,
         pub worn: Vec<(PathBuf, usize)>,
+        /// The saved looks worn, by name.
+        pub looks: Vec<String>,
         pub vehicles: Vec<Vehicle>,
         pub outfits: Vec<(u32, String, String)>,
         pub actors: Vec<Actor>,
@@ -2452,6 +2542,7 @@ pub(super) mod tests {
                 flags: Vec::new(),
                 tuned: Vec::new(),
                 worn: Vec::new(),
+                looks: Vec::new(),
                 vehicles: vec![v("Bravado Coupe", "bcoupe", "Sports", 0xC0), v("Vapid Truck", "vtruck", "Trucks", 0xC1), v("Dinka Bike", "dbike", "Bikes", 0xC2)],
                 outfits: vec![(7, "Casual".into(), "F".into()), (21, "Beach".into(), "F".into()), (30, "Suit".into(), "M".into()), (40, "Raincoat".into(), "U".into())],
                 actors: {
@@ -2527,6 +2618,10 @@ pub(super) mod tests {
             Ok(format!("pack look {outfit}"))
         }
 
+        fn wear_look(&mut self, name: &str) -> Result<String, String> {
+            self.looks.push(name.to_owned());
+            Ok(name.to_owned())
+        }
         fn pad(&mut self, pad: &Pad) {
             self.pad = Some(*pad);
         }
@@ -3223,5 +3318,114 @@ pub(super) mod tests {
                 }
             }
         }
+    }
+    /// A folder of saved looks of its own, made empty.
+    fn looks_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("chocolate-looks-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Outfits")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_saved_look_is_worn_without_the_body() {
+        let dir = looks_dir("save");
+        // What Save Current Look writes, read back as Saved Looks reads it.
+        let (body_fat, body_muscle, body_height_cm, player_scale) = LOOK_BODY;
+        let look = eng::trainer::SavedOutfit {
+            name: "Look_01".into(),
+            seed: 0,
+            outfit_handle: 0x2A,
+            metaped_type: 1,
+            items: vec![(0x1111_0001, 0)],
+            body_fat,
+            body_muscle,
+            body_height_cm,
+            player_scale,
+            granular_morphs: Vec::new(),
+        };
+        eng::trainer::save_outfit(&dir, &look).unwrap();
+        let saved = eng::trainer::load_outfit(&dir, "Look_01").unwrap();
+        assert!(
+            saved.body_height_cm >= 180,
+            "a look file never says 120 cm: {}",
+            saved.body_height_cm
+        );
+        let spec = look_spec(&saved);
+        assert!(!spec.apply_body, "a saved look leaves the body as it is");
+        assert_eq!(
+            (spec.base_outfit_hash, spec.items.clone(), spec.nearest_npc),
+            (0x2A, vec![(0x1111_0001, 0)], false)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_old_look_file_loads_and_is_worn_without_the_body() {
+        let dir = looks_dir("old");
+        // As the menu wrote them before: fat 0, muscle 0, height 120 cm.
+        std::fs::write(
+            dir.join("Outfits").join("Look_01.json"),
+            "{\n  \"name\": \"Look_01\",\n  \"seed\": 0,\n  \"outfit_handle\": \"0x0000002a\",\n  \"base_outfit_hash\": \"0x0000002a\",\n  \"metaped_type\": 1,\n  \"items\": [{\"item\": \"0x11110001\", \"var\": \"0x00000000\"}],\n  \"body_fat\": 0.000,\n  \"body_muscle\": 0.000,\n  \"body_height_cm\": 120,\n  \"player_scale\": 1.000,\n  \"granular_morphs\": []\n}\n",
+        )
+        .unwrap();
+        // And one without body fields at all.
+        std::fs::write(dir.join("Outfits").join("Bare.json"), "{\"name\": \"Bare\", \"outfit_handle\": \"0x0000002b\", \"metaped_type\": 0, \"items\": []}").unwrap();
+        for (name, handle) in [("Look_01", 0x2A), ("Bare", 0x2B)] {
+            let saved =
+                eng::trainer::load_outfit(&dir, name).unwrap_or_else(|| panic!("{name} loads"));
+            let spec = look_spec(&saved);
+            assert_eq!(spec.base_outfit_hash, handle, "{name}");
+            assert!(!spec.apply_body, "{name}: the body is left as it is");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn random_outfit_and_slots_note_the_outfit_before() {
+        let mut b = Bench::new();
+        assert_eq!(
+            text(b.press(Live::Wardrobe, "Random Outfit", 0)),
+            "Random Outfit: queued for the game."
+        );
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::RandomizePlayerWardrobe)
+        ));
+        // The game dressed her at random; Restore has the outfit before.
+        b.stage.game.facts.outfit = 21;
+        assert!(matches!(
+            b.press(Live::Wardrobe, "Restore Original Outfit", 0),
+            Done::Said(Outcome {
+                mark: Mark::Working,
+                ..
+            })
+        ));
+        b.stage.game.facts.outfit = 7;
+        assert_eq!(
+            b.settle()[0].text,
+            "Original outfit restored (the game reads it back)."
+        );
+
+        let mut b = Bench::new();
+        b.press(Live::Wardrobe, "Slot 2", 1);
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::SetPedWardrobeSlot { slot: 1, delta: 1 })
+        ));
+        b.stage.game.facts.outfit = 21;
+        assert!(matches!(
+            b.press(Live::Wardrobe, "Restore Original Outfit", 0),
+            Done::Said(Outcome {
+                mark: Mark::Working,
+                ..
+            })
+        ));
+        b.stage.game.facts.outfit = 7;
+        assert_eq!(
+            b.settle()[0].text,
+            "Original outfit restored (the game reads it back)."
+        );
     }
 }

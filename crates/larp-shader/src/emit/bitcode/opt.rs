@@ -6859,13 +6859,17 @@ mod tests {
         let ter_i32_ty = k.m.func_ty(i32t, vec![i32t, i32t, i32t, i32t]);
         k.m.ptr(ter_i32_ty);
         let ter_i32 = k.m.function("dx.op.tertiary.i32", ter_i32_ty, Some(Attr::ReadNone), false);
+        let op52 = k.m.i32(52);
+        let ubfe6 = k.m.call(k.b, ter_i32, vec![op52, k6, k4, x]);
+        let ubfe0 = k.m.call(k.b, ter_i32, vec![op52, k0, k4, x]);
+        // Ibfe (51) sign-extends: its result is not bounded by its width.
         let op51 = k.m.i32(51);
-        let ubfe6 = k.m.call(k.b, ter_i32, vec![op51, k6, k4, x]);
-        let ubfe0 = k.m.call(k.b, ter_i32, vec![op51, k0, k4, x]);
+        let ibfe6 = k.m.call(k.b, ter_i32, vec![op51, k6, k4, x]);
         let shl24 = k.m.bin(k.b, Bin::Shl, x, k24);
         let shl_lshr = k.m.bin(k.b, Bin::LShr, shl24, k24);
         assert_eq!(k.m.known_u32_max(ubfe6, 12), 63);
         assert_eq!(k.m.known_u32_max(ubfe0, 12), 0);
+        assert_eq!(k.m.known_u32_max(ibfe6, 12), u32::MAX);
         assert_eq!(k.m.known_u32_max(shl_lshr, 12), 255);
 
         // Acyclic vs cyclic integer PHI in known_u32_max.
@@ -7153,6 +7157,36 @@ mod tests {
         }
         let i32t = s.t.i32;
         s.op(b, "unaryBits.i32", Attr::ReadNone, i32t, 31, &[bits])
+    }
+
+    #[test]
+    fn a_clamp_of_a_sign_extended_field_is_kept() {
+        // `UMin(sext8(x), 255)`: once IDIOMS makes the sign extension an
+        // Ibfe, the clamp must stay (an Ibfe of 8 bits reaches 0xFFFFFF80).
+        let mut s = crate::emit::shader::Shader::new(false);
+        let b = s.entry;
+        let i32t = s.t.i32;
+        let ptr = s.m.global("x", i32t, 3);
+        let x = s.m.load(b, ptr);
+        let n24 = s.m.i32(24);
+        let shl = s.m.bin(b, Bin::Shl, x, n24);
+        let sext = s.m.bin(b, Bin::AShr, shl, n24);
+        let n255 = s.m.i32(255);
+        let clamped = s.op(b, "binary.i32", Attr::ReadNone, i32t, 40, &[sext, n255]);
+        s.m.store(b, ptr, clamped);
+        s.m.terminate(b, Term::Ret);
+        let inputs = [0, 0x7f, 0x80, 0xff, 0x10, 0x1f, 0xdead_beef];
+        let before: Vec<u32> = inputs
+            .iter()
+            .map(|&n| eval_integer(&s.m, clamped, n))
+            .collect();
+        s.m.optimise(FOLD | DEAD | IDIOMS);
+        let after: Vec<u32> = inputs
+            .iter()
+            .map(|&n| eval_integer(&s.m, stored(&s.m, b)[0], n))
+            .collect();
+        assert_eq!(before, [0, 127, 255, 255, 16, 31, 255]);
+        assert_eq!(after, before);
     }
 
     #[test]

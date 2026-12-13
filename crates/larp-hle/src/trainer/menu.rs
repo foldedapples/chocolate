@@ -47,7 +47,7 @@ const AHEAD: usize = 2;
 const MOST_TYPED: usize = 24;
 
 /// The header's name and the footer's words.
-const TITLE: &str = "CHOCOLATE MENU";
+const TITLE: &str = "CHOCOLATE";
 const FOOTER: &str = "OFFLINE \u{2022} STORY MODE";
 const GOLD: [u8; 3] = [244, 196, 128];
 const ON: [u8; 3] = [98, 214, 120];
@@ -77,7 +77,7 @@ enum Page {
 impl Page {
     fn title(self) -> &'static str {
         match self {
-            Page::Main => "Home",
+            Page::Main => "Main Menu",
             Page::Live(l) => l.title(),
             Page::Mods => "Mods",
             Page::Runtimes => "Runtimes",
@@ -121,7 +121,7 @@ enum Show {
     /// A value typed (Enter).
     Entry(String),
     /// A page that opens.
-    Opens(String),
+    Opens(String, side::Icon),
 }
 
 #[derive(Debug, Clone)]
@@ -606,7 +606,7 @@ fn live_items(s: &State, f: &Facts, page: Live) -> Vec<Item> {
                 engine::Shown::Toggle(on) => Show::Dot { on, usable },
                 engine::Shown::Choice(t) => Show::Choice(t),
                 engine::Shown::Typed(t) => Show::Entry(t),
-                engine::Shown::Opens(_, t) => Show::Opens(t),
+                engine::Shown::Opens(to, t) => Show::Opens(t, icon(to)),
                 engine::Shown::Info(t) if t == "*" => Show::Text(t, Tone::Rgb(GOLD)),
                 engine::Shown::Info(t) => Show::Text(t, Tone::Value),
             };
@@ -620,7 +620,7 @@ fn items(s: &State, f: &Facts) -> Vec<Item> {
     match s.menu.page() {
         Page::Main => {
             let mut out = live_items(s, f, Live::Home);
-            out.push(item("Settings", Show::Opens(String::new()), Id::Go(Page::Settings), "Keys, the side the menu is on, frame-rate cap, game speed, mods, runtimes, engine status."));
+            out.push(item("Settings", Show::Opens(String::new(), side::Icon::Settings), Id::Go(Page::Settings), "Keys, the side the menu is on, frame-rate cap, game speed, mods, runtimes, engine status."));
             out
         }
         Page::Live(l) => {
@@ -654,11 +654,39 @@ fn items(s: &State, f: &Facts) -> Vec<Item> {
                 layer("upscaler", "Upscaler"),
                 item("Performance Panel", Show::Dot { on: larp_gpu::overlay::perf::shown(), usable: true }, Id::Perf, "The F9 panel: frame rate, frame times, memory."),
                 speed_item(),
-                item("Keep Game Speed at Start", Show::Dot { on: p.keep_speed, usable: true }, Id::KeepSpeed, "Start at the game speed set above."),
-                item("Mods", Show::Opens(loaded.to_string()), Id::Go(Page::Mods), "The .dll and .asi mods loaded from the mods folders, and where to put them."),
-                item("Runtimes", Show::Opens(String::new()), Id::Go(Page::Runtimes), "DLSS, FSR, Streamline, the Direct3D 12 runtime and SDL3: what is installed, what this run loaded, install or repair."),
-                item(Live::Engine.title(), Show::Opens(f.session.word().to_lowercase()), Id::Go(Page::Live(Live::Engine)), "Whether the engine knows this game build and the session is ready."),
-                item(format!("Chocolate Menu {VERSION}"), Show::Text("saved as changed".into(), Tone::Dim), Id::Info, "Kept in chocolate-menu.toml. Arrows or number pad 8 2 4 6 move; Enter selects; Esc goes back; Tab marks a favorite."),
+                item(
+                    "Keep Game Speed at Start",
+                    Show::Dot {
+                        on: p.keep_speed,
+                        usable: true,
+                    },
+                    Id::KeepSpeed,
+                    "Start at the game speed set above.",
+                ),
+                item(
+                    "Mods",
+                    Show::Opens(loaded.to_string(), side::Icon::None),
+                    Id::Go(Page::Mods),
+                    "The .dll and .asi mods loaded from the mods folders, and where to put them.",
+                ),
+                item(
+                    "Runtimes",
+                    Show::Opens(String::new(), side::Icon::None),
+                    Id::Go(Page::Runtimes),
+                    "DLSS, FSR, Streamline, the Direct3D 12 runtime and SDL3: what is installed, what this run loaded, install or repair.",
+                ),
+                item(
+                    Live::Engine.title(),
+                    Show::Opens(f.session.word().to_lowercase(), side::Icon::None),
+                    Id::Go(Page::Live(Live::Engine)),
+                    "Whether the engine knows this game build and the session is ready.",
+                ),
+                item(
+                    format!("Chocolate Menu {VERSION}"),
+                    Show::Text("saved as changed".into(), Tone::Dim),
+                    Id::Info,
+                    "Kept in chocolate-menu.toml. Arrows or number pad 8 2 4 6 move; Enter selects; Esc goes back; Tab marks a favorite.",
+                ),
             ]
         }
     }
@@ -875,17 +903,35 @@ fn panel(s: &mut State) -> side::Menu {
     for (index, it) in list.iter().enumerate().skip(top).take(VISIBLE) {
         // A value is typed on the row the cursor is on, which stays there.
         let editing = s.menu.edit.as_ref().filter(|_| index == at);
+        let mut icon = side::Icon::None;
         let (value, mark, colour) = match (&it.show, editing) {
             (_, Some(e)) => (format!("[{}_]", e.text), side::Mark::None, VALUE),
             (Show::Nothing, None) => (String::new(), side::Mark::None, VALUE),
-            (Show::Dot { on, usable }, None) => (String::new(), side::Mark::Dot(if !usable { UNUSABLE } else if *on { ON } else { OFF }), VALUE),
+            (Show::Dot { on, usable }, None) => (
+                String::new(),
+                side::Mark::Switch {
+                    on: *on,
+                    usable: *usable,
+                },
+                VALUE,
+            ),
             (Show::Text(t, tone), None) => (t.clone(), side::Mark::None, tint(*tone)),
             (Show::Choice(t), None) => (t.clone(), side::Mark::None, VALUE),
             (Show::Entry(t), None) => (format!("[{t}]"), side::Mark::None, VALUE),
             // Only a row that opens a page has a chevron.
-            (Show::Opens(t), None) => (t.clone(), side::Mark::Chevron, UNUSABLE),
+            (Show::Opens(t, i), None) => {
+                icon = *i;
+                (t.clone(), side::Mark::Chevron, UNUSABLE)
+            }
         };
-        rows.push(side::Item { label: it.label.clone(), value, tint: colour, mark, dim: it.dim });
+        rows.push(side::Item {
+            label: it.label.clone(),
+            value,
+            tint: colour,
+            mark,
+            icon,
+            dim: it.dim,
+        });
     }
     // One line under the list: how to type, what the last press came to,
     // or what the row is. The panel's size does not change with it.
@@ -907,9 +953,19 @@ fn panel(s: &mut State) -> side::Menu {
         (_, _, Session::Ready) => None,
         (_, _, other) => Some((other.word().to_uppercase(), AMBER)),
     };
+    // The pages before this one, from the first: the path to it.
+    let path = if page == Page::Main {
+        Vec::new()
+    } else {
+        std::iter::once(Page::Main)
+            .chain(s.menu.stack[..s.menu.stack.len() - 1].iter().copied())
+            .map(|p| p.title().to_owned())
+            .collect()
+    };
     side::Menu {
         title: TITLE.into(),
         banner: s.banner.clone(),
+        path,
         page: page.title().to_owned(),
         hints: hints(s.menu.prompts).to_owned(),
         rows,
@@ -918,6 +974,26 @@ fn panel(s: &mut State) -> side::Menu {
         footer: FOOTER.into(),
         status,
         count: format!("{:02}/{:02}", at + 1, list.len()),
+    }
+}
+
+/// The picture on a row that opens `page`: the first page's sections have
+/// one each, the pages under them none.
+fn icon(page: Live) -> side::Icon {
+    match page {
+        Live::Player => side::Icon::Player,
+        Live::Consumables => side::Icon::Health,
+        Live::Money => side::Icon::Money,
+        Live::Wardrobe => side::Icon::Wardrobe,
+        Live::Vehicle => side::Icon::Vehicle,
+        Live::Weapons => side::Icon::Weapon,
+        Live::Teleport => side::Icon::Teleport,
+        Live::World => side::Icon::World,
+        Live::Fun => side::Icon::Fun,
+        Live::Packs => side::Icon::Packs,
+        Live::Favorites => side::Icon::Favorites,
+        Live::PlayAs | Live::Character | Live::Body => side::Icon::Body,
+        _ => side::Icon::None,
     }
 }
 
@@ -1105,7 +1181,7 @@ mod tests {
             match row.mark {
                 side::Mark::None => {}
                 side::Mark::Chevron => parts.push(OPENS.into()),
-                side::Mark::Dot(_) => parts.push(DOT.into()),
+                side::Mark::Switch { .. } => parts.push(DOT.into()),
             }
             out.push(parts.join("|"));
         }
@@ -1144,9 +1220,9 @@ mod tests {
         let (mut s, _game) = test_state();
         let p = panel(&mut s);
         let t = texts(&p);
-        assert_eq!(t[0], "CHOCOLATE MENU");
+        assert_eq!(t[0], "CHOCOLATE");
         assert_eq!(p.banner, None, "the menu's own flat header, unless the player gave a picture");
-        assert_eq!(t[1], format!("Home"));
+        assert_eq!(t[1], "Main Menu");
         assert_eq!(
             t[2..20],
             [
@@ -1331,7 +1407,7 @@ mod tests {
         game.stage().game.facts.session = Session::Loading;
         s.menu.open = true;
         let t = texts(&panel(&mut s));
-        assert_eq!(t[1], "Home");
+        assert_eq!(t[1], "Main Menu");
         assert_eq!(
             t.last().unwrap(),
             &format!("{FOOTER}|STANDBY|01/18"),
@@ -1772,6 +1848,48 @@ mod tests {
     }
 
     #[test]
+    fn the_path_names_the_pages_before_the_one_shown_and_sections_have_icons() {
+        let (mut s, _game) = test_state();
+        let p = panel(&mut s);
+        assert_eq!((p.path.len(), p.page.as_str()), (0, "Main Menu"));
+        let icon = |label: &str| p.rows.iter().find(|r| r.label == label).map(|r| r.icon);
+        assert_eq!(icon("Wardrobe"), Some(side::Icon::Wardrobe));
+        assert_eq!(icon("Vehicles"), Some(side::Icon::Vehicle));
+        assert_eq!(icon("Settings"), Some(side::Icon::Settings));
+        assert_eq!(
+            icon("Change Outfit"),
+            Some(side::Icon::None),
+            "an action has none"
+        );
+        s.menu.stack = vec![Page::Live(Live::Wardrobe)];
+        assert_eq!(panel(&mut s).path, ["Main Menu"]);
+        s.menu.stack = vec![Page::Live(Live::Wardrobe), Page::Live(Live::Outfits)];
+        let p = panel(&mut s);
+        assert_eq!(
+            (p.path, p.page.as_str()),
+            (
+                vec!["Main Menu".to_owned(), "Wardrobe".to_owned()],
+                "Outfits"
+            )
+        );
+        // A toggle is a switch, and one the session does not allow is unusable.
+        s.menu.stack = vec![Page::Live(Live::Player)];
+        let god = |p: &side::Menu| {
+            p.rows
+                .iter()
+                .find(|r| r.label == "God Mode")
+                .map(|r| r.mark)
+        };
+        assert_eq!(
+            god(&panel(&mut s)),
+            Some(side::Mark::Switch {
+                on: false,
+                usable: true
+            })
+        );
+    }
+
+    #[test]
     fn long_text_is_left_whole_for_the_renderer_to_cut() {
         let (mut s, game) = test_state();
         let long = "An Extraordinarily Long Vehicle Name That Goes On";
@@ -1779,10 +1897,14 @@ mod tests {
         s.prefs.vehicle = None;
         let p = panel(&mut s);
         assert_eq!(texts(&p)[5], format!("Spawn & Enter|{long}"));
-        // Drawn, it stays inside the panel: the edge's column is the edge.
+        // Drawn, it stays inside the panel: the edge's column, between the
+        // rounded corners, is the edge alone.
         let (w, h, pixels) = side::paint(&p, 1920, 1080);
         assert_eq!((w, h), side::size(p.rows.len(), (1920, 1080)));
-        assert!((0..h).all(|y| pixels[(y * w + w - 1) as usize] == pixels[(w - 1) as usize]));
+        assert!(
+            (20..h - 20)
+                .all(|y| pixels[(y * w + w - 1) as usize] == pixels[(h / 2 * w + w - 1) as usize])
+        );
     }
 
     /// Writes the pages' pictures as raw RGBA, for the docs

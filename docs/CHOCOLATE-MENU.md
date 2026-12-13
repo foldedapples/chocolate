@@ -1,26 +1,29 @@
 # Chocolate Menu
 
 Chocolate Menu is the trainer built into Chocolate for **single-player story mode**: a narrow,
-square, see-through cocoa panel in the upper right of the screen. It is closed until you open
+dark, see-through panel with rounded corners in the upper right of the screen. It is closed until you open
 it. There is nothing to install beside Chocolate: no trainer DLL, no cheat file, no addresses to
 find.
 
-From the top: a short flat header (**CHOCOLATE MENU** and a small chocolate bar) over a thin
-amber rule; the page's name, with the buttons of the device in hand at its right; one list of
-single-line rows, the label at the left and its value, on/off dot or submenu chevron (`>`, only
-on rows that open a page) in one column at the right, with one full-width cyan bar and dark text
-on the selected row; one line of help or the last action's result; and a slim footer:
-`OFFLINE • STORY MODE`, the last action's state, and the selection's count (`03/17`).
+From the top: a header (a chocolate bar on a tile, **CHOCOLATE** and `STORY MODE / TRAINER`);
+the path to the page (`MAIN MENU > WARDROBE > BODY & PHYSIQUE`); one list of single-line rows,
+the label at the left (rows of the main menu that open a section have the section's icon on a
+small tile) and at the right its value, an on/off switch or a chevron (`>`, only on rows that
+open a page), with a rounded amber-brown band on the selected row; one line of help or the last
+action's result; the buttons of the device in hand as key caps (`ENTER Select`, `A Select`,
+`✕ Select`); and a slim footer: `OFFLINE • STORY MODE`, the last action's state, and the
+selection's count (`03/17`).
 
-At 1920 x 1080 the panel is 425 pixels wide, 15 from the side and 115 from the top, and a row is
-24 pixels high. A page shows up to 18 rows at once; a longer one moves a row at a time, keeping
+At 1920 x 1080 the panel is 440 pixels wide, 15 from the side and 115 from the top, and a row is
+30 pixels high. At 1440p and 4K it keeps the same share of the screen's height; on an ultrawide
+screen it is the size it is at 16:9 of the same height. A page shows up to 18 rows at once; a longer one moves a row at a time, keeping
 the selected row (and two rows past it) in view. The panel never changes size for a result or a
 help text: text that does not fit its line is cut with `…`.
 
 **Your own header:** save a PNG as `chocolate-menu-banner.png` beside `settings.ini` (the
 `data\7952987A\` folder; `%LOCALAPPDATA%\chocolate\data\7952987A\` when started from
 AmericasLauncher) and start the game. It takes the header's place and is stretched to it, so draw
-it at the header's shape: 425 x 62 pixels, or a multiple (850 x 124). 8 bits a channel (what image editors write), not
+it at the header's shape: 440 x 74 pixels, or a multiple (880 x 148). 8 bits a channel (what image editors write), not
 interlaced; transparency is kept. The log says if it could not be read, and Chocolate's header
 is shown instead.
 
@@ -422,7 +425,7 @@ switch was set, not that the game was read (D3); judge by the game.
 "Off" is what to check after turning the row off, or after All Toggles Off / Reset All Effects
 / Restore. Do each row once with the keyboard and once with a pad.
 
-**Home** (rows also reached from other pages are checked there)
+**Main Menu** (rows also reached from other pages are checked there)
 
 | Row | Steps | Expected | Log | Off, restore |
 |---|---|---|---|---|
@@ -441,7 +444,7 @@ switch was set, not that the game was read (D3); judge by the game.
 | Refill Stamina & Cores | stamina and cores full | |
 | God Mode | no damage from falls, fire, gunfire | damage again |
 | Unlimited Stamina | sprint a minute without slowing | stamina drains |
-| Clear Wanted Level, Never Wanted | as Home; Never Wanted on: no stars return after a crime | stars return |
+| Clear Wanted Level, Never Wanted | as Main Menu; Never Wanted on: no stars return after a crime | stars return |
 | Wanted Level | Left/Right to 3: three stars; 0: none | |
 | Clear Bounty & Heat | bounty and heat gone | |
 | Super Jump | high jumps on foot | normal; also check that Fun > Moon Jump off leaves it on (D13: expected off) |
@@ -585,12 +588,12 @@ Status.
 ### Edge cases
 
 For each, with God Mode, Unlimited Ammo and Super Jump on, one pack ability on, and as Play As
-a civilian unless the line says otherwise. After each: the session word, the toggles' dots,
+a civilian unless the line says otherwise. After each: the session word, the toggles' switches,
 what the game does, and whether an action pressed right after works.
 
 | Case | Check |
 |---|---|
-| Death | You respawn as yourself or as the character played; pack abilities stop ("the character died"); the toggles' dots stay on: do the effects? Restore Original Character works |
+| Death | You respawn as yourself or as the character played; pack abilities stop ("the character died"); the toggles' switches stay on: do the effects? Restore Original Character works |
 | Cutscene | Open the menu during one: rows refused or accepted? The game afterwards as before |
 | Mission start and fail | A mission with a forced outfit or vehicle: Restore Original Outfit after it; no menu effect breaks the mission's start |
 | Loading screen | Footer `STANDBY`, rows `Not now`; after the load, `LIVE` again within seconds |
@@ -615,7 +618,7 @@ capture before you open the menu or turn effects on).
 | A. Engine off | `-Env @{ LARP_NO_MENU_ENGINE = '1' }`, open and close the menu once (the switch for the engine; the menu's input reading has no switch) | `menu-off` |
 | B. Engine never started | no variable, never open the menu | `menu-unopened` |
 | C. Engine on, menu closed | open the menu once (engine started, `Attached` in the log), close it | `menu-closed` |
-| D. Menu open | the menu open on Home for the whole capture | `menu-open` |
+| D. Menu open | the menu open on the Main Menu for the whole capture | `menu-open` |
 | E. Effects on, menu closed | God Mode, Unlimited Ammo, Rainbow Cars, Traffic Randomizer, Freeze Clock on, menu closed | `menu-effects` |
 | F. Played as another, menu closed | Play As a civilian (the menu reads the game 10 times a second while swapped, D9) | `menu-swapped` |
 

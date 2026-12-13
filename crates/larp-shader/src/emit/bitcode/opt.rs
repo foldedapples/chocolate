@@ -41,7 +41,8 @@
 //!   (`v_mbcnt`) becomes the count itself; a first-lane or lane read of a
 //!   value every lane has the same (made of constants, constant buffers,
 //!   the group's id and reads of buffers the program cannot change, and no
-//!   join) gives that value.
+//!   join) gives that value; and joins (phis and selects) that only carry
+//!   a float's bits between bitcasts carry the float.
 //!
 //! Which passes run is `emit::shader_opt()` (`LARP_SHADER_OPT`), part of
 //! the translation and so of the shader cache's key.
@@ -74,7 +75,7 @@ pub const FIXED: u32 = 64;
 /// half has a lane where every lane is in EXEC (`lower.rs`,
 /// `v_readfirstlane_b32`).
 pub const FIRST: u32 = 32;
-/// Native bitfield, bit count and lane-read idioms.
+/// Native bitfield, bit count and lane-read idioms, and float joins.
 pub const IDIOMS: u32 = 1024;
 /// The passes over the module.
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | IDIOMS;
@@ -530,6 +531,9 @@ impl Module {
                 }
             }
         }
+        if passes & IDIOMS != 0 && self.retype_float_joins() {
+            dead_clean = false;
+        }
         if passes & DEAD != 0 {
             if !dead_clean {
                 let effects = effects.as_deref().expect("effects computed");
@@ -879,6 +883,156 @@ impl Module {
         } else {
             None
         }
+    }
+
+    /// [`IDIOMS`]: registers carry float bits through chains of `i32`
+    /// selects and phis, back edges included. A connected set of such joins
+    /// carries the float instead when every input from outside it is the
+    /// float's bits (a bitcast of a float, a constant that is no signalling
+    /// NaN, undef) and every use outside it casts back to float. Returns
+    /// whether any did.
+    fn retype_float_joins(&mut self) -> bool {
+        let ty = |def: TypeDef| {
+            self.types
+                .iter()
+                .position(|t| *t == def)
+                .map(|t| Ty(t as u32))
+        };
+        let (Some(i32t), Some(float)) = (ty(TypeDef::Int(32)), ty(TypeDef::Float)) else {
+            return false;
+        };
+        let joins: Vec<u32> = self
+            .blocks
+            .iter()
+            .flat_map(|b| b.phis.iter().chain(&b.body).copied())
+            .filter(|&i| {
+                let inst = &self.insts[i as usize];
+                inst.ty == i32t && matches!(inst.op, Op::Phi(_) | Op::Select(..))
+            })
+            .collect();
+        if joins.is_empty() {
+            return false;
+        }
+        let mut index = vec![None; self.insts.len()];
+        for (n, &i) in joins.iter().enumerate() {
+            index[i as usize] = Some(n);
+        }
+        let join_index = |v: V| match v {
+            V::Inst(i) => index[i as usize],
+            _ => None,
+        };
+        let mut neighbors = vec![Vec::new(); joins.len()];
+        let mut blocked = vec![false; joins.len()];
+        for (n, &i) in joins.iter().enumerate() {
+            let mut input = |v: V| {
+                if let Some(m) = join_index(v) {
+                    if n != m {
+                        neighbors[n].push(m);
+                        neighbors[m].push(n);
+                    }
+                } else if !self.can_free_bitcast(v, i32t, float) {
+                    blocked[n] = true;
+                }
+            };
+            match &self.insts[i as usize].op {
+                Op::Phi(incoming) => incoming.iter().for_each(|&(v, _)| input(v)),
+                &Op::Select(_, a, b) => {
+                    input(a);
+                    input(b);
+                }
+                _ => unreachable!("a join"),
+            }
+        }
+        // The casts back to float, and every other use (a select's
+        // condition and a branch's are no `i32`).
+        let mut casts = Vec::new();
+        let mut block_use = |v: V| {
+            if let Some(n) = join_index(v) {
+                blocked[n] = true;
+            }
+        };
+        for b in &self.blocks {
+            for &i in b.phis.iter().chain(&b.body) {
+                let inst = &self.insts[i as usize];
+                if let Op::Cast(Cast::Bitcast, v) = inst.op
+                    && inst.ty == float
+                    && let Some(n) = join_index(v)
+                {
+                    casts.push((i, n));
+                } else if index[i as usize].is_none() {
+                    for_each_operand(&inst.op, &mut block_use);
+                }
+            }
+        }
+        for md in &self.mds {
+            if let MdDef::Value(_, v) = *md {
+                block_use(v);
+            }
+        }
+        // Whole connected sets, from those with a cast back.
+        let mut seen = vec![false; joins.len()];
+        let mut convert = vec![false; joins.len()];
+        let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
+        for (cast, n) in casts {
+            if !seen[n] {
+                let mut component = vec![n];
+                seen[n] = true;
+                let mut cursor = 0;
+                while let Some(&m) = component.get(cursor) {
+                    cursor += 1;
+                    for &next in &neighbors[m] {
+                        if !seen[next] {
+                            seen[next] = true;
+                            component.push(next);
+                        }
+                    }
+                }
+                if component.iter().all(|&m| !blocked[m]) {
+                    for m in component {
+                        convert[m] = true;
+                    }
+                }
+            }
+            if convert[n] {
+                repl[cast as usize] = Some(V::Inst(joins[n]));
+            }
+        }
+        if !convert.iter().any(|&c| c) {
+            return false;
+        }
+        for (n, &i) in joins.iter().enumerate() {
+            if !convert[n] {
+                continue;
+            }
+            let mut op = self.insts[i as usize].op.clone();
+            let mut input = |v: V| {
+                if join_index(v).is_some() {
+                    v
+                } else {
+                    self.free_bitcast(v, i32t, float).expect("float bits")
+                }
+            };
+            match &mut op {
+                Op::Phi(incoming) => incoming.iter_mut().for_each(|(v, _)| *v = input(*v)),
+                Op::Select(_, a, b) => {
+                    *a = input(*a);
+                    *b = input(*b);
+                }
+                _ => unreachable!("a join"),
+            }
+            self.insts[i as usize] = Inst { ty: float, op };
+        }
+        // The casts back are the joins now.
+        for blk in &mut self.blocks {
+            blk.body.retain(|&i| repl[i as usize].is_none());
+        }
+        let (blocks, insts) = (&self.blocks, &mut self.insts);
+        for blk in blocks {
+            for &i in blk.phis.iter().chain(&blk.body) {
+                map_operands(&mut insts[i as usize].op, |v| resolve(&repl, v));
+            }
+        }
+        true
     }
 
     /// The operation that makes `v`, if an instruction does.
@@ -7159,6 +7313,125 @@ mod tests {
         s.m.optimise(FOLD | DEAD | IDIOMS);
         assert_eq!(calls(&s.m, b, "dx.op.waveReadLaneFirst.i32"), [broadcast]);
         assert_eq!(stored(&s.m, b), [x, broadcast]);
+    }
+
+    #[test]
+    fn float_phi_removes_round_trip_bitcasts_and_preserves_integer_consumers() {
+        // A quiet NaN with a payload and the sign keeps its bits through the
+        // join; a signalling NaN constant keeps the join an integer one.
+        for (integer_use, bits) in [
+            (false, 0xffc0_0001),
+            (true, 0xffc0_0001),
+            (false, 0xff80_0001),
+        ] {
+            let mut m = Module::default();
+            let (float, i32t) = (m.float(), m.int(32));
+            let (entry, above, below, join) =
+                (m.new_block(), m.new_block(), m.new_block(), m.new_block());
+            let floats = m.global("floats", float, 3);
+            let ints = m.global("ints", i32t, 3);
+            let selector = m.load(entry, ints);
+            let zero = m.i32(0);
+            let selector = m.cmp(entry, pred::NE, selector, zero);
+            m.terminate(entry, Term::CondBr(selector, above, below));
+            let f = m.load(above, floats);
+            let cast = m.cast(above, Cast::Bitcast, f, i32t);
+            let nan = m.i32(bits);
+            m.terminate(above, Term::Br(join));
+            m.terminate(below, Term::Br(join));
+            let p = m.phi(join, i32t);
+            m.set_phi(p, vec![(cast, above), (nan, below)]);
+            let widened = m.cast(join, Cast::Bitcast, p, float);
+            m.store(join, floats, widened);
+            if integer_use {
+                m.store(join, ints, p);
+            }
+            m.terminate(join, Term::Ret);
+            m.optimise(DEAD | IDIOMS);
+            let Op::Phi(incoming) = instruction(&m, p) else {
+                unreachable!()
+            };
+            let signalling = bits == 0xff80_0001;
+            if integer_use || signalling {
+                assert_eq!(m.type_of(p), i32t);
+                assert_eq!(incoming, &[(cast, above), (nan, below)]);
+                assert!(m.blocks[above].body.iter().any(|&i| V::Inst(i) == cast));
+                assert!(m.blocks[join].body.iter().any(|&i| V::Inst(i) == widened));
+            } else {
+                assert_eq!(m.type_of(p), float);
+                assert_eq!(incoming[0], (f, above));
+                let V::Const(c) = incoming[1].0 else {
+                    panic!("a constant")
+                };
+                assert_eq!(m.consts[c as usize].1, Const::Float(bits));
+                assert!(!m.blocks[above].body.iter().any(|&i| V::Inst(i) == cast));
+                assert_eq!(stored(&m, join), [p]);
+            }
+        }
+    }
+
+    #[test]
+    fn float_join_cycles_preserve_exact_bits_and_propagate_integer_uses() {
+        for integer_use in [false, true] {
+            let mut m = Module::default();
+            let (f32t, i32t) = (m.float(), m.int(32));
+            let (entry, header, latch, exit) =
+                (m.new_block(), m.new_block(), m.new_block(), m.new_block());
+            let floats = m.global("floats", f32t, 3);
+            let ints = m.global("ints", i32t, 3);
+            let undef = m.undef(i32t);
+            let neg_zero = m.i32(0x8000_0000);
+            let zero = m.i32(0);
+            let f = m.load(entry, floats);
+            let bits = m.cast(entry, Cast::Bitcast, f, i32t);
+            m.terminate(entry, Term::Br(header));
+            let p = m.phi(header, i32t);
+            let v = m.load(header, ints);
+            let c = m.cmp(header, pred::NE, v, zero);
+            m.terminate(header, Term::CondBr(c, latch, exit));
+            let s = m.select(latch, c, p, neg_zero);
+            let next = m.select(latch, c, s, undef);
+            m.set_phi(p, vec![(bits, entry), (next, latch)]);
+            if integer_use {
+                m.store(latch, ints, s);
+            }
+            m.terminate(latch, Term::Br(header));
+            let narrowed = m.cast(exit, Cast::Bitcast, p, f32t);
+            m.store(exit, floats, narrowed);
+            let store = V::Inst(*m.blocks[exit].body.last().unwrap());
+            m.terminate(exit, Term::Ret);
+
+            m.optimise(DEAD | IDIOMS);
+
+            let expected = if integer_use { i32t } else { f32t };
+            for joined in [p, s, next] {
+                assert_eq!(m.type_of(joined), expected);
+            }
+            let Op::Phi(incoming) = instruction(&m, p) else {
+                unreachable!()
+            };
+            let Op::Select(_, _, sign) = *instruction(&m, s) else {
+                unreachable!()
+            };
+            let Op::Select(_, _, missing) = *instruction(&m, next) else {
+                unreachable!()
+            };
+            assert_eq!(incoming[1], (next, latch));
+            assert!(m.is_undef(missing));
+            assert_eq!(m.type_of(missing), expected);
+            if integer_use {
+                assert_eq!(incoming[0], (bits, entry));
+                assert_eq!(sign, neg_zero);
+                assert!(matches!(instruction(&m, store), Op::Store(_, v) if *v == narrowed));
+            } else {
+                assert_eq!(incoming[0], (f, entry));
+                let V::Const(c) = sign else {
+                    panic!("a constant")
+                };
+                assert_eq!(m.consts[c as usize].1, Const::Float(0x8000_0000));
+                assert!(matches!(instruction(&m, store), Op::Store(_, v) if *v == p));
+            }
+        }
     }
 
     #[test]

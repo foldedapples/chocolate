@@ -523,6 +523,27 @@ impl Module {
         }
     }
 
+    /// Its instructions (phis and bodies of the blocks reached), the calls
+    /// among them that read memory, and the blocks.
+    pub(crate) fn counts(&self) -> [u64; 3] {
+        let effects = self.effects();
+        let reached = self.reached();
+        let (mut insts, mut reads, mut blocks) = (0u64, 0u64, 0u64);
+        for (_, block) in self.blocks.iter().enumerate().filter(|(b, _)| reached[*b]) {
+            blocks += 1;
+            insts += (block.phis.len() + block.body.len()) as u64;
+            for &i in &block.body {
+                let reads_memory = match &self.insts[i as usize].op {
+                    Op::Load(..) => true,
+                    Op::Call(f, _) => matches!(effects[*f as usize], Effect::Reads),
+                    _ => false,
+                };
+                reads += u64::from(reads_memory);
+            }
+        }
+        [insts, reads, blocks]
+    }
+
     /// Per function: what a call of it does.
     pub(super) fn effects(&self) -> Vec<Effect> {
         self.funcs.iter().map(effect).collect()

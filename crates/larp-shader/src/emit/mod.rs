@@ -455,6 +455,22 @@ pub fn live_quads_fell_back() -> Option<ShaderError> {
     FELL_BACK.take()
 }
 
+thread_local! {
+    static EMITTED: std::cell::Cell<[u64; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+fn count_emitted(counts: [u64; 3]) {
+    EMITTED.set(counts);
+}
+
+/// The size of the last emission on this thread after its clean-up
+/// ([`emit`]): its instructions, of them the calls that read memory
+/// (loads, samples, buffer reads), and its blocks. Zero when the clean-up
+/// is off. For `translate`'s tally: how much work the shaders ask of the card.
+pub fn emitted_counts() -> [u64; 3] {
+    EMITTED.take()
+}
+
 /// The kills of the last emission on this thread ([`emit`]) whose branch a lane takes by its
 /// quad ([`structure::live_quad_sources`]): those where a quad with no live lane leaves, and
 /// those where every lane goes on (the kill sits where a quad's lanes may be apart).

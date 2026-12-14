@@ -205,6 +205,17 @@ pub(crate) struct Texture {
     flags: u32,
 }
 
+/// A texture barrier's flag: the texture's contents are discarded.
+const BARRIER_FLAG_DISCARD: u32 = 1;
+
+/// Whether a title texture entry of `flags` and `layout` (before, after)
+/// leaves the texture's contents undefined: discarded, or from or to
+/// UNDEFINED. A copy between a depth texture and its twin from before it
+/// stands for none after ([`crate::host::HostList::twin_sync_lost`]).
+fn discards_contents(flags: u32, layout: [u32; 2]) -> bool {
+    flags & BARRIER_FLAG_DISCARD != 0 || layout.contains(&LAYOUT_UNDEFINED)
+}
+
 /// Every subresource of a texture, as a barrier's range.
 pub(crate) const WHOLE: [u32; 6] = [ALL_SUBRESOURCES, 0, 0, 0, 0, 0];
 
@@ -656,6 +667,9 @@ pub(crate) struct Read {
     /// Texture entries whose texture has no host texture (the host refused
     /// it): not passed.
     refused: u32,
+    /// Whether a texture entry leaves its texture's contents undefined
+    /// ([`discards_contents`]).
+    discards: bool,
     /// Diagnostics: what the call's texture entries that name a whole
     /// texture state of its layout, one entry a texture in the title's
     /// order: the resource and the layout its last entry goes to; and the
@@ -681,6 +695,7 @@ pub(crate) fn read(count: u32, groups: *const u8, read: &mut Read) {
     read.says.clear();
     read.twins.clear();
     read.refused = 0;
+    read.discards = false;
     #[cfg(feature = "diagnostics")]
     {
         read.told.clear();
@@ -848,6 +863,7 @@ impl Read {
     /// says to the list and to the texture's twin.
     fn texture(&mut self, r: &TextureRecord) {
         use windows::core::Interface;
+        self.discards |= discards_contents(r.flags, r.layout);
         let resource = r.resource as crate::object::This;
         let Some((copy, twin)) = (!resource.is_null()).then(|| crate::resource::host_side(resource)).flatten() else {
             self.refused += 1;
@@ -1153,6 +1169,12 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         for (texture, &(at, says)) in read.textures.iter().zip(&read.says) {
             list.stated(&read.copies[at], texture.sub, texture.layout[1], says);
         }
+        // An entry that discards a texture: no earlier copy between a depth
+        // texture and its twin stands for a later one, here or after the
+        // call's own copies ahead of the barrier.
+        if read.discards {
+            list.twin_sync_lost();
+        }
         for (_, at, twin, sub) in read.twins.iter().filter(|t| !t.0) {
             list.twin_out(&read.copies[*at], twin, *sub);
         }
@@ -1165,6 +1187,9 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
             record(&list.list7, &read.kept, &read.textures);
             #[cfg(feature = "diagnostics")]
             recorded(list, stats::SITE_TITLE);
+        }
+        if read.discards {
+            list.twin_sync_lost();
         }
         for (_, at, twin, sub) in read.twins.iter().filter(|t| t.0) {
             list.twin_in(&read.copies[*at], twin, *sub);
@@ -1628,7 +1653,8 @@ pub(crate) mod stats {
     pub(crate) const TWINS_IN: usize = 31;
     pub(crate) const TWINS_OUT: usize = 32;
     pub(crate) const TWINS_NOT: usize = 33;
-    const COUNTERS: usize = 34;
+    pub(crate) const TWINS_SKIPPED: usize = 34;
+    const COUNTERS: usize = 35;
 
     static COUNT: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
     /// Entries by their four values (all read, kept or not).
@@ -1714,11 +1740,13 @@ pub(crate) mod stats {
              a submission (uploads, the copy back, the capture, the present); at the title's barriers of depth \
              textures with a colour twin, {:.1} twins given what the depth texture holds (entering UNORDERED_ACCESS) \
              and {:.1} depth textures what the twin holds (leaving it), {:.1} not given (a range of a depth texture \
-             with a stencil plane; must be 0)",
+             with a stencil plane; must be 0), {:.1} not copied (the list's last copy already made the range \
+             equal, with only barriers recorded since)",
             c[BRACKETS],
             c[TWINS_IN],
             c[TWINS_OUT],
             c[TWINS_NOT],
+            c[TWINS_SKIPPED],
         );
         {
             let moved = MOVED.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
@@ -1816,6 +1844,16 @@ pub(crate) mod stats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_discard_or_an_undefined_layout_ends_a_twin_copys_standing() {
+        let (common, unordered) = (LAYOUT_COMMON, LAYOUT_UNORDERED_ACCESS);
+        assert!(!discards_contents(0, [unordered, common]));
+        assert!(!discards_contents(0, [common, unordered]));
+        assert!(discards_contents(BARRIER_FLAG_DISCARD, [common, unordered]));
+        assert!(discards_contents(0, [LAYOUT_UNDEFINED, LAYOUT_COMMON]));
+        assert!(discards_contents(0, [LAYOUT_COMMON, LAYOUT_UNDEFINED]));
+    }
 
     #[test]
     fn sync_none_is_kept_only_with_no_access() {

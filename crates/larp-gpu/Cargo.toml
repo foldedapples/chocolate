@@ -40,6 +40,7 @@ blake3.workspace = true
 
 [dev-dependencies]
 larp-shader = { workspace = true, features = ["host"] }
+loom = "0.7"
 
 [features]
 # Debugging switches (frame capture, the host debug layer, per-draw data).

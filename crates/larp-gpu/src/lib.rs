@@ -42,6 +42,10 @@ pub mod pieces;
 /// Streamed mip levels on the card, under handles (in the title's memory's place).
 pub mod mips;
 mod bufobj;
+// `build.rs`'s reading of `Cargo.lock`, compiled here for its tests.
+#[cfg(test)]
+#[path = "../build_support/lock.rs"]
+mod build_lock;
 /// The title's freed view slots, held back from its pool while lists in flight can name them.
 pub mod slotfree;
 /// Diagnostics: what each host descriptor shows, and those that show a destroyed object.

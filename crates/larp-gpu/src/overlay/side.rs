@@ -45,6 +45,22 @@ pub enum Icon {
     Packs,
     Favorites,
     Settings,
+    /// The window before the game's: the console, a pad.
+    Console,
+    /// The frame-rate cap, a gauge.
+    Gauge,
+    /// The upscaler: a small picture made large.
+    Upscale,
+    /// Frame generation: frames one behind another.
+    Frames,
+    /// Launch.
+    Play,
+    /// Back to the defaults.
+    Restore,
+    /// The window itself.
+    Window,
+    /// Quit.
+    Power,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,22 +121,22 @@ const FROM_TOP: f32 = 115.0;
 const MOST_OF_WIDTH: f32 = 0.42;
 
 /// Ink.
-const CREAM: [u8; 3] = [242, 232, 220];
-const GOLD_CREAM: [u8; 3] = [240, 200, 150];
-const AMBER: [u8; 3] = [214, 150, 72];
-const MUTED: [u8; 3] = [150, 136, 124];
-const DIM: [u8; 3] = [108, 96, 88];
-const ON_AMBER: [u8; 3] = [30, 20, 14];
+pub(super) const CREAM: [u8; 3] = [242, 232, 220];
+pub(super) const GOLD_CREAM: [u8; 3] = [240, 200, 150];
+pub(super) const AMBER: [u8; 3] = [214, 150, 72];
+pub(super) const MUTED: [u8; 3] = [150, 136, 124];
+pub(super) const DIM: [u8; 3] = [108, 96, 88];
+pub(super) const ON_AMBER: [u8; 3] = [30, 20, 14];
 /// Grounds, with how solid each is over the game.
 const GROUND: [u8; 4] = [24, 19, 17, 228];
-const BAND: [u8; 4] = [74, 48, 30, 255];
-const TILE: [u8; 4] = [46, 37, 33, 255];
-const KEYCAP: [u8; 4] = [50, 41, 36, 255];
-const LINE: [u8; 4] = [64, 52, 45, 255];
-const BORDER: [u8; 3] = [86, 70, 60];
-const TRACK_OFF: [u8; 3] = [70, 60, 54];
+pub(super) const BAND: [u8; 4] = [74, 48, 30, 255];
+pub(super) const TILE: [u8; 4] = [46, 37, 33, 255];
+pub(super) const KEYCAP: [u8; 4] = [50, 41, 36, 255];
+pub(super) const LINE: [u8; 4] = [64, 52, 45, 255];
+pub(super) const BORDER: [u8; 3] = [86, 70, 60];
+pub(super) const TRACK_OFF: [u8; 3] = [70, 60, 54];
 /// A switch that cannot be used now is the dimmest.
-const TRACK_UNUSABLE: [u8; 3] = [44, 37, 34];
+pub(super) const TRACK_UNUSABLE: [u8; 3] = [44, 37, 34];
 
 /// How many pixels a size is on an output `height` high and `width` wide.
 fn unit(width: u32, height: u32) -> f32 {
@@ -157,14 +173,25 @@ pub fn show(menu: Menu, right: bool) {
     put_content(Place::Side, Content::Painted(Arc::new(move |width, height| Some(paint(&menu, width, height)))));
 }
 
-struct Canvas {
-    width: usize,
-    height: usize,
-    pixels: Vec<[u8; 4]>,
+/// A picture painted on the processor, RGBA, rows top to bottom: the side
+/// panel's, and the window before the game's (`super::prelaunch`).
+pub(super) struct Canvas {
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) pixels: Vec<[u8; 4]>,
 }
 
 impl Canvas {
-    fn fill(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, colour: [u8; 4]) {
+    /// A picture `width` by `height`, every pixel `ground`.
+    pub(super) fn new(width: usize, height: usize, ground: [u8; 4]) -> Canvas {
+        Canvas {
+            width,
+            height,
+            pixels: vec![ground; width * height],
+        }
+    }
+
+    pub(super) fn fill(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, colour: [u8; 4]) {
         let edge = |v: f32, most: usize| (v.round().max(0.0) as usize).min(most);
         let (x0, x1, y0, y1) = (edge(x0, self.width), edge(x1, self.width), edge(y0, self.height), edge(y1, self.height));
         for y in y0..y1 {
@@ -174,7 +201,7 @@ impl Canvas {
 
     /// Lays `rgb` over a pixel by `cover` (0 to 1): what was there shows
     /// through by as much as it was solid and the new colour does not cover.
-    fn over(&mut self, x: usize, y: usize, rgb: [u8; 3], cover: f32) {
+    pub(super) fn over(&mut self, x: usize, y: usize, rgb: [u8; 3], cover: f32) {
         if x >= self.width || y >= self.height || cover <= 0.0 {
             return;
         }
@@ -189,7 +216,12 @@ impl Canvas {
 
     /// How much of the pixel at `(x, y)` a rectangle with corners rounded by
     /// `radius` covers (0 to 1), smoothed over one pixel.
-    fn round_cover(x: f32, y: f32, (x0, y0, x1, y1): (f32, f32, f32, f32), radius: f32) -> f32 {
+    pub(super) fn round_cover(
+        x: f32,
+        y: f32,
+        (x0, y0, x1, y1): (f32, f32, f32, f32),
+        radius: f32,
+    ) -> f32 {
         let (cx, cy) = (
             x.clamp(x0 + radius, x1 - radius),
             y.clamp(y0 + radius, y1 - radius),
@@ -203,7 +235,15 @@ impl Canvas {
     }
 
     /// A rectangle with corners rounded by `radius`, laid over what is there.
-    fn round_rect(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32, colour: [u8; 4]) {
+    pub(super) fn round_rect(
+        &mut self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        radius: f32,
+        colour: [u8; 4],
+    ) {
         let radius = radius.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
         let (rgb, solid) = (
             [colour[0], colour[1], colour[2]],
@@ -249,12 +289,12 @@ impl Canvas {
         }
     }
 
-    fn text(&mut self, face: Face, text: &str, x: f32, top: f32, rgb: [u8; 3]) {
+    pub(super) fn text(&mut self, face: Face, text: &str, x: f32, top: f32, rgb: [u8; 3]) {
         lettering::draw(&mut self.pixels, self.width, face, text, x, top, rgb, self.width as f32);
     }
 
     /// A line from `a` to `b`, `thick` wide, with round ends.
-    fn line(&mut self, a: (f32, f32), b: (f32, f32), thick: f32, rgb: [u8; 3]) {
+    pub(super) fn line(&mut self, a: (f32, f32), b: (f32, f32), thick: f32, rgb: [u8; 3]) {
         let (lo_x, hi_x) = (a.0.min(b.0) - thick, a.0.max(b.0) + thick);
         let (lo_y, hi_y) = (a.1.min(b.1) - thick, a.1.max(b.1) + thick);
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -270,7 +310,7 @@ impl Canvas {
     }
 
     /// A circle's outline, `thick` wide; filled with `thick` at least the radius.
-    fn ring(&mut self, cx: f32, cy: f32, radius: f32, thick: f32, rgb: [u8; 3]) {
+    pub(super) fn ring(&mut self, cx: f32, cy: f32, radius: f32, thick: f32, rgb: [u8; 3]) {
         for y in
             (cy - radius - thick).floor().max(0.0) as usize..=(cy + radius + thick).ceil() as usize
         {
@@ -284,14 +324,22 @@ impl Canvas {
     }
 
     /// A chevron pointing right, `wide` by `tall`, its strokes `thick`.
-    fn chevron(&mut self, left: f32, cy: f32, wide: f32, tall: f32, thick: f32, rgb: [u8; 3]) {
+    pub(super) fn chevron(
+        &mut self,
+        left: f32,
+        cy: f32,
+        wide: f32,
+        tall: f32,
+        thick: f32,
+        rgb: [u8; 3],
+    ) {
         self.line((left, cy - tall / 2.0), (left + wide, cy), thick, rgb);
         self.line((left + wide, cy), (left, cy + tall / 2.0), thick, rgb);
     }
 }
 
 /// `icon` in the square of side `s` at `(x, y)`, drawn with lines `t` wide.
-fn icon(c: &mut Canvas, icon: Icon, x: f32, y: f32, s: f32, t: f32, rgb: [u8; 3]) {
+pub(super) fn icon(c: &mut Canvas, icon: Icon, x: f32, y: f32, s: f32, t: f32, rgb: [u8; 3]) {
     let p = |u: f32, v: f32| (x + u * s, y + v * s);
     let lines = |c: &mut Canvas, points: &[(f32, f32)]| {
         for w in points.windows(2) {
@@ -499,11 +547,132 @@ fn icon(c: &mut Canvas, icon: Icon, x: f32, y: f32, s: f32, t: f32, rgb: [u8; 3]
                 );
             }
         }
+        Icon::Console => {
+            lines(
+                c,
+                &[
+                    (0.08, 0.66),
+                    (0.16, 0.34),
+                    (0.36, 0.28),
+                    (0.64, 0.28),
+                    (0.84, 0.34),
+                    (0.92, 0.66),
+                    (0.8, 0.8),
+                    (0.64, 0.64),
+                    (0.36, 0.64),
+                    (0.2, 0.8),
+                    (0.08, 0.66),
+                ],
+            );
+            lines(c, &[(0.22, 0.46), (0.4, 0.46)]);
+            lines(c, &[(0.31, 0.37), (0.31, 0.55)]);
+            c.ring(p(0.64, 0.42).0, p(0.64, 0.42).1, 0.035 * s, t, rgb);
+            c.ring(p(0.74, 0.52).0, p(0.74, 0.52).1, 0.035 * s, t, rgb);
+        }
+        Icon::Gauge => {
+            let arc: Vec<(f32, f32)> = (0..=12)
+                .map(|i| {
+                    let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+                    (0.5 + 0.4 * a.cos(), 0.66 + 0.4 * a.sin())
+                })
+                .collect();
+            lines(c, &arc);
+            lines(c, &[(0.5, 0.66), (0.72, 0.38)]);
+            c.ring(p(0.5, 0.66).0, p(0.5, 0.66).1, 0.06 * s, t, rgb);
+        }
+        Icon::Upscale => {
+            lines(
+                c,
+                &[
+                    (0.1, 0.12),
+                    (0.9, 0.12),
+                    (0.9, 0.88),
+                    (0.1, 0.88),
+                    (0.1, 0.12),
+                ],
+            );
+            lines(c, &[(0.1, 0.56), (0.44, 0.56), (0.44, 0.88)]);
+            lines(c, &[(0.52, 0.48), (0.76, 0.24)]);
+            lines(c, &[(0.56, 0.24), (0.76, 0.24), (0.76, 0.44)]);
+        }
+        Icon::Frames => {
+            lines(
+                c,
+                &[
+                    (0.08, 0.36),
+                    (0.62, 0.36),
+                    (0.62, 0.86),
+                    (0.08, 0.86),
+                    (0.08, 0.36),
+                ],
+            );
+            lines(
+                c,
+                &[
+                    (0.24, 0.36),
+                    (0.24, 0.24),
+                    (0.76, 0.24),
+                    (0.76, 0.72),
+                    (0.62, 0.72),
+                ],
+            );
+            lines(
+                c,
+                &[
+                    (0.4, 0.24),
+                    (0.4, 0.12),
+                    (0.92, 0.12),
+                    (0.92, 0.58),
+                    (0.76, 0.58),
+                ],
+            );
+        }
+        Icon::Play => {
+            lines(c, &[(0.28, 0.14), (0.84, 0.5), (0.28, 0.86), (0.28, 0.14)]);
+        }
+        Icon::Restore => {
+            let arc: Vec<(f32, f32)> = (0..=14)
+                .map(|i| {
+                    let a =
+                        -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * 1.6 * i as f32 / 14.0;
+                    (0.5 + 0.36 * a.cos(), 0.54 + 0.36 * a.sin())
+                })
+                .collect();
+            lines(c, &arc);
+            lines(c, &[(0.3, 0.1), (0.5, 0.18), (0.34, 0.34)]);
+        }
+        Icon::Window => {
+            lines(
+                c,
+                &[
+                    (0.08, 0.16),
+                    (0.92, 0.16),
+                    (0.92, 0.84),
+                    (0.08, 0.84),
+                    (0.08, 0.16),
+                ],
+            );
+            lines(c, &[(0.08, 0.34), (0.92, 0.34)]);
+            lines(c, &[(0.22, 0.52), (0.6, 0.52)]);
+            lines(c, &[(0.22, 0.66), (0.48, 0.66)]);
+        }
+        Icon::Power => {
+            let arc: Vec<(f32, f32)> = (0..=14)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2
+                        + 0.6
+                        + (2.0 * std::f32::consts::PI - 1.2) * i as f32 / 14.0;
+                    (0.5 + 0.38 * a.cos(), 0.56 + 0.38 * a.sin())
+                })
+                .collect();
+            lines(c, &arc);
+            lines(c, &[(0.5, 0.08), (0.5, 0.5)]);
+        }
     }
 }
 
 /// A small bar of chocolate, three squares by two, in a square of side `s`.
-fn chocolate_bar(c: &mut Canvas, left: f32, top: f32, s: f32) {
+pub(super) fn chocolate_bar(c: &mut Canvas, left: f32, top: f32, s: f32) {
     let (gap, edge) = ((s * 0.05).max(1.0), (s * 0.04).max(1.0));
     let (square_w, square_h) = ((s - 4.0 * gap) / 2.0, (s - 4.0 * gap) / 3.0);
     for column in 0..2 {
@@ -554,7 +723,7 @@ fn banner(c: &mut Canvas, image: &Image, width: f32, height: f32) {
 }
 
 /// `hints` as key caps: `key label` pairs, two spaces apart.
-fn key_pairs(hints: &str) -> Vec<(&str, &str)> {
+pub(super) fn key_pairs(hints: &str) -> Vec<(&str, &str)> {
     hints
         .split("  ")
         .map(str::trim)
@@ -995,6 +1164,14 @@ mod tests {
             Icon::Packs,
             Icon::Favorites,
             Icon::Settings,
+            Icon::Console,
+            Icon::Gauge,
+            Icon::Upscale,
+            Icon::Frames,
+            Icon::Play,
+            Icon::Restore,
+            Icon::Window,
+            Icon::Power,
         ] {
             let mut c = Canvas {
                 width: 40,

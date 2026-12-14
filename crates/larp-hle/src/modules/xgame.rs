@@ -79,7 +79,7 @@ extern "system" fn launch_new_game(
     let current = runtime::main_image()
         .and_then(runtime::image_path)
         .unwrap_or_default();
-    let ours: Vec<_> = std::env::args_os().skip(1).collect();
+    let ours = super::lifecycle::args_for_a_new_run(std::env::args_os().skip(1).collect());
     let command = relaunch_args(ours, current.as_os_str(), &exe, &args);
     super::lifecycle::end_title(
         "XLaunchNewGame",

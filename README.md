@@ -30,9 +30,12 @@ Needs Windows 10/11 x64, a Direct3D 12 graphics card, and the
 2. Run **`configure.cmd`** and point it at your game folder.
 3. Start with **`series-s.cmd`** on a card with 8 GB or less, or **`series-x.cmd`** on a bigger one.
    On an 8 GB card Series X runs out of card memory (2–12 fps).
-4. The first start compiles the game's pipelines (the counter at the top); the frame rate is low
+4. Before the game, a small window shows the console, Chocolate Menu, the frame-rate cap and the
+   upscaler: press **Enter** to launch (or change something first; Esc quits). See
+   [the window before the game](docs/BUILD-AND-LAUNCH.md#the-window-before-the-game).
+5. The first start compiles the game's pipelines (the counter at the top); the frame rate is low
    and input waits until it finishes. Later starts reuse them.
-5. Optional: **`runtimes.cmd -Action All`** downloads DLSS, FSR and Streamline from NVIDIA and AMD
+6. Optional: **`runtimes.cmd -Action All`** downloads DLSS, FSR and Streamline from NVIDIA and AMD
    for your card, each file hash-checked.
 
 More in [`packaging/windows/SETUP.txt`](packaging/windows/SETUP.txt) (it is also in the zip).

@@ -207,9 +207,9 @@ pub(super) fn set_value(s: &mut State, key: &str, to: Option<&str>) {
         Some(to) => v.insert(key.to_owned(), to.to_owned()),
         None => v.remove(key),
     };
-    let text: String = v.iter().map(|(k, x)| format!("{k} = {x}\n")).collect();
+    let written = super::save_menu_values(&s.path, &v);
     s.menu.values = Some(v);
-    if let Err(e) = save(&super::menu_path(&s.path), &text) {
+    if let Err(e) = written {
         println!("settings       menu: menu file not written ({e})");
     }
 }

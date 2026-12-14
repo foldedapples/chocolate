@@ -54,6 +54,13 @@ impl Os {
     }
 }
 
+/// Whether this process runs under Wine or Proton (ntdll exports
+/// `wine_get_version`): the layer's own check, for a runtime gate outside
+/// this crate (the window before the game).
+pub fn on_wine() -> bool {
+    crate::host::on_wine()
+}
+
 /// The desktop's display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Display {

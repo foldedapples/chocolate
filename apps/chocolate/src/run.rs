@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 
 use crate::{Console, Unimplemented};
 
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     exe: &Path,
     unimplemented: Unimplemented,
@@ -12,6 +13,7 @@ pub fn run(
     console: Option<Console>,
     stream_budget: Option<u64>,
     card_budget: Option<u64>,
+    menu: Option<bool>,
     title_args: &[String],
 ) -> Result<()> {
     use std::sync::Arc;
@@ -36,7 +38,7 @@ pub fn run(
     let manifest =
         std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
     let title = larp_hle::runtime::Title::from_manifest(&manifest);
-    let settings = cfg.data_dir.join(format!("{:08X}", title.id)).join("settings.ini");
+    let settings = settings_in(&cfg.data_dir, title.id);
     let keep = larp_hle::settings::layer_value(&settings, "keep_graphics_pipelines");
     let keep_env = std::env::var_os("LARP_KEEP_GRAPHICS_PIPELINES");
     larp_hle::modules::d3d12x::configure_graphics_pipeline_residency(keep_graphics_pipelines(
@@ -271,8 +273,23 @@ pub fn run(
         larp_hle::modules::d3d12x::set_default_present_cap(1920, 1080);
     }
     drop(original);
-    // Chocolate Menu's settings and cheat file, beside it.
-    if let Some(dir) = larp_hle::runtime::title().settings_file().parent() {
+    // Chocolate Menu's settings and cheat file, beside it; nothing of it at
+    // all when it is off for this session (`larp_hle::trainer::wanted`).
+    let settings_file = larp_hle::runtime::title().settings_file();
+    let (menu_on, by) = larp_hle::trainer::wanted(
+        menu,
+        larp_hle::settings::start_switch(&settings_file, larp_hle::trainer::SETTING),
+    );
+    if !menu_on {
+        let by = menu_off_why(
+            by,
+            larp_hle::settings::chosen_for_this_start(larp_hle::trainer::SETTING),
+            &settings_file.with_file_name("menu_style.ini"),
+        );
+        println!(
+            "menu           Chocolate Menu off for this session ({by}): its key and pad shortcut do nothing"
+        );
+    } else if let Some(dir) = settings_file.parent() {
         larp_hle::trainer::load(dir);
     }
     larp_loader::report_crashes();
@@ -1026,17 +1043,74 @@ mod prompt_style_tests {
     }
 }
 
+/// Why Chocolate Menu is off this session, for the log: the command line
+/// (or the window's choice for this start), else the menu's file, or the
+/// window's "Launch without saving" when that chose it (`this_start`), as
+/// the file then does not say it.
+fn menu_off_why(by: larp_hle::trainer::WantedBy, this_start: bool, menu_file: &Path) -> String {
+    match by {
+        larp_hle::trainer::WantedBy::CommandLine => {
+            "--menu off, or this start's choice in the window before the game".to_owned()
+        }
+        _ if this_start => format!(
+            "{} = 0 for this start only, from the window before the game (Launch without saving)",
+            larp_hle::trainer::SETTING
+        ),
+        _ => format!(
+            "{} = 0 in {}",
+            larp_hle::trainer::SETTING,
+            menu_file.display()
+        ),
+    }
+}
+
+#[test]
+fn the_menus_reason_names_where_it_was_turned_off() {
+    use larp_hle::trainer::WantedBy;
+    let file = Path::new("menu_style.ini");
+    assert!(menu_off_why(WantedBy::CommandLine, false, file).starts_with("--menu off"));
+    assert_eq!(
+        menu_off_why(WantedBy::Setting, false, file),
+        "chocolate_menu = 0 in menu_style.ini"
+    );
+    let session = menu_off_why(WantedBy::Setting, true, file);
+    assert!(
+        session.contains("Launch without saving") && !session.contains(" in menu_style.ini"),
+        "{session}"
+    );
+}
+
+/// The title's settings file in the data folder `data`: `<title id>\settings.ini`,
+/// beside its `storage` folder (`larp_hle::runtime::Title::settings_file`).
+fn settings_in(data: &Path, title_id: u32) -> std::path::PathBuf {
+    data.join(format!("{title_id:08X}")).join("settings.ini")
+}
+
+/// The settings file of the title at `exe`, before anything of it is
+/// loaded (by the id in its `MicrosoftGame.config`); none without a data
+/// folder.
+pub fn settings_path(exe: &Path) -> Option<std::path::PathBuf> {
+    let cfg = larp_core::Config::load().ok()?;
+    let manifest =
+        std::fs::read_to_string(title_dir(exe).join("MicrosoftGame.config")).unwrap_or_default();
+    Some(settings_in(
+        &cfg.data_dir,
+        larp_hle::runtime::Title::from_manifest(&manifest).id,
+    ))
+}
+
 /// The start options chosen in the settings menu (its own file beside the
 /// title's settings file, `larp_hle::settings`): each variable the
 /// environment does not set (or sets blank) is set from it, each budget the command line
 /// does not give is taken from it. Run before the advisor, mods and title.
-pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Option<u64>, Option<u64>) {
-    let Ok(cfg) = larp_core::Config::load() else { return (stream, card) };
-    let title_dir = title_dir(exe);
-    let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
-    let title = larp_hle::runtime::Title::from_manifest(&manifest);
-    let Ok(storage) = cfg.data_subdir(&format!("{:08X}/storage", title.id)) else { return (stream, card) };
-    let settings = storage.with_file_name("settings.ini");
+pub fn menu_choices(
+    exe: &Path,
+    stream: Option<u64>,
+    card: Option<u64>,
+) -> (Option<u64>, Option<u64>) {
+    let Some(settings) = settings_path(exe) else {
+        return (stream, card);
+    };
     let value = |key: &str| larp_hle::settings::menu_value(&settings, key);
     let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 18] = [
         ("controls", "LARP_CONTROLS", |v| match v {

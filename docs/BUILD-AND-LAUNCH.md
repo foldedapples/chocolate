@@ -87,6 +87,45 @@ Its cache and saves live in `%LOCALAPPDATA%\chocolate\cache` and `%LOCALAPPDATA%
 stock larp and LarpCity use `%LOCALAPPDATA%\larp\…`. Copy saves between them with
 `<data>\<TITLEID>\storage`.
 
+## The window before the game
+
+![The window before the game](images/prelaunch/launch.png)
+
+`chocolate.exe run ... --execute` opens a small window of its own before the game is loaded: the
+console (automatic, Series X, Series S), Chocolate Menu for this start and at every start, the
+frame-rate cap, the upscaler and its mode, frame generation, the window itself, and Restore
+defaults. **Launch** saves your changes to the title's `settings.ini` and `menu_style.ini` (the
+files F10 writes) and starts the game; **Launch without saving** uses them for this start only;
+**Quit** or Esc closes it and starts nothing. Arrows choose and change, Enter selects; the
+mouse works too once it moves (a right click steps a value back). An Xbox-style (XInput) controller
+works: the D-pad chooses and changes, A selects, B quits. The window is closed and freed before
+the game starts, so nothing of it runs during play.
+
+On a game's first start on a graphics card, auto-optimize writes its recommended settings before
+the window opens, so the window shows what the start will use; quitting the window keeps them (the
+next start would have written the same).
+
+What a command-line option or variable fixes is shown greyed with its source: the packaged
+`series-x.cmd` / `series-s.cmd` pass `--console`, and `options.ini`'s `frame_rate` arrives as
+`LARP_FRAME_RATE`, so those rows are fixed there (change them in `options.ini` or start the other
+script). AmericasLauncher's custom runner passes no `--console`, so every row is free.
+
+- `--no-prelaunch` starts without it, this once (scripts, benchmarks: `tools\bench\bench.ps1` and
+  `tools\dev\dev.ps1` pass it).
+- `--prelaunch` shows it this once even where it was turned off.
+- Off for every start: its own row, or F10 -> Display -> *Starting the game* (kept as
+  `prelaunch = 0` in `menu_style.ini`).
+- It is not shown without `--execute`, or where the process has no desktop to show it on (a
+  service).
+- It is not shown again when the running game starts a new run of itself: F10's Restart, or the
+  title's own relaunch. Those pass `--no-prelaunch`, and `--menu` when the window chose Chocolate
+  Menu for this start. *Launch without saving*'s other choices last until the process ends: the
+  new run reads the files.
+- Under Wine/Proton (Linux, Steam Deck) it is off unless `prelaunch = 1` is kept or `--prelaunch`
+  is given: it has not been tried there yet.
+
+The window is English only for now (its lettering has Latin capitals only).
+
 ## Launch through AmericasLauncher
 
 See [LAUNCHER.md](LAUNCHER.md).

@@ -22,6 +22,7 @@ mod mods;
 mod nvprofile;
 mod pcsetup;
 mod pieces;
+mod prelaunch;
 mod recommend;
 mod record_guard;
 mod run;
@@ -170,6 +171,19 @@ enum Command {
         /// programs share, or to run as a smaller card.
         #[arg(long, value_name = "MB", value_parser = parse_budget_mb)]
         card_budget: Option<u64>,
+        /// Chocolate Menu (F11 or the pad shortcut) on or off for this
+        /// start, over `chocolate_menu` in the menu's file (on when neither
+        /// says). Off, none of its hooks, workers or panel start.
+        #[arg(long, value_enum, value_name = "on|off")]
+        menu: Option<Switch>,
+        /// Start without the window before the game, this once (for
+        /// scripts and benchmarks).
+        #[arg(long, conflicts_with = "show_prelaunch")]
+        no_prelaunch: bool,
+        /// Show the window before the game this once, even where
+        /// `prelaunch = 0` turned it off.
+        #[arg(long = "prelaunch")]
+        show_prelaunch: bool,
         /// Arguments for the title, after `--` (it reads the whole command
         /// line; a title that relaunches itself passes some).
         #[arg(last = true)]
@@ -279,6 +293,19 @@ enum Unimplemented {
     Zero,
 }
 
+/// An on/off choice of the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum Switch {
+    On,
+    Off,
+}
+
+impl Switch {
+    fn on(self) -> bool {
+        self == Switch::On
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Console {
     SeriesX,
@@ -346,10 +373,41 @@ fn main() -> Result<()> {
             console,
             stream_budget,
             card_budget,
+            menu,
+            no_prelaunch,
+            show_prelaunch,
             title_args,
         } => {
             // The log's first lines: which larp this is and what it runs on.
-            header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, title_args.len()));
+            header::print(&run_options(
+                unimplemented,
+                strict,
+                execute,
+                console,
+                stream_budget,
+                card_budget,
+                menu,
+                title_args.len(),
+            ));
+            // The window before the game, before anything of the title is
+            // loaded: what it saves is what the start then reads.
+            let given = prelaunch::Given {
+                execute,
+                skip: no_prelaunch,
+                show: show_prelaunch,
+                console,
+                menu: menu.map(Switch::on),
+            };
+            let menu = match prelaunch::before_the_game(&exe, &given) {
+                prelaunch::Next::Quit => return Ok(()),
+                prelaunch::Next::Start { menu: chosen } => {
+                    // Kept by a restart (F10) or the title's relaunch.
+                    if let Some(on) = chosen {
+                        larp_hle::modules::lifecycle::menu_chosen_for_this_start(on);
+                    }
+                    chosen.or(given.menu)
+                }
+            };
             // Save the real executable path, then apply the mod alias before
             // querying the driver. Loading `nvapi64.dll` can pull in a
             // `winmm.dll` proxy beside chocolate.exe as its own dependency.
@@ -390,6 +448,7 @@ fn main() -> Result<()> {
                 console,
                 stream_budget,
                 card_budget,
+                menu,
                 &title_args,
             )
         }
@@ -457,6 +516,39 @@ fn pack_check(folder: Option<PathBuf>) -> Result<()> {
 mod tests {
     use super::{describe_game_dir, parse_budget_mb, title_profile_paths, Cli};
     use clap::Parser;
+
+    /// A restart (F10) or the title's relaunch gives our own arguments
+    /// back with `--no-prelaunch`: they still parse (a `--prelaunch` given
+    /// at the start would conflict) and skip the window before the game.
+    #[test]
+    fn a_new_runs_arguments_parse_and_skip_the_window() {
+        let ours = [
+            "run",
+            "game.exe",
+            "--execute",
+            "--prelaunch",
+            "--",
+            "-title",
+        ]
+        .map(std::ffi::OsString::from)
+        .to_vec();
+        let again = larp_hle::modules::lifecycle::args_for_a_new_run(ours);
+        let cli = Cli::try_parse_from(std::iter::once("chocolate".into()).chain(again))
+            .expect("a new run's arguments parse");
+        match cli.command {
+            super::Command::Run {
+                no_prelaunch,
+                show_prelaunch,
+                execute,
+                title_args,
+                ..
+            } => {
+                assert!(no_prelaunch && !show_prelaunch && execute);
+                assert_eq!(title_args, ["-title"]);
+            }
+            _ => panic!("not `run`"),
+        }
+    }
 
     #[test]
     fn budget_parser_accepts_positive_values_without_shift_overflow() {
@@ -531,6 +623,7 @@ mod tests {
 
 /// `larp run`'s options in words, for the log's `launch` line: the ones
 /// given, without the title's path or its arguments' text.
+#[allow(clippy::too_many_arguments)]
 fn run_options(
     unimplemented: Unimplemented,
     strict: bool,
@@ -538,6 +631,7 @@ fn run_options(
     console: Option<Console>,
     stream_budget: Option<u64>,
     card_budget: Option<u64>,
+    menu: Option<Switch>,
     title_args: usize,
 ) -> String {
     let mut options = Vec::new();
@@ -561,6 +655,11 @@ fn run_options(
     if let Some(mb) = card_budget {
         options.push(format!("--card-budget {mb}"));
     }
+    match menu {
+        Some(Switch::On) => options.push("--menu on".to_owned()),
+        Some(Switch::Off) => options.push("--menu off".to_owned()),
+        None => {}
+    }
     if title_args > 0 {
         options.push(format!("{title_args} arguments for the title"));
     }
@@ -571,11 +670,42 @@ fn run_options(
 #[test]
 fn run_options_are_said_without_the_titles_path() {
     assert_eq!(
-        run_options(Unimplemented::Trap, false, true, Some(Console::SeriesS), None, Some(6144), 0),
+        run_options(
+            Unimplemented::Trap,
+            false,
+            true,
+            Some(Console::SeriesS),
+            None,
+            Some(6144),
+            None,
+            0
+        ),
         "--console series-s --execute --card-budget 6144"
     );
     assert_eq!(
-        run_options(Unimplemented::Zero, true, false, None, Some(2500), None, 2),
+        run_options(
+            Unimplemented::Trap,
+            false,
+            true,
+            None,
+            None,
+            None,
+            Some(Switch::Off),
+            0
+        ),
+        "no --console (the settings menu's choice, else Series X) --execute --menu off"
+    );
+    assert_eq!(
+        run_options(
+            Unimplemented::Zero,
+            true,
+            false,
+            None,
+            Some(2500),
+            None,
+            None,
+            2
+        ),
         "no --console (the settings menu's choice, else Series X) --strict --unimplemented zero --stream-budget 2500 2 arguments for the title"
     );
 }

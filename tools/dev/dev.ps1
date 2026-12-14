@@ -359,6 +359,9 @@ function Invoke-Run([string]$RunExe, [string]$RunLabel, [hashtable]$RunEnv, [int
 
     $pm = Find-PresentMon
     $argLine = 'run "' + $GameExe + '" --execute'
+    # Chocolate's window before the game waits for a key: a measured run starts without it. A
+    # build from before the window has no --no-prelaunch, so the runner is asked first.
+    if ((Test-Path -LiteralPath $RunExe -PathType Leaf) -and ((& $RunExe run --help | Out-String) -match '--no-prelaunch')) { $argLine += ' --no-prelaunch' }
     if ($Console) { $argLine += " --console $Console" }
     foreach ($a in $ExtraArgs) { $argLine += ' ' + $(if ($a -match '\s') { '"' + $a + '"' } else { $a }) }
 

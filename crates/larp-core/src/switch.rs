@@ -30,6 +30,32 @@ fn value_on(name: &str, value: Option<&OsStr>) -> bool {
     }
 }
 
+/// Read a switch whose unset value has a default of the caller's (a
+/// three-state switch): `Some(true)` for an on word, `Some(false)` for an
+/// off word, `None` when unset or empty (a value blanked to clear it), and
+/// `None` with a warning for any other value.
+pub fn asked(name: &str) -> Option<bool> {
+    asked_in(name, std::env::var_os(name).as_deref())
+}
+
+/// [`asked`] of a value already read; `name` is only for the warning.
+pub fn asked_in(name: &str, value: Option<&OsStr>) -> Option<bool> {
+    if value.is_some_and(|v| v.to_string_lossy().trim().is_empty()) {
+        return None;
+    }
+    match said(value) {
+        Said::Unset => None,
+        Said::Off => Some(false),
+        Said::On => Some(true),
+        Said::Unknown(value) => {
+            tracing::warn!(
+                "{name}: {value:?} is not a switch word, its default is kept; use 1 or 0"
+            );
+            None
+        }
+    }
+}
+
 /// Read the word variable `name` from the environment: the one of `words`
 /// it is set to, `None` when unset or empty, and `None` with a warning for
 /// any other value (the caller decides what `None` means). Each call reads the variable again and warns again, so
@@ -78,7 +104,7 @@ fn said(value: Option<&OsStr>) -> Said<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Said, said, value_on, word_in};
+    use super::{Said, asked_in, said, value_on, word_in};
     use std::ffi::OsStr;
 
     fn said_str(value: &str) -> Said<'_> {
@@ -129,6 +155,24 @@ mod tests {
         assert!(!on(Some("")), "empty");
         assert!(on(Some("1")), "\"1\"");
         assert!(on(Some("garbage")), "an unknown word reads as on");
+    }
+
+    #[test]
+    fn asked_keeps_the_default_for_unset_empty_and_unknown_values() {
+        let asked = |value: Option<&str>| asked_in("LARP_TEST", value.map(OsStr::new));
+        assert_eq!(asked(None), None, "unset");
+        for value in ["", " ", "\r\n"] {
+            assert_eq!(asked(Some(value)), None, "{value:?} reads as unset");
+        }
+        for value in ["0", "off", "FALSE", " no "] {
+            assert_eq!(asked(Some(value)), Some(false), "{value:?} is an off word");
+        }
+        for value in ["1", "on", "True", "yes "] {
+            assert_eq!(asked(Some(value)), Some(true), "{value:?} is an on word");
+        }
+        for value in ["2", "garbage", "\"0\""] {
+            assert_eq!(asked(Some(value)), None, "{value:?} keeps the default");
+        }
     }
 
     const WORDS: &[&str] = &["fast", "title", "free"];

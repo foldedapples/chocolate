@@ -1674,6 +1674,23 @@ pub(crate) fn retire_release<T: Send + 'static>(bytes: usize, object: T) {
     }
 }
 
+/// [`retire_release`] for release-only objects let go together (an idle
+/// sweep's host copies): one entry for the whole set, so one round of the
+/// window and queue locks instead of one per object. Every member waits for
+/// the submissions started when the batch is retired, which covers the last
+/// GPU use of each; nothing in it drops before all of them have finished.
+/// Adapted from VODKA v0.7.1 (`Host::retire_idle_shadows`, ExzoTikStyle's
+/// LarpCity #6291).
+pub(crate) fn retire_release_batch<T: Send + 'static>(objects: Vec<T>, bytes: impl Fn(&T) -> u64) {
+    if objects.is_empty() {
+        return;
+    }
+    let total = objects.iter().fold(0usize, |acc, o| {
+        acc.saturating_add(usize::try_from(bytes(o)).unwrap_or(usize::MAX))
+    });
+    retire_release(total, objects);
+}
+
 fn reaper_tx() -> Option<&'static std::sync::mpsc::SyncSender<(usize, Vec<ReleaseEntry>)>> {
     static TX: OnceLock<Option<std::sync::mpsc::SyncSender<(usize, Vec<ReleaseEntry>)>>> =
         OnceLock::new();
@@ -16727,6 +16744,52 @@ mod execute_own_retirement_tests {
         assert!(panicked.is_err());
         assert_eq!(SUBMIT_WINDOW.lock().unwrap().active.len(), 0);
         assert!(unwound.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_released_batch_is_one_entry_kept_until_its_last_submission_finishes() {
+        let _state = StateGuard::enter(31, 30);
+
+        // An empty sweep queues nothing.
+        retire_release_batch(Vec::<FlagOnDrop>::new(), |_| 4096);
+        assert!(RETIRED_RELEASE.lock().unwrap().is_empty());
+
+        // Submission 31 may still read every member: one entry, stamped 31,
+        // carrying the members' bytes, none dropped.
+        let flags: Vec<_> = (0..3).map(|_| Arc::new(AtomicBool::new(false))).collect();
+        retire_release_batch(
+            flags.iter().map(|f| FlagOnDrop(f.clone())).collect(),
+            |_| 4096,
+        );
+        {
+            let queued = RETIRED_RELEASE.lock().unwrap();
+            assert_eq!(queued.len(), 1);
+            assert_eq!((queued[0].0, queued[0].1), (31, 3 * 4096));
+        }
+        assert_eq!(RETIRED_QUEUED.load(Ordering::SeqCst), 1);
+        assert!(flags.iter().all(|f| !f.load(Ordering::SeqCst)));
+
+        bury(30);
+        assert_eq!(RETIRED_RELEASE.lock().unwrap().len(), 1);
+        assert!(flags.iter().all(|f| !f.load(Ordering::SeqCst)));
+
+        FINISHED.store(31, Ordering::SeqCst);
+        bury(31);
+        assert!(RETIRED_RELEASE.lock().unwrap().is_empty());
+        assert_eq!(RETIRED_QUEUED.load(Ordering::SeqCst), 0);
+        assert!(flags.iter().all(|f| wait_for_flag(f)));
+    }
+
+    #[test]
+    fn a_released_batch_drops_at_once_when_nothing_runs() {
+        let _state = StateGuard::enter(40, 40);
+        let flags: Vec<_> = (0..2).map(|_| Arc::new(AtomicBool::new(false))).collect();
+        retire_release_batch(
+            flags.iter().map(|f| FlagOnDrop(f.clone())).collect(),
+            |_| u64::MAX,
+        );
+        assert!(RETIRED_RELEASE.lock().unwrap().is_empty());
+        assert!(flags.iter().all(|f| f.load(Ordering::SeqCst)));
     }
 
     #[test]

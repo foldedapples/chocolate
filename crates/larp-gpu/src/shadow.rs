@@ -1782,13 +1782,12 @@ pub(crate) fn let_go_idle() {
         crate::host::trail(|| {
             format!("sweep: {went} host copies of windows of title memory let go ({} KiB), held by no list and no slot", bytes >> 10)
         });
-    }
-    for shadow in gone {
-        LET_GO[0].fetch_add(1, Ordering::Relaxed);
-        LET_GO[1].fetch_add(shadow.len, Ordering::Relaxed);
-        // Hand off release-only Shadow drop to bounded larp-reaper once
-        // in-flight submissions complete (never blocks the submit thread).
-        crate::host::retire_release(shadow.len as usize, shadow);
+        LET_GO[0].fetch_add(went as u64, Ordering::Relaxed);
+        LET_GO[1].fetch_add(bytes, Ordering::Relaxed);
+        // The whole sweep as one release-only entry (VODKA v0.7.1): it waits
+        // for every submission running now, then goes to the bounded
+        // larp-reaper (never blocks the submit thread).
+        crate::host::retire_release_batch(gone, |s| s.len);
     }
     // Periodically reap dropped Weak<Shadow> entries from CARDED even when
     // card_dirty takes its lock-free O(1) fast path.

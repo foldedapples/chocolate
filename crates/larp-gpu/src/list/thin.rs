@@ -142,6 +142,12 @@ fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub(super) struct Front {
     recording: Option<Arc<Recording>>,
     words: Vec<u64>,
+    /// Objects the words not handed over yet name, each with a reference of
+    /// ours ([`Self::retain`]); they go to the recording with the words.
+    refs: Vec<usize>,
+    /// The object retained last (a list binds the same pipeline or heaps
+    /// call after call: one reference a recording is enough).
+    last_ref: usize,
     closed: bool,
     submitted: bool,
     /// Blocks [`allocate_upload`] handed out while nothing was recorded (the
@@ -165,6 +171,29 @@ impl Front {
             recording.abandoned.store(true, Release);
         }
         self.words.clear();
+        self.last_ref = 0;
+        // Words never handed over: no thread of ours reads them.
+        release_refs(std::mem::take(&mut self.refs));
+    }
+
+    /// Keeps `object` (a pipeline, resource, heap, signature or query heap a
+    /// call names) alive until the recording is translated to its end or let
+    /// go of. Without the deferral the title may free an object right after
+    /// it resets a list it never submitted, as nothing reads that list again;
+    /// with it, a thread of ours may still be translating that list's calls.
+    #[inline]
+    fn retain(&mut self, object: This) {
+        if self.closed || self.recording.is_none() || object.is_null() {
+            return;
+        }
+        let at = object as usize;
+        if at == self.last_ref {
+            return;
+        }
+        // SAFETY: the title names one of our live objects in this call.
+        unsafe { com(object, ADD_REF) };
+        self.refs.push(at);
+        self.last_ref = at;
     }
 
     /// Begins a recording, with `pipeline` bound.
@@ -175,6 +204,7 @@ impl Front {
         self.unrecorded.clear();
         self.closed = false;
         self.submitted = false;
+        self.retain(pipeline);
         self.put(RESET, &[pipeline as u64]);
     }
 
@@ -220,10 +250,12 @@ impl Front {
         }
         let fresh = held(&WORDS).take().unwrap_or_else(|| Vec::with_capacity(chunk() + 256));
         let words = std::mem::replace(&mut self.words, fresh);
+        let refs = std::mem::take(&mut self.refs);
         recording.handed.fetch_add(1, Release);
         let schedule = {
             let mut inner = held(&recording.inner);
             inner.chunks.push_back(words);
+            inner.refs.extend(refs);
             !std::mem::replace(&mut inner.scheduled, true)
         };
         if !schedule {
@@ -324,6 +356,10 @@ struct Inner {
     chunks: VecDeque<Vec<u64>>,
     /// Streams translated (commands may name places in them until the end).
     kept: Vec<Vec<u64>>,
+    /// References of ours to the objects the chunks name ([`Front::retain`]):
+    /// let go of once the stream is translated to its close, or with the
+    /// recording.
+    refs: Vec<usize>,
     /// It is among [`READY`] or being translated.
     scheduled: bool,
     /// The list of ours (0: none yet).
@@ -421,9 +457,11 @@ impl Recording {
             if closed {
                 inner.closed = true;
                 let kept = std::mem::take(&mut inner.kept);
+                let refs = std::mem::take(&mut inner.refs);
                 self.done.store(true, Release);
                 drop(inner);
                 give_back(kept);
+                release_refs(refs);
             }
             self.moved.notify_all();
         }
@@ -449,6 +487,32 @@ impl Drop for Recording {
                 unsafe { drop(Box::from_raw(inner.back as *mut List)) };
             }
         }
+        // After the list of ours is closed: nothing reads them any more.
+        release_refs(std::mem::take(&mut inner.refs));
+    }
+}
+
+/// `IUnknown`'s slots: [`com`].
+const ADD_REF: usize = 1;
+const RELEASE: usize = 2;
+
+/// Calls `AddRef` or `Release` of `object` through its own table: `Release`
+/// of each kind is what frees it (`crate::object::release` only counts).
+///
+/// # Safety
+/// `object` is one of our live objects (for `RELEASE`, one this module took
+/// a reference to).
+unsafe fn com(object: This, slot: usize) {
+    // SAFETY: every object of ours begins with its table, whose first slots
+    // are `IUnknown`'s.
+    let method: extern "system" fn(This) -> u32 = unsafe { std::mem::transmute(*(*object).table().add(slot)) };
+    method(object);
+}
+
+fn release_refs(refs: Vec<usize>) {
+    for object in refs {
+        // SAFETY: each was retained once by `Front::retain`.
+        unsafe { com(object as This, RELEASE) };
     }
 }
 
@@ -679,6 +743,9 @@ pub(crate) fn reading(i: u32) -> Option<std::sync::RwLockReadGuard<'static, ()>>
 trait Word: Copy {
     fn word(self) -> u64;
     fn unword(w: u64) -> Self;
+    /// An object named: kept alive for the recording ([`Front::retain`]).
+    #[inline]
+    fn retain(self, _front: &mut Front) {}
 }
 macro_rules! words {
     ($($t:ty),*) => { $(impl Word for $t {
@@ -688,7 +755,21 @@ macro_rules! words {
         fn unword(w: u64) -> Self { w as $t }
     })* };
 }
-words!(u8, u32, i32, u64, This);
+words!(u8, u32, i32, u64);
+impl Word for This {
+    #[inline]
+    fn word(self) -> u64 {
+        self as u64
+    }
+    #[inline]
+    fn unword(w: u64) -> Self {
+        w as This
+    }
+    #[inline]
+    fn retain(self, front: &mut Front) {
+        front.retain(self);
+    }
+}
 impl Word for f32 {
     #[inline]
     fn word(self) -> u64 {
@@ -708,7 +789,9 @@ macro_rules! plain {
         #[repr(u64)]
         enum Plain { $($op),* , END }
         $(extern "system" fn $name(this: This $(, $a: $t)*) {
-            front(this).put(Plain::$op as u64, &[$(Word::word($a)),*]);
+            let f = front(this);
+            $(Word::retain($a, f);)*
+            f.put(Plain::$op as u64, &[$(Word::word($a)),*]);
         })*
         /// Whether `op` was one of them; made on `list`.
         #[inline]
@@ -875,9 +958,21 @@ extern "system" fn allocate_upload(this: This, size: u32, alignment: u32) -> *mu
     place
 }
 
+/// `D3D12_RESOURCE_BARRIER_TYPE_ALIASING` (`super::host_barrier`).
+const ALIASING: u32 = 1;
+
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
     if !barriers.is_null() {
-        front(this).put_with(BARRIER, &[u64::from(count)], &[bytes_of(barriers, count as usize)]);
+        let f = front(this);
+        // SAFETY: the title passes `count` barriers.
+        for b in unsafe { std::slice::from_raw_parts(barriers, count as usize) } {
+            f.retain(b.first);
+            if b.kind == ALIASING {
+                // An aliasing barrier's second is the resource after.
+                f.retain(b.second as This);
+            }
+        }
+        f.put_with(BARRIER, &[u64::from(count)], &[bytes_of(barriers, count as usize)]);
     }
     0
 }
@@ -895,11 +990,19 @@ const _: () = assert!(size_of::<Group>() == 16);
 fn group_record_size(kind: u32) -> Option<usize> {
     match kind {
         0 => Some(16),
-        1 => Some(64),
-        2 => Some(40),
-        _ => None,
+        _ => crate::barriers::group_record_resource(kind).map(|(size, _)| size),
     }
 }
+/// The resources a group's records name (none for global barriers).
+fn group_resources(kind: u32, records: &[u8]) -> impl Iterator<Item = This> + '_ {
+    let (size, at) = crate::barriers::group_record_resource(kind).unwrap_or((usize::MAX, 0));
+    records.chunks_exact(size.min(records.len().max(1))).filter(move |r| r.len() == size).map(move |r| {
+        let mut word = [0u8; size_of::<usize>()];
+        word.copy_from_slice(&r[at..at + size_of::<usize>()]);
+        usize::from_ne_bytes(word) as This
+    })
+}
+
 /// The most groups and records a call has (as `crate::barriers` reads them).
 const MOST_GROUPS: u32 = 256;
 const MOST_RECORDS: u32 = 1024;
@@ -922,16 +1025,21 @@ extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
     }
     // SAFETY: as above.
     let gs = unsafe { std::slice::from_raw_parts(groups.cast::<Group>(), count as usize) };
+    let f = front(this);
     let mut heads: Vec<u64> = Vec::with_capacity(gs.len());
     let mut blobs: Vec<&[u8]> = Vec::with_capacity(gs.len());
     for g in gs {
         heads.push(u64::from(g.kind) | u64::from(g.count) << 32);
         let size = group_record_size(g.kind).unwrap_or(0);
-        blobs.push(bytes_of(g.records, size * g.count as usize));
+        let records = bytes_of(g.records, size * g.count as usize);
+        for resource in group_resources(g.kind, records) {
+            f.retain(resource);
+        }
+        blobs.push(records);
     }
     let mut args = vec![u64::from(count), 1];
     args.extend_from_slice(&heads);
-    front(this).put_with(BARRIER_GROUPS, &args, &blobs);
+    f.put_with(BARRIER_GROUPS, &args, &blobs);
 }
 
 extern "system" fn viewports(this: This, count: u32, items: *const D3D12_VIEWPORT) {
@@ -948,7 +1056,14 @@ extern "system" fn blend_factor(this: This, factor: *const [f32; 4]) {
 }
 extern "system" fn heaps(this: This, count: u32, items: *const This) {
     let count = if items.is_null() { 0 } else { count };
-    front(this).put_with(HEAPS, &[u64::from(count)], &[bytes_of(items, count as usize)]);
+    let f = front(this);
+    if count > 0 {
+        // SAFETY: the title passes `count` heaps.
+        for &heap in unsafe { std::slice::from_raw_parts(items, count as usize) } {
+            f.retain(heap);
+        }
+    }
+    f.put_with(HEAPS, &[u64::from(count)], &[bytes_of(items, count as usize)]);
 }
 fn constants(this: This, op: u64, slot: u32, count: u32, values: *const u32, offset: u32) {
     let count = if values.is_null() { 0 } else { count };
@@ -1077,8 +1192,14 @@ extern "system" fn copy_texture_region(
     if dst.is_null() || src.is_null() {
         return;
     }
+    let f = front(this);
+    // SAFETY: checked non-null; the title passes copy locations.
+    unsafe {
+        f.retain((*dst).resource);
+        f.retain((*src).resource);
+    }
     let boxed = !source_box.is_null();
-    front(this).put_with(
+    f.put_with(
         COPY_TEXTURE,
         &[u64::from(x) | u64::from(y) << 32, u64::from(z) | u64::from(boxed) << 32],
         &[bytes_of(dst, 1), bytes_of(src, 1), bytes_of(source_box, usize::from(boxed))],
@@ -1475,5 +1596,140 @@ mod upload_tests {
         unsafe { std::ptr::write_bytes(place, 0xab, 100) };
         assert_eq!(list.thin.unrecorded.len(), 1);
         assert!(list.thin.words.is_empty(), "nothing is written down on a closed list");
+    }
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::super::*;
+    use super::{Recording, group_resources};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// An object of ours that counts its `AddRef`s and `Release`s, freed at
+    /// its last `Release` as a resource or pipeline is.
+    #[repr(C)]
+    struct Counted {
+        object: Object,
+        live: AtomicU32,
+        freed: AtomicU32,
+    }
+    extern "system" fn counted_add_ref(this: This) -> u32 {
+        // SAFETY: a `Counted` (its first field is the object).
+        unsafe { &*this.cast::<Counted>() }.live.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    extern "system" fn counted_release(this: This) -> u32 {
+        // SAFETY: as above.
+        let c = unsafe { &*this.cast::<Counted>() };
+        let left = c.live.fetch_sub(1, Ordering::SeqCst) - 1;
+        if left == 0 {
+            c.freed.fetch_add(1, Ordering::SeqCst);
+        }
+        left
+    }
+    static COUNTED: Table<8> = {
+        let mut f = object::missing_table::<{ object::PIPELINE }, 8>();
+        f[1] = counted_add_ref as *const ();
+        f[2] = counted_release as *const ();
+        Table(f)
+    };
+    fn counted() -> Box<Counted> {
+        // The title's own reference.
+        Box::new(Counted { object: Object::new(&COUNTED), live: AtomicU32::new(1), freed: AtomicU32::new(0) })
+    }
+    fn this_of(c: &Counted) -> This {
+        (c as *const Counted).cast()
+    }
+
+    fn open_list() -> Box<List> {
+        Box::new(List {
+            object: Object::new(&NEWER_THIN_FUNCTIONS),
+            kind: 0,
+            put: [0; 5],
+            reserved: [0; 64],
+            graphics_root_headers: [0; 128],
+            compute_root_headers: [0; 128],
+            pipeline_shadow: [0; 8],
+            newer: [0; 256],
+            uploads: Default::default(),
+            host: None,
+            state: Default::default(),
+            earlier: Vec::new(),
+            gate: Vec::new(),
+            taken: std::sync::atomic::AtomicBool::new(false),
+            worked: std::sync::atomic::AtomicBool::new(false),
+            syncs: std::sync::atomic::AtomicU32::new(0),
+            open_events: std::sync::Mutex::new(OpenEvents::default()),
+            thin: thin::Front::default(),
+        })
+    }
+
+    /// The title resets a list it never submitted and frees what the list
+    /// named: a thread of ours may still be translating it, so the recording
+    /// keeps its own reference, and lets go of it with the recording.
+    #[test]
+    fn an_object_a_recording_names_outlives_the_titles_release_until_the_recording_goes() {
+        let pipeline = counted();
+        let heap = counted();
+        let mut list = open_list();
+        let this: This = (&*list as *const List).cast();
+        list.thin.begin(0, this_of(&pipeline));
+        // Bound again and again: one reference is enough.
+        super::set_pipeline(this, this_of(&pipeline));
+        super::set_pipeline(this, this_of(&pipeline));
+        let heaps = [this_of(&heap)];
+        super::heaps(this, 1, heaps.as_ptr());
+        assert_eq!(pipeline.live.load(Ordering::SeqCst), 2);
+        assert_eq!(heap.live.load(Ordering::SeqCst), 2);
+        // The title lets go of both.
+        counted_release(this_of(&pipeline));
+        counted_release(this_of(&heap));
+        assert_eq!(pipeline.freed.load(Ordering::SeqCst) + heap.freed.load(Ordering::SeqCst), 0);
+        // The next reset leaves the recording: freed then, once each.
+        list.thin.leave();
+        assert_eq!(pipeline.freed.load(Ordering::SeqCst), 1);
+        assert_eq!(heap.freed.load(Ordering::SeqCst), 1);
+        assert!(list.thin.refs.is_empty());
+    }
+
+    /// References handed over with the words are the recording's: let go of
+    /// when it is dropped, whether or not it was translated to its close.
+    #[test]
+    fn a_dropped_recording_lets_go_of_what_was_handed_over() {
+        let resource = counted();
+        let recording = Recording::new(0);
+        counted_add_ref(this_of(&resource));
+        recording.inner.lock().unwrap().refs.push(this_of(&resource) as usize);
+        counted_release(this_of(&resource));
+        assert_eq!(resource.freed.load(Ordering::SeqCst), 0);
+        drop(recording);
+        assert_eq!(resource.freed.load(Ordering::SeqCst), 1);
+    }
+
+    /// A closed list (or one never reset) takes no reference: nothing of it
+    /// is translated.
+    #[test]
+    fn a_closed_list_retains_nothing() {
+        let resource = counted();
+        let mut list = open_list();
+        list.thin.closed = true;
+        list.thin.retain(this_of(&resource));
+        assert!(list.thin.refs.is_empty());
+        assert_eq!(resource.live.load(Ordering::SeqCst), 1);
+    }
+
+    /// The resources of texture and buffer barrier records are found where
+    /// `crate::barriers` reads them; global barriers name none.
+    #[test]
+    fn barrier_group_records_name_their_resources() {
+        let (tex_size, tex_at) = crate::barriers::group_record_resource(1).unwrap();
+        let (buf_size, buf_at) = crate::barriers::group_record_resource(2).unwrap();
+        assert_eq!((tex_size, tex_at, buf_size, buf_at), (64, 24, 40, 16));
+        let mut records = vec![0u8; 2 * tex_size];
+        records[tex_at..tex_at + 8].copy_from_slice(&0x1111usize.to_ne_bytes());
+        records[tex_size + tex_at..tex_size + tex_at + 8].copy_from_slice(&0x2222usize.to_ne_bytes());
+        let found: Vec<usize> = group_resources(1, &records).map(|r| r as usize).collect();
+        assert_eq!(found, [0x1111, 0x2222]);
+        assert_eq!(group_resources(0, &records[..16]).count(), 0);
+        assert_eq!(group_resources(2, &[]).count(), 0);
     }
 }

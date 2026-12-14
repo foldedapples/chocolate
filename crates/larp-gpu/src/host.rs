@@ -4242,14 +4242,6 @@ fn record_twin_copy(
 ///
 /// Ported from VODKA v0.7.1 (`crates/larp-gpu/src/host.rs`, commits 94e8ede,
 /// 3898acf and 4880fc4).
-#[cfg(test)]
-const TWIN_SYNC_FOR_TEST: TwinSync = TwinSync {
-    depth: 1,
-    colour: 2,
-    mips: [0, 1],
-    slices: [0, 1],
-};
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TwinSync {
     depth: usize,
@@ -4324,11 +4316,38 @@ impl TwinSync {
             && next.slices[1] <= self.slices[1]
     }
 
-    /// Whether this is every subresource of a one-plane texture of `shape`.
-    fn is_whole(self, [mips, slices, planes]: [u32; 3]) -> bool {
-        planes == 1 && self.mips == [0, mips] && self.slices == [0, slices]
+    /// Whether the copy of `next` ([`TwinSync::for_copy`]) changes
+    /// nothing, with `standing` what the list's last copy left equal while
+    /// nothing since may have written either texture
+    /// ([`HostList::twin_copy`]). An untracked copy (`next` None) is
+    /// always recorded.
+    fn skips(standing: Option<Self>, next: Option<Self>) -> bool {
+        matches!((standing, next), (Some(standing), Some(next)) if standing.covers(next))
+    }
+
+    /// What stands after a copy of `next` that was not skipped, with
+    /// `standing` before it; `copied`: the copy recorded anything (a
+    /// stencil twin with no footprints records nothing). A recorded,
+    /// tracked copy stands alone; one that recorded nothing changes
+    /// nothing; an untracked one writes only its own pair, where it makes
+    /// what it copies equal (a pair whose twin has a plane pass, which
+    /// also writes the depth texture, is never tracked), so what stood
+    /// still stands.
+    fn after(standing: Option<Self>, next: Option<Self>, copied: bool) -> Option<Self> {
+        match next {
+            Some(next) if copied => Some(next),
+            _ => standing,
+        }
     }
 }
+
+#[cfg(test)]
+const TWIN_SYNC_FOR_TEST: TwinSync = TwinSync {
+    depth: 1,
+    colour: 2,
+    mips: [0, 1],
+    slices: [0, 1],
+};
 
 #[cfg(test)]
 mod twin_sync_tests {
@@ -4342,9 +4361,6 @@ mod twin_sync_tests {
         let flat = [5, 0, 0, 0, 0, 0];
         let pair = |sub| TwinSync::for_copy(1, 2, sub, shape, false).unwrap();
         let synced = pair(region);
-        assert!(pair([0, 3, 0, 4, 0, 1]).is_whole(shape));
-        assert!(!synced.is_whole(shape));
-        assert!(!pair(whole).is_whole([3, 4, 2]));
         assert!(pair(whole).covers(synced));
         assert!(synced.covers(pair(flat)));
         assert_eq!(pair(flat), pair([2, 1, 1, 1, 0, 1]));
@@ -4377,6 +4393,35 @@ mod twin_sync_tests {
         assert_eq!(range([0, 1, 0, 0, 0, 1], shape), None);
         // An empty texture.
         assert_eq!(TwinSync::for_copy(1, 2, whole, [0, 4, 1], false), None);
+    }
+
+    #[test]
+    fn only_a_recorded_tracked_copy_stands_and_only_it_is_skipped() {
+        let shape = [3, 4, 1];
+        let pair = |depth, sub| TwinSync::for_copy(depth, 2, sub, shape, false);
+        let whole = pair(1, crate::barriers::WHOLE);
+        let one = pair(1, [5, 0, 0, 0, 0, 0]);
+        let other = pair(3, [5, 0, 0, 0, 0, 0]);
+
+        // Nothing standing, or an untracked copy: recorded.
+        assert!(!TwinSync::skips(None, one));
+        assert!(!TwinSync::skips(whole, None));
+        // A copy inside the standing one: skipped; of another pair or
+        // outside it: recorded.
+        assert!(TwinSync::skips(whole, one));
+        assert!(!TwinSync::skips(one, whole));
+        assert!(!TwinSync::skips(whole, other));
+
+        // A recorded, tracked copy replaces what stood.
+        assert_eq!(TwinSync::after(whole, one, true), one);
+        assert_eq!(TwinSync::after(None, other, true), other);
+        // One that recorded nothing (a stencil twin without footprints)
+        // makes nothing equal: what stood stands, and nothing new.
+        assert_eq!(TwinSync::after(None, whole, false), None);
+        assert_eq!(TwinSync::after(other, whole, false), other);
+        // An untracked copy leaves what stood.
+        assert_eq!(TwinSync::after(whole, None, true), whole);
+        assert_eq!(TwinSync::after(None, None, true), None);
     }
 }
 
@@ -12780,16 +12825,21 @@ impl HostList {
         }
     }
 
+    /// What a copy between a depth texture and its twin recorded since the
+    /// last [`HostList::twin_sync_lost`] left equal on both, if one was.
+    fn twin_sync_standing(&self) -> Option<TwinSync> {
+        if !self.twin_synced.load(Ordering::Relaxed) {
+            return None;
+        }
+        *self.twin_sync.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Whether a copy between a depth texture and its twin recorded since
     /// the last [`HostList::twin_sync_lost`] left `sync`'s subresources
-    /// equal on both.
+    /// equal on both (tests: `twin_copy` asks [`TwinSync::skips`]).
+    #[cfg(test)]
     fn twin_sync_covers(&self, sync: TwinSync) -> bool {
-        self.twin_synced.load(Ordering::Relaxed)
-            && self
-                .twin_sync
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_some_and(|old| old.covers(sync))
+        TwinSync::skips(self.twin_sync_standing(), Some(sync))
     }
 
     /// A copy between a depth texture and its twin left `sync`'s
@@ -12855,9 +12905,8 @@ impl HostList {
             depth.shape(),
             twin.plane.is_some(),
         );
-        if let Some(sync) = sync
-            && self.twin_sync_covers(sync)
-        {
+        let standing = self.twin_sync_standing();
+        if TwinSync::skips(standing, sync) {
             #[cfg(feature = "diagnostics")]
             crate::barriers::stats::add(crate::barriers::stats::TWINS_SKIPPED, 1);
             return false;
@@ -12869,17 +12918,12 @@ impl HostList {
         }
         crate::cardzones::own(self, "layer: depth textures and their twins");
         self.own_use(&twin.colour, if colour { COPY_DEST } else { COPY_SOURCE });
-        // A range that is every subresource of a one-plane texture: one
-        // CopyResource, not a copy a subresource.
-        let sub = if sync.is_some_and(|range| range.is_whole(depth.shape())) {
-            crate::barriers::WHOLE
-        } else {
-            sub
-        };
         let copied = record_twin_copy(&self.list, depth, twin, sub, colour);
         self.own_use(&twin.colour, UNORDERED_ACCESS);
-        if copied && let Some(sync) = sync {
-            self.twin_synced(sync);
+        if let Some(after) = TwinSync::after(standing, sync, copied)
+            && Some(after) != standing
+        {
+            self.twin_synced(after);
         }
         true
     }
@@ -20179,6 +20223,8 @@ pub(crate) mod pix_test_support {
         BeginEvent(String),
         EndEvent,
         Close,
+        /// `ID3D12GraphicsCommandList7::Barrier`, with its group count.
+        Barrier(u32),
     }
 
     const VTBL_SLOTS: usize = size_of::<ID3D12GraphicsCommandList7_Vtbl>() / size_of::<*const ()>();
@@ -20194,6 +20240,8 @@ pub(crate) mod pix_test_support {
         offset_of!(ID3D12GraphicsCommandList_Vtbl, BeginEvent) / size_of::<*const ()>();
     const SLOT_END_EVENT: usize =
         offset_of!(ID3D12GraphicsCommandList_Vtbl, EndEvent) / size_of::<*const ()>();
+    const SLOT_BARRIER: usize =
+        offset_of!(ID3D12GraphicsCommandList7_Vtbl, Barrier) / size_of::<*const ()>();
 
     #[repr(C)]
     struct MockD3D12List {
@@ -20325,6 +20373,18 @@ pub(crate) mod pix_test_support {
             .push(MockListPixOp::EndEvent);
     }
 
+    unsafe extern "system" fn mock_barrier(
+        this: *mut c_void,
+        count: u32,
+        _groups: *const D3D12_BARRIER_GROUP,
+    ) {
+        let obj = unsafe { &*this.cast::<MockD3D12List>() };
+        obj.ops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(MockListPixOp::Barrier(count));
+    }
+
     unsafe extern "system" fn mock_unexpected(this: *mut c_void) -> usize {
         UNEXPECTED_MOCK_CALLS.fetch_add(1, Ordering::Relaxed);
         if !this.is_null() {
@@ -20346,6 +20406,7 @@ pub(crate) mod pix_test_support {
         t[SLOT_SET_MARKER] = mock_set_marker as *const ();
         t[SLOT_BEGIN_EVENT] = mock_begin_event as *const ();
         t[SLOT_END_EVENT] = mock_end_event as *const ();
+        t[SLOT_BARRIER] = mock_barrier as *const ();
         t
     }
 

@@ -3203,17 +3203,30 @@ mod pix_table_tests {
 
     #[test]
     fn only_the_titles_barrier_calls_keep_a_twin_copy_standing() {
-        let (host, _log) = mock_host_list();
+        use crate::host::pix_test_support::MockListPixOp;
+        let (host, log) = mock_host_list();
         let mut list = test_list(host);
         let this: This = std::ptr::from_mut::<List>(&mut *list).cast();
         let recorded = || list.host.as_ref().unwrap();
         recorded().twin_synced_for_test();
         assert!(recorded().twin_sync_stands());
 
-        // A barrier call: nothing written between.
+        // The title's barrier calls, each reaching the host list: nothing
+        // written between. (A group of no entries is taken as a full
+        // barrier, recorded as one global barrier; so is the wait.)
         let none: [Barrier; 0] = [];
         assert_eq!(barrier(this, 0, none.as_ptr()), 0);
-        barrier_groups(this, 0, std::ptr::null());
+        let empty_group = [0u64; 2];
+        barrier_groups(this, 1, empty_group.as_ptr().cast());
+        sync_wait(this, 0, 0, 0, 0);
+        sync_cache(this, 0, 0, 0, 0);
+        assert_eq!(
+            *log.ops.lock().unwrap_or_else(|e| e.into_inner()),
+            [MockListPixOp::Barrier(1), MockListPixOp::Barrier(1)]
+        );
+        let failures = log.failures.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(failures.is_empty(), "{failures:?}");
+        drop(failures);
         assert!(recorded().twin_sync_stands());
 
         // Any other call into the list may write the depth texture or its twin.

@@ -810,6 +810,22 @@ impl TableScratch {
         viewed.reuse();
         kinds.reuse();
     }
+
+    /// Runs `f` for one bind with `owner`'s table scratch (at `slot`) lent
+    /// out, empty, and puts it back emptied: its room is kept for the next
+    /// bind, the twins' views are the bind's alone.
+    fn lend<S, R>(
+        owner: &mut S,
+        slot: fn(&mut S) -> &mut TableScratch,
+        f: impl FnOnce(&mut S, &mut TableScratch) -> R,
+    ) -> R {
+        let mut per_table = std::mem::take(slot(owner));
+        per_table.clear();
+        let r = f(owner, &mut per_table);
+        per_table.clear();
+        *slot(owner) = per_table;
+        r
+    }
 }
 
 impl Scratch {
@@ -5531,17 +5547,19 @@ impl State {
         let mut words = std::mem::take(&mut self.scratch.words);
         let mut starts = std::mem::take(&mut self.scratch.starts);
         let mut selected = std::mem::take(&mut self.scratch.selected);
-        let mut per_table = std::mem::take(&mut self.scratch.table);
         words.clear();
         starts.clear();
-        let lists = (&mut words, &mut starts, &mut selected, &mut per_table);
-        let handle = self.stage_lists(list, t, plan, compute, made, lists);
+        let handle = TableScratch::lend(
+            self,
+            |s| &mut s.scratch.table,
+            |s, per_table| {
+                let lists = (&mut words, &mut starts, &mut selected, per_table);
+                s.stage_lists(list, t, plan, compute, made, lists)
+            },
+        );
         self.scratch.words = words;
         self.scratch.starts = starts;
         self.scratch.selected = selected;
-        // Emptied now: the twins' views are the bind's alone.
-        per_table.clear();
-        self.scratch.table = per_table;
         #[cfg(feature = "diagnostics")]
         if handle.is_none() {
             drawstat::add(drawstat::LIST_DROPPED, 1);
@@ -8588,33 +8606,43 @@ fn map_hud_scissors_into(
 mod table_scratch_tests {
     use super::{ResourceType, Scratch, TableScratch};
 
-    /// A bind's per-table vectors keep their room for the next bind and
-    /// start empty there (one bind's entries are never another's).
+    /// A bind's per-table vectors, lent through [`TableScratch::lend`] as
+    /// `State::table_lists` does, are put back emptied with their room and
+    /// start empty at the next bind (one bind's entries are never another's).
     #[test]
     fn a_bind_reuses_the_last_binds_room_and_starts_empty() {
         let mut scratch = Scratch::default();
-        let mut per_table = std::mem::take(&mut scratch.table);
-        per_table
-            .viewed
-            .extend((0..32).map(|k| (k, ResourceType::Srv)));
-        per_table.kinds.extend([Some(ResourceType::Uav); 16]);
-        let at = (
-            per_table.viewed.as_ptr() as usize,
-            per_table.kinds.as_ptr() as usize,
-        );
-        per_table.clear();
-        scratch.table = per_table;
-
-        let again = std::mem::take(&mut scratch.table);
-        assert!(again.twins.is_empty() && again.viewed.is_empty() && again.kinds.is_empty());
-        assert_eq!(
+        let slot: fn(&mut Scratch) -> &mut TableScratch = |s| &mut s.table;
+        let at = TableScratch::lend(&mut scratch, slot, |owner, per_table| {
+            // Lent out: the owner holds none while the bind runs.
+            assert_eq!(owner.table.viewed.capacity(), 0);
+            per_table
+                .viewed
+                .extend((0..32).map(|k| (k, ResourceType::Srv)));
+            per_table.kinds.extend([Some(ResourceType::Uav); 16]);
             (
-                again.viewed.as_ptr() as usize,
-                again.kinds.as_ptr() as usize
-            ),
-            at
-        );
-        assert!(again.viewed.capacity() >= 32 && again.kinds.capacity() >= 16);
+                per_table.viewed.as_ptr() as usize,
+                per_table.kinds.as_ptr() as usize,
+            )
+        });
+        // Put back, emptied, its room kept.
+        let kept = &scratch.table;
+        assert!(kept.twins.is_empty() && kept.viewed.is_empty() && kept.kinds.is_empty());
+        assert!(kept.viewed.capacity() >= 32 && kept.kinds.capacity() >= 16);
+
+        let again = TableScratch::lend(&mut scratch, slot, |_, per_table| {
+            assert!(
+                per_table.twins.is_empty()
+                    && per_table.viewed.is_empty()
+                    && per_table.kinds.is_empty()
+            );
+            (
+                per_table.viewed.as_ptr() as usize,
+                per_table.kinds.as_ptr() as usize,
+            )
+        });
+        // The same blocks: the second bind allocated nothing.
+        assert_eq!(again, at);
     }
 
     /// Room past `crate::host::KEEP_BYTES` is let go at the list's reset, so

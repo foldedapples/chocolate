@@ -5371,16 +5371,31 @@ pub fn refresh_rvas(rvas: &RvaTable) {
 }
 
 /// Pushes a command to execute on the very next main-thread game tick.
-/// Returns `true` if the hook is installed (will execute immediately on next frame).
+/// Returns `true` if the hook is installed and the queue had room (will execute on the next
+/// frame); `false` if it was not queued.
 pub fn enqueue(cmd: MainThreadCmd) -> bool {
     if !is_installed() {
         return false;
     }
     let mut q = CMD_QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-    if q.len() < 512 {
-        q.push_back(cmd);
+    // Chocolate: `false` when the queue is full, as when the hook is not installed. Upstream
+    // dropped the command and still said `true`, so a caller told the player it was sent.
+    let pushed = push_bounded(&mut q, cmd);
+    if pushed {
         HAS_QUEUED_CMDS.store(true, Ordering::Release);
     }
+    pushed
+}
+
+/// The most commands waiting for the game's main tick.
+const CMD_QUEUE_CAP: usize = 512;
+
+/// Chocolate: pushes `cmd` unless `CMD_QUEUE_CAP` wait already; whether it was pushed.
+fn push_bounded(q: &mut VecDeque<MainThreadCmd>, cmd: MainThreadCmd) -> bool {
+    if q.len() >= CMD_QUEUE_CAP {
+        return false;
+    }
+    q.push_back(cmd);
     true
 }
 
@@ -44727,6 +44742,19 @@ fn step_goofy_systems(base: u64, rvas: &RvaTable, tick: u64, loops_ex: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chocolate: a full queue takes no more, and says so.
+    #[test]
+    fn a_full_queue_says_the_command_was_not_queued() {
+        let mut q = VecDeque::new();
+        for _ in 0..CMD_QUEUE_CAP {
+            assert!(push_bounded(&mut q, MainThreadCmd::RefillAllAmmo));
+        }
+        assert!(!push_bounded(&mut q, MainThreadCmd::RefillAllAmmo));
+        assert_eq!(q.len(), CMD_QUEUE_CAP);
+        q.pop_front();
+        assert!(push_bounded(&mut q, MainThreadCmd::RefillAllAmmo));
+    }
 
     /// Chocolate: a spawned vehicle is set down with its lowest point just above the ground
     /// found under it, whatever its size; it was set at the ped's pelvis + 0.55 m and bounced.

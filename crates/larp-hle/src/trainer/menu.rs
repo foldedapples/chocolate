@@ -34,9 +34,13 @@ const REPEAT_EVERY: Duration = Duration::from_millis(80);
 /// While open, the panel is made anew this often (values read from the
 /// game, an action's answer) when it changed.
 const REFRESH: Duration = Duration::from_millis(250);
-/// The game is looked at this often for the actions under way.
 /// How long the game's state read for the abilities is used.
 const POWER_FACTS: Duration = Duration::from_millis(50);
+/// The game is looked at this often while only watched (playing as
+/// another character, a body the menu changed); an action just sent is
+/// looked for at every poll of the input for a moment
+/// (`Actions::brisk`), so that it settles at the game's next tick, not at
+/// the next tenth of a second.
 const POLL: Duration = Duration::from_millis(100);
 
 /// The most rows of a page in view: the list scrolls past that.
@@ -182,6 +186,12 @@ pub(super) struct Menu {
     /// The actions awaiting the game's answer.
     actions: Actions,
     polled: Option<Instant>,
+    /// When the game was last asked, with the menu open, to read what the
+    /// pages show ([`engine::PROBE`]).
+    probed: Option<Instant>,
+    /// The row pressed last whose action awaits the game's answer: it
+    /// shows so at once, until the answer comes.
+    pressed: Option<(Live, u64)>,
     /// The game's state as the abilities last read it, and when.
     power_facts: Option<(Instant, super::actions::Facts)>,
     /// The game: the engine's, or a test's.
@@ -224,8 +234,10 @@ impl Default for Menu {
             local: engine::Local::default(),
             actions: Actions::default(),
             polled: None,
+            probed: None,
+            pressed: None,
             power_facts: None,
-            world: Box::new(engine::Real),
+            world: Box::new(engine::Real::default()),
             logged: None,
             logs: 0,
         }
@@ -364,7 +376,11 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
     // An action's answer is looked for whether the menu shows or not, so
     // that one sent just before it closed is known when it opens again.
     let mut changed = false;
-    if s.menu.actions.watching() && s.menu.polled.is_none_or(|at| now.duration_since(at) >= POLL) {
+    let due = s.menu.actions.brisk(now)
+        || s.menu
+            .polled
+            .is_none_or(|at| now.saturating_duration_since(at) >= POLL);
+    if s.menu.actions.watching() && due {
         s.menu.polled = Some(now);
         changed = answers(s, now);
     }
@@ -388,6 +404,13 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
         if act != 0 {
             act_on(s, act);
             changed = true;
+        }
+        if s.menu.open
+            && s.menu
+                .probed
+                .is_none_or(|at| now.saturating_duration_since(at) >= engine::PROBE)
+        {
+            probe(s, now);
         }
         if s.menu.open {
             let due = s.menu.drawn.as_ref().is_none_or(|(_, at)| now.duration_since(*at) >= REFRESH);
@@ -468,10 +491,38 @@ pub(super) fn packs_found(s: &State) -> (usize, usize) {
     (found.len(), found.iter().filter(|f| f.pack.is_ok()).count())
 }
 
+/// The mark and words for a step of a layer option: sent when the file
+/// was written (the write itself is not read back), unavailable when it
+/// was refused.
+fn layer_said(stepped: Result<String, String>) -> (Mark, String) {
+    match stepped {
+        Ok(said) => (Mark::Sent, said),
+        Err(why) => (Mark::Unavailable, why),
+    }
+}
+
+/// With the menu open, the game is asked to read anew what the pages show
+/// (the outfit worn, the wanted state, the cash: one command, which reads
+/// the cash too), in a session that is ready. Closed, nothing is asked
+/// but what an action under way needs.
+fn probe(s: &mut State, now: Instant) {
+    s.menu.probed = Some(now);
+    if s.menu.world.facts().session == Session::Ready {
+        s.menu
+            .world
+            .send(m0_trainer_engine::MainThreadCmd::ProbeRefreshDiag {
+                check_weapon_hash: 0,
+            });
+    }
+}
+
 /// The game's answers to the actions under way, taken; true if there
 /// was one.
 fn answers(s: &mut State, now: Instant) -> bool {
     let done = s.menu.actions.poll(s.menu.world.as_mut(), now);
+    if !s.menu.actions.working() {
+        s.menu.pressed = None;
+    }
     let any = !done.is_empty();
     for (action, o) in done {
         s.menu.tell(&action, o);
@@ -590,6 +641,7 @@ fn keep(s: &mut State) {
 /// The rows of a page over the game.
 fn live_items(s: &State, f: &Facts, page: Live) -> Vec<Item> {
     let usable = f.session == Session::Ready;
+    let pressed = s.menu.pressed.filter(|_| s.menu.actions.working());
     let view = engine::View {
         g: &*s.menu.world,
         f,
@@ -610,7 +662,16 @@ fn live_items(s: &State, f: &Facts, page: Live) -> Vec<Item> {
                 engine::Shown::Info(t) if t == "*" => Show::Text(t, Tone::Rgb(GOLD)),
                 engine::Shown::Info(t) => Show::Text(t, Tone::Value),
             };
-            Item { fav: e.fav, ..item(e.label, show, Id::Live(page, i, e.key), e.about) }
+            // The row pressed shows at once that it was taken.
+            let show = if pressed == Some((page, e.key)) {
+                Show::Text(Mark::Working.word().into(), Tone::Rgb(GOLD))
+            } else {
+                show
+            };
+            Item {
+                fav: e.fav,
+                ..item(e.label, show, Id::Live(page, i, e.key), e.about)
+            }
         })
         .collect()
 }
@@ -787,23 +848,37 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
             s.menu.stack.push(Page::Runtimes);
         }
         Id::Go(p) if confirm => s.menu.stack.push(*p),
-        Id::Runtime(id) if confirm => s.menu.say(
-            &row.label,
-            Mark::Working,
-            super::rtpage::installer(Some(id)),
-        ),
+        Id::Runtime(id) if confirm => {
+            s.menu
+                .say(&row.label, Mark::Sent, super::rtpage::installer(Some(id)))
+        }
         Id::RuntimesAll if confirm => {
             s.menu
-                .say(&row.label, Mark::Working, super::rtpage::installer(None))
+                .say(&row.label, Mark::Sent, super::rtpage::installer(None))
         }
         Id::RuntimesRefresh if confirm => {
             super::rtpage::refresh();
             s.menu
-                .say(&row.label, Mark::Working, "Checking the files again.");
+                .say(&row.label, Mark::Sent, "Checking the files again.");
         }
         Id::Live(page, index, key) => {
-            let done = engine::run(*page, *index, *key, dir, confirm, &mut engine::Ctx { g: s.menu.world.as_mut(), l: &mut s.menu.local, p: &mut s.prefs, a: &mut s.menu.actions });
+            let done = engine::run(
+                *page,
+                *index,
+                *key,
+                dir,
+                confirm,
+                &mut engine::Ctx {
+                    g: s.menu.world.as_mut(),
+                    l: &mut s.menu.local,
+                    p: &mut s.prefs,
+                    a: &mut s.menu.actions,
+                },
+            );
+            let waits = matches!(&done, engine::Done::Said(o) if o.mark == Mark::Working)
+                && s.menu.actions.working();
             took(s, &row.label, done);
+            s.menu.pressed = waits.then_some((*page, *key));
         }
         Id::Speed => {
             let now = super::speed();
@@ -839,8 +914,11 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
         Id::Side => s.prefs.right = !s.prefs.right,
         Id::KeepSpeed => s.prefs.keep_speed = !s.prefs.keep_speed,
         Id::Layer(key) => {
-            let said = crate::settings::step_option(key, by).unwrap_or_else(|| "Not there in this run.".into());
-            s.menu.say(&row.label, Mark::Working, said);
+            // Written to the settings file: nothing awaits an answer, so it
+            // is not QUEUED. Refused (not in this run, or fixed by the
+            // environment): nothing was changed.
+            let (mark, said) = layer_said(crate::settings::step_option(key, by));
+            s.menu.say(&row.label, mark, said);
         }
         Id::Perf => larp_gpu::overlay::perf::toggle(),
         _ => {}
@@ -1155,6 +1233,10 @@ mod tests {
             self.stage().wear_pack(folder, outfit)
         }
 
+        fn save_look(&mut self, body: (f32, f32, u16, f32)) -> Result<String, String> {
+            self.stage().save_look(body)
+        }
+
         fn pad(&mut self, pad: &Pad) {
             self.stage().pad(pad);
         }
@@ -1213,6 +1295,130 @@ mod tests {
     /// poll of the keyboard does.
     fn press(s: &mut State, act: u32) {
         act_on(s, act);
+    }
+
+    #[test]
+    fn a_row_pressed_shows_it_was_taken_at_once_until_the_game_answers() {
+        let (mut s, game) = test_state();
+        s.menu.open = true;
+        let first = |s: &mut State| texts(&panel(s))[2].clone();
+        assert_eq!(first(&mut s), "Add to BuckMe Bank|+$100,000");
+        press(&mut s, CONFIRM);
+        // On the row itself, in the same poll as the press.
+        assert_eq!(first(&mut s), "Add to BuckMe Bank|QUEUED");
+        settle(&mut s, &game);
+        assert_eq!(note(&s).0, Mark::Confirmed);
+        assert_eq!(first(&mut s), "Add to BuckMe Bank|+$100,000");
+        // A press with nothing to wait for marks no row: it is said as sent.
+        s.menu.stack.push(Page::Live(Live::Player));
+        press(&mut s, CONFIRM);
+        assert_eq!(note(&s), (Mark::Sent, "Heal: sent, unverified."));
+        assert_eq!(s.menu.pressed, None);
+        assert_eq!(texts(&panel(&mut s))[2], "Heal");
+    }
+
+    #[test]
+    fn the_game_is_asked_to_read_only_while_the_menu_is_open_or_an_action_waits() {
+        let (mut s, game) = test_state();
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let reads = |g: &Shared| {
+            g.stage()
+                .game
+                .sent
+                .iter()
+                .filter(|c| matches!(c, Cmd::ProbeRefreshDiag { .. } | Cmd::RefreshCashBalances))
+                .count()
+        };
+        let mut none: [Option<Pad>; PADS] = [None; PADS];
+        let mut at = 0u64;
+        let mut run = |s: &mut State, polls: u64| {
+            for _ in 0..polls {
+                game.stage().game.tick();
+                poll(s, &[], &mut none, Prompts::Keyboard, t + ms(8 * at));
+                at += 1;
+            }
+        };
+        // Closed, nothing under way: three seconds of polls ask nothing.
+        run(&mut s, 375);
+        assert_eq!(reads(&game), 0);
+        // Closed, playing as a dog (watched for the game putting the lead
+        // back): the menu looks, and still asks the game's thread nothing.
+        let dog = s
+            .menu
+            .actions
+            .play_as(s.menu.world.as_mut(), 0xD06, "Boxer Dog", true, false);
+        assert_eq!(dog.mark, Mark::Working);
+        run(&mut s, 50);
+        assert!(!s.menu.actions.working() && s.menu.actions.watching());
+        run(&mut s, 375);
+        assert_eq!(reads(&game), 0);
+        // Open: what the pages show is read once a second.
+        s.menu.open = true;
+        run(&mut s, 375);
+        assert_eq!(reads(&game), 3);
+        // A deposit's two steps each follow the game's next ticks, not a
+        // timer of the menu's: the credit is sent within two polls.
+        act_on(&mut s, CONFIRM);
+        let credits = |g: &Shared| {
+            g.stage()
+                .game
+                .sent
+                .iter()
+                .filter(|c| matches!(c, Cmd::AddStoryCashAccount { .. }))
+                .count()
+        };
+        assert_eq!(credits(&game), 0);
+        run(&mut s, 2);
+        assert_eq!(credits(&game), 1);
+        run(&mut s, 3);
+        assert!(!s.menu.actions.working());
+        assert_eq!(s.menu.note.as_ref().map(|n| n.mark), Some(Mark::Confirmed));
+    }
+
+    #[test]
+    fn an_action_not_answered_is_looked_for_at_every_poll_only_at_first() {
+        let (mut s, game) = test_state();
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let mut none: [Option<Pad>; PADS] = [None; PADS];
+        let mut at = 0u64;
+        let mut run = |s: &mut State, polls: u64| {
+            let before = game.stage().game.reads;
+            for _ in 0..polls {
+                game.stage().game.tick();
+                poll(s, &[], &mut none, Prompts::Keyboard, t + ms(8 * at));
+                at += 1;
+            }
+            game.stage().game.reads - before
+        };
+        // Closed, nothing under way: the game's state is not read.
+        assert_eq!(run(&mut s, 125), 0);
+        // An outfit the game refuses: looked for at every poll at first...
+        game.stage().game.refuses_outfit = Some(30);
+        let o = s.menu.actions.outfit(s.menu.world.as_mut(), 30, "Suit");
+        assert_eq!(o.mark, Mark::Working);
+        assert!(run(&mut s, 25) >= 25);
+        // ...then, still unanswered, as often as a watch: about every
+        // tenth of a second, not 125 times a second.
+        run(&mut s, 100);
+        assert!(s.menu.actions.working());
+        let later = run(&mut s, 125);
+        assert!((9..=11).contains(&later), "{later} reads in a second");
+    }
+
+    #[test]
+    fn a_layer_option_refused_is_said_unavailable_and_one_written_sent() {
+        let why = "Fixed by LARP_X in the environment: not changed here.";
+        assert_eq!(
+            layer_said(Err(why.to_owned())),
+            (Mark::Unavailable, why.to_owned())
+        );
+        let done = "Sharpness: 2, saved to the settings file.";
+        assert_eq!(
+            layer_said(Ok(done.to_owned())),
+            (Mark::Sent, done.to_owned())
+        );
     }
 
     #[test]

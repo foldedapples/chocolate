@@ -16,6 +16,15 @@ leonida-formats, zlib-rs).
   (its pelvis) + 0.55 m with a -1.5 m/s push, so it fell and bounced (still so in upstream
   v1.7.9). New: `vehicle_model_box`, `vehicle_half_length`, `highest_ground`, `vehicle_drop_z`
   and their tests. Each change is marked `Chocolate:` in the source.
+- Changed: `src/hook.rs` `enqueue` returns `false` when the command queue is full (512
+  waiting), as it does when the hook is not installed; upstream dropped the command and still
+  returned `true`, so Chocolate Menu said a command was sent that never ran. New:
+  `CMD_QUEUE_CAP`, `push_bounded` and its test.
+- Changed: `src/hook.rs` keeps `DIAG_PROBE_WEP_HITS`, the weapon checks asked by
+  `ProbeRefreshDiag` that found the weapon, alone, as `LiveDiagSnapshot::probe_wep_hits`;
+  upstream's `has_wep_hits` also counts the hand-equip and its deferred retries after a give,
+  so Chocolate Menu could take an equip's hit for a check it asked. New: `WeaponCheck`,
+  `count_weapon_found` and its test; `has_wep_hits` is unchanged.
   Nothing else in the engine is changed.
 - Not copied: M0's own menu, renderer, performance suite, installer and proxy.
 

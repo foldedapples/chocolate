@@ -586,6 +586,9 @@ pub(super) trait World: Game {
     /// Puts look `outfit` of the pack in `folder` on the player, through
     /// the engine's loader and its game-thread applier: what was queued.
     fn wear_pack(&mut self, folder: &Path, outfit: usize) -> Result<String, String>;
+    /// Keeps the outfit worn as a look, with the body it sets when worn
+    /// ([`look_body`]): the look's name, or why it was not kept.
+    fn save_look(&mut self, body: (f32, f32, u16, f32)) -> Result<String, String>;
     /// The pads as the title gets them, for the engine's own reads of the
     /// pad (Car Jump on RB, Horn Boost on L3, Fast Run, an animal's moves):
     /// at rest while the menu is open. Every poll of the input.
@@ -872,19 +875,85 @@ fn parts_read() -> Parts {
     seen.clone()
 }
 
-/// The game, through the engine.
-pub(super) struct Real;
+/// The game, through the engine. What it reads is kept a moment: the
+/// facts for one poll of the input (the input thread polls every 8 ms, and
+/// a press and the panel drawn after it read them more than once), the
+/// engine's lists for [`LISTS`].
+#[derive(Default)]
+pub(super) struct Real {
+    facts: Option<(Instant, Facts)>,
+    lists: std::cell::RefCell<Lists>,
+}
 
-/// The tick count seen last and when it last moved; when the game was
-/// last asked to read its state anew.
-static WATCH: Mutex<(u64, Option<Instant>, Option<Instant>)> = Mutex::new((0, None, None));
+/// The engine's lists as last read, each with when.
+#[derive(Default)]
+struct Lists {
+    vehicles: Option<(Instant, Vec<Vehicle>)>,
+    outfits: Option<(Instant, Vec<(u32, String, String)>)>,
+    actors: Option<(Instant, Vec<Actor>)>,
+    weapons: Option<(Instant, Vec<Weapon>)>,
+    items: Option<(Instant, Vec<Item>)>,
+    morphs: Option<(Instant, Vec<Morph>)>,
+}
+
+/// How long the facts read are used: less than one poll of the input.
+const FRESH: Duration = Duration::from_millis(5);
+/// How long a list read from the engine is used before it is read again.
+/// The catalogs are scanned once after the engine attaches; the outfits are
+/// a scan of the game's memory each time (thousands of reads), which the
+/// first page and the wardrobe asked for at every redraw and press.
+const LISTS: Duration = Duration::from_secs(2);
+
+/// The list kept in `slot`, or `read` anew when it is older than [`LISTS`]
+/// at `now` or empty (an engine still scanning gives none yet).
+fn kept<T: Clone>(
+    slot: &mut Option<(Instant, Vec<T>)>,
+    now: Instant,
+    read: impl FnOnce() -> Vec<T>,
+) -> Vec<T> {
+    if let Some((at, list)) = slot
+        && !list.is_empty()
+        && now.saturating_duration_since(*at) < LISTS
+    {
+        return list.clone();
+    }
+    let list = read();
+    *slot = Some((now, list.clone()));
+    list
+}
+
+/// The tick count seen last and when it last moved.
+static WATCH: Mutex<(u64, Option<Instant>)> = Mutex::new((0, None));
 /// The game's tick is taken to stand still after this long without one.
 const STILL: Duration = Duration::from_secs(2);
-/// The game is asked to read its state anew this often while the menu looks.
-const PROBE: Duration = Duration::from_secs(1);
+/// While the menu is open the game is asked this often to read what the
+/// pages show (the outfit worn, the wanted state, the cash): on its own
+/// thread, an inventory walk among it. Closed, it is asked only for the
+/// action under way that needs it ([`super::actions`]).
+pub(super) const PROBE: Duration = Duration::from_secs(1);
 
 impl Game for Real {
     fn facts(&mut self) -> Facts {
+        let now = Instant::now();
+        if let Some((at, f)) = &self.facts
+            && now.saturating_duration_since(*at) < FRESH
+        {
+            return f.clone();
+        }
+        let f = read_facts(now);
+        self.facts = Some((now, f.clone()));
+        f
+    }
+
+    fn send(&mut self, cmd: Cmd) -> bool {
+        eng::enqueue(cmd)
+    }
+}
+
+/// What the engine keeps of the game, read at `now`. Nothing is asked of
+/// the game's thread here.
+fn read_facts(now: Instant) -> Facts {
+    {
         let session = |s| Facts { session: s, ..Facts::default() };
         if !allowed() {
             return session(Session::Off);
@@ -899,8 +968,7 @@ impl Game for Real {
         if !s.attached {
             return session(Session::Searching(s.status_note));
         }
-        let now = Instant::now();
-        let (moving, probe) = {
+        let moving = {
             let mut w = WATCH.lock().unwrap_or_else(|e| e.into_inner());
             if w.0 != s.ticks {
                 // The first count seen says nothing of whether it moves.
@@ -910,20 +978,9 @@ impl Game for Real {
                     w.1 = Some(now);
                 }
             }
-            let moving = w.1.is_some_and(|at| now.duration_since(at) < STILL);
-            let probe = moving && w.2.is_none_or(|at| now.duration_since(at) >= PROBE);
-            if probe {
-                w.2 = Some(now);
-            }
-            (moving, probe)
+            w.1.is_some_and(|at| now.saturating_duration_since(at) < STILL)
         };
         let ready = moving && hook::live_player_ready() && s.world.ped_ptr > 0x10000;
-        if ready && probe {
-            // Read on the game's thread: the outfit worn, the wanted state,
-            // the cash.
-            eng::enqueue(Cmd::ProbeRefreshDiag { check_weapon_hash: 0 });
-            eng::enqueue(Cmd::RefreshCashBalances);
-        }
         let d = hook::live_diag_snapshot();
         // What the game's inventory has taken from the engine (Health & Consumables).
         let given = hook::wave8_status();
@@ -964,11 +1021,8 @@ impl Game for Real {
             health: s.health,
             items_given: given.inv_items_given,
             last_item: given.inv_last_item_hash,
+            weapon_hits: d.probe_wep_hits,
         }
-    }
-
-    fn send(&mut self, cmd: Cmd) -> bool {
-        eng::enqueue(cmd)
     }
 }
 
@@ -988,14 +1042,33 @@ impl World for Real {
     }
 
     fn vehicles(&self) -> Vec<Vehicle> {
-        eng::vehicles()
-            .into_iter()
-            .map(|v| Vehicle { name: if v.name.is_empty() { v.model_name.clone() } else { v.name }, model: v.model_name, class: v.category, hash64: v.hash64 })
-            .collect()
+        kept(
+            &mut self.lists.borrow_mut().vehicles,
+            Instant::now(),
+            || {
+                eng::vehicles()
+                    .into_iter()
+                    .map(|v| Vehicle {
+                        name: if v.name.is_empty() {
+                            v.model_name.clone()
+                        } else {
+                            v.name
+                        },
+                        model: v.model_name,
+                        class: v.category,
+                        hash64: v.hash64,
+                    })
+                    .collect()
+            },
+        )
     }
 
     fn outfits(&self) -> Vec<(u32, String, String)> {
-        eng::live_or_catalog_outfits()
+        kept(
+            &mut self.lists.borrow_mut().outfits,
+            Instant::now(),
+            eng::live_or_catalog_outfits,
+        )
     }
 
     fn tune(&mut self, tune: Tune) {
@@ -1030,6 +1103,13 @@ impl World for Real {
         Ok(label)
     }
 
+    fn save_look(
+        &mut self,
+        (fat, muscle, height, scale): (f32, f32, u16, f32),
+    ) -> Result<String, String> {
+        eng::save_current_look(None, fat, muscle, height, scale)
+    }
+
     fn pad(&mut self, pad: &Pad) {
         // Not started: nothing reads the bridge, and nothing is written.
         if started().get().is_some_and(Result::is_ok) {
@@ -1039,6 +1119,39 @@ impl World for Real {
     }
 
     fn actors(&self) -> Vec<Actor> {
+        kept(
+            &mut self.lists.borrow_mut().actors,
+            Instant::now(),
+            read_actors,
+        )
+    }
+
+    fn body_morphs(&self) -> Vec<Morph> {
+        kept(
+            &mut self.lists.borrow_mut().morphs,
+            Instant::now(),
+            read_morphs,
+        )
+    }
+
+    fn items(&self) -> Vec<Item> {
+        kept(
+            &mut self.lists.borrow_mut().items,
+            Instant::now(),
+            read_items,
+        )
+    }
+
+    fn weapons(&self) -> Vec<Weapon> {
+        kept(
+            &mut self.lists.borrow_mut().weapons,
+            Instant::now(),
+            read_weapons,
+        )
+    }
+}
+
+fn read_actors() -> Vec<Actor> {
         eng::peds()
             .into_iter()
             .filter(|p| p.hash64 != 0)
@@ -1055,9 +1168,9 @@ impl World for Real {
                 Actor { name, model: p.model_name, kind, hash64: p.hash64 }
             })
             .collect()
-    }
+}
 
-    fn body_morphs(&self) -> Vec<Morph> {
+fn read_morphs() -> Vec<Morph> {
         eng::names::body_morphs()
             .into_iter()
             .filter(|m| m.expr_hash != 0 && m.min < m.max)
@@ -1069,9 +1182,9 @@ impl World for Real {
                 max: m.max,
             })
             .collect()
-    }
+}
 
-    fn items(&self) -> Vec<Item> {
+fn read_items() -> Vec<Item> {
         ITEM_GROUPS
             .iter()
             .flat_map(|g| eng::names::inventory_items_by_category(g))
@@ -1083,22 +1196,25 @@ impl World for Real {
                 hash: it.item_hash,
             })
             .collect()
-    }
+}
 
-    fn weapons(&self) -> Vec<Weapon> {
-        eng::weapons()
-            .into_iter()
-            .map(|w| Weapon {
-                name: if w.name.is_empty() { w.model_name.clone() } else { w.name },
-                model: w.model_name,
-                class: w.category,
-                hash32: w.hash32,
-                award: w.award_hash32,
-                ammo_award: w.ammo_award_hash32,
-                ammo_item: if w.in_inv_db { w.ammo_hash32 } else { 0 },
-            })
-            .collect()
-    }
+fn read_weapons() -> Vec<Weapon> {
+    eng::weapons()
+        .into_iter()
+        .map(|w| Weapon {
+            name: if w.name.is_empty() {
+                w.model_name.clone()
+            } else {
+                w.name
+            },
+            model: w.model_name,
+            class: w.category,
+            hash32: w.hash32,
+            award: w.award_hash32,
+            ammo_award: w.ammo_award_hash32,
+            ammo_item: if w.in_inv_db { w.ammo_hash32 } else { 0 },
+        })
+        .collect()
 }
 
 /// Whether the engine's address table has every one of `keys` for this
@@ -1366,8 +1482,19 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             toggle(g, "Invisible", "Nobody sees you.", hook::LOOP_INVISIBLE),
             toggle(g, "Ignored by Everyone", "Police and people leave you alone.", hook::LOOP_IGNORED_BY_ALL),
             toggle(g, "Never Drown", "You can stay under water.", hook::LOOP_NEVER_DROWN),
-            button("Max All Stats", "Every player stat at its highest.", Cmd::MaxAllPlayerStats),
-            button("Clean Player", "Blood, dirt and damage marks removed.", Cmd::CleanPedDamage),
+            // The engine's `MaxAllPlayerStats` raises no stat: it fills the
+            // cores, health and armour, cleans the character and turns off
+            // the reload, weapon-blocking and wear penalties.
+            button(
+                "Refill & Clean (No Penalties)",
+                "Health, cores and armour full, damage marks cleaned; the reload, weapon-blocking and wear penalties off. Stats such as Strength or Cardio are not changed.",
+                Cmd::MaxAllPlayerStats,
+            ),
+            button(
+                "Clean Player",
+                "Blood, dirt and damage marks removed.",
+                Cmd::CleanPedDamage,
+            ),
         ],
         Live::Consumables => {
             let health = match f.health {
@@ -1481,10 +1608,29 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
                     Shown::Choice(whose),
                     Run::Step(Stepper::Whose),
                 ),
-                entry("Restore Original Outfit", "The outfit worn before this menu changed it or took pieces off.", Shown::Button, Run::RestoreOutfit),
-                entry("Save Current Look", "The outfit and body as they are now, kept as a look.", Shown::Button, Run::SaveLook),
-                entry("Saved Looks", "Looks kept; Enter wears one.", Shown::Opens(Live::Looks, eng::saved_outfits().len().to_string()), Run::Open(Live::Looks)),
-                button("Random Outfit", "A random outfit from your character's wardrobe.", Cmd::RandomizePlayerWardrobe),
+                entry(
+                    "Restore Original Outfit",
+                    "The outfit worn before this menu changed it or took pieces off.",
+                    Shown::Button,
+                    Run::RestoreOutfit,
+                ),
+                entry(
+                    "Save Current Look",
+                    "The outfit and accessories as they are now, kept as a look, with the body as this menu set it (neutral if it set none) at the character's own height.",
+                    Shown::Button,
+                    Run::SaveLook,
+                ),
+                entry(
+                    "Saved Looks",
+                    "Looks kept; Enter wears one.",
+                    Shown::Opens(Live::Looks, eng::saved_outfits().len().to_string()),
+                    Run::Open(Live::Looks),
+                ),
+                button(
+                    "Random Outfit",
+                    "A random outfit from your character's wardrobe.",
+                    Cmd::RandomizePlayerWardrobe,
+                ),
             ];
             for (slot, name) in SLOTS.iter().enumerate() {
                 out.push(entry(*name, "Left and Right step this part of the outfit.", Shown::Choice("< >".into()), Run::Step(Stepper::Slot(slot as u8))));
@@ -1654,10 +1800,28 @@ pub(super) fn entries(page: Live, v: &View) -> Vec<Entry> {
             toggle(g, "Infinite Fuel", "The tank never empties.", hook::LOOP_VEH_INF_FUEL),
             button("Refill Fuel", "A full tank.", Cmd::RefillVehicleFuel),
             button("Wash", "Your vehicle cleaned.", Cmd::SuperWashVehicle),
-            button("Flip Upright", "Back on its wheels.", Cmd::FlipVehicleUpright),
-            toggle(g, "Rainbow Paint", "The paint cycles through colours.", hook::LOOP_VEH_RAINBOW),
-            button("Into Nearest Vehicle", "You are put in the nearest vehicle.", Cmd::TeleportIntoNearestVehicle),
-            button("Delete This Vehicle", "The vehicle you are in is removed.", Cmd::DeleteCurrentVehicle),
+            button(
+                "Flip Upright",
+                "Back on its wheels.",
+                Cmd::FlipVehicleUpright,
+            ),
+            toggle(
+                g,
+                "Rainbow Paint",
+                "The paint cycles through colours.",
+                hook::LOOP_VEH_RAINBOW,
+            ),
+            button(
+                "Into Nearest Vehicle",
+                "You are put in the nearest vehicle.",
+                Cmd::TeleportIntoNearestVehicle,
+            ),
+            entry(
+                "Delete This Vehicle",
+                "The vehicle you are in is removed. Asked twice: press Enter again to do it.",
+                Shown::Button,
+                Run::Twice(Cmd::DeleteCurrentVehicle),
+            ),
         ],
         Live::Parts => {
             let again = button(
@@ -2209,9 +2373,18 @@ fn said(mark: Mark, text: impl Into<String>) -> Done {
     Done::Said(Outcome { mark, text: text.into() })
 }
 
-/// A command with nothing to read back: sent, and said to be no more.
+/// A command with nothing to read back: sent, and said to be no more
+/// ([`Mark::Sent`]). It is not left as QUEUED: nothing would ever settle
+/// it, and the footer would say it waits for an answer that never comes.
 fn sent(g: &mut dyn World, cmd: Cmd, label: &str) -> Done {
-    if g.send(cmd) { said(Mark::Working, format!("{label}: queued for the game.")) } else { said(Mark::Unavailable, format!("{label}: the game's queue is full; try again.")) }
+    if g.send(cmd) {
+        said(Mark::Sent, format!("{label}: {UNVERIFIED}."))
+    } else {
+        said(
+            Mark::Unavailable,
+            format!("{label}: the game's queue is full; try again."),
+        )
+    }
 }
 
 fn step(i: usize, by: i32, n: usize) -> usize {
@@ -2338,11 +2511,30 @@ fn play_as(cx: &mut Ctx, actor: &Actor) -> Done {
     Done::Said(cx.a.play_as(cx.g, actor.hash64, &actor.name, actor.kind == Kind::Animal, actor.aquatic()))
 }
 
+/// Whether the address table has the game's own check that a character
+/// has a weapon, which confirms a weapon given.
+fn weapons_readable() -> bool {
+    static BOUND: OnceLock<bool> = OnceLock::new();
+    *BOUND.get_or_init(|| bound(&["has_ped_got_weapon"]))
+}
+
+/// Gives `w`: its ammo refilled once the game reads it in the inventory
+/// (the give commits a tick or more later; a refill sent with it filled
+/// the weapon in the hands before).
 fn give(cx: &mut Ctx, w: &Weapon) -> Done {
-    cx.g.send(w.give());
     cx.l.given.retain(|x| x.key != u64::from(w.hash32));
-    cx.l.given.push(Fav { kind: FavKind::Weapon, key: u64::from(w.hash32), name: w.name.clone() });
-    sent(cx.g, Cmd::InstantRefillWeaponAmmo, &w.name)
+    cx.l.given.push(Fav {
+        kind: FavKind::Weapon,
+        key: u64::from(w.hash32),
+        name: w.name.clone(),
+    });
+    Done::Said(cx.a.give_weapons(
+        cx.g,
+        &[(w.hash32, w.give())],
+        &w.name,
+        false,
+        weapons_readable(),
+    ))
 }
 
 /// The effects of Glitches & Fun that are the menu's own, undone; how many were on.
@@ -2385,18 +2577,28 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
         }
         // The swap keeps its own settings and needs no attached engine.
         Run::Swap(what) => {
-            return said(Mark::Working, match what {
-                Swap::Enabled => {
-                    let on = protag_swap::restore();
-                    protag_swap::set_enabled(on);
-                    format!("Character swap {}.", if on { "on" } else { "off" })
-                }
-                Swap::Places => format!("Trade places {}.", if protag_swap::toggle_swap_places() { "on" } else { "off" }),
-                Swap::Reset => {
-                    protag_swap::reset_both_to_default();
-                    "Both leads are the story's own again.".into()
-                }
-            });
+            return said(
+                Mark::Sent,
+                match what {
+                    Swap::Enabled => {
+                        let on = protag_swap::restore();
+                        protag_swap::set_enabled(on);
+                        format!("Character swap {}.", if on { "on" } else { "off" })
+                    }
+                    Swap::Places => format!(
+                        "Trade places {}.",
+                        if protag_swap::toggle_swap_places() {
+                            "on"
+                        } else {
+                            "off"
+                        }
+                    ),
+                    Swap::Reset => {
+                        protag_swap::reset_both_to_default();
+                        "Both leads are the story's own again.".into()
+                    }
+                },
+            );
         }
         Run::Step(Stepper::Lead) => {
             cx.l.lead = step(cx.l.lead, by, 2);
@@ -2408,12 +2610,26 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             cx.l.outfit = None;
             return Done::Quiet;
         }
-        Run::Step(Stepper::Character) => return said(Mark::Working, format!("{} plays as {}.", LEADS[cx.l.lead.min(1)], protag_swap::cycle_character(cx.l.lead, by))),
+        Run::Step(Stepper::Character) => {
+            return said(
+                Mark::Sent,
+                format!(
+                    "{} plays as {}.",
+                    LEADS[cx.l.lead.min(1)],
+                    protag_swap::cycle_character(cx.l.lead, by)
+                ),
+            );
+        }
         Run::Step(Stepper::Look) => {
-            return said(Mark::Working, match protag_swap::cycle_look(cx.l.lead, by) {
-                Some((look, of)) => format!("Look {} of {of}.", look + 1),
-                None => "Choose a character first: the lead's own looks are the story's.".into(),
-            });
+            return said(
+                Mark::Sent,
+                match protag_swap::cycle_look(cx.l.lead, by) {
+                    Some((look, of)) => format!("Look {} of {of}.", look + 1),
+                    None => {
+                        "Choose a character first: the lead's own looks are the story's.".into()
+                    }
+                },
+            );
         }
         Run::DepositAmount => {
             let at = DEPOSITS.iter().position(|&d| d >= cx.p.deposit).unwrap_or(DEPOSITS.len() - 1);
@@ -2541,12 +2757,12 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             cx.l.outfit = None;
             Done::Said(cx.a.restore_outfit(cx.g))
         }
-        Run::SaveLook if confirm => match eng::save_current_look(None, 0.0, 0.0, 0, 1.0) {
+        Run::SaveLook if confirm => match cx.g.save_look(look_body(cx.a, f)) {
             Ok(name) => said(Mark::Confirmed, format!("Look saved as {name}.")),
             Err(e) => said(Mark::Failed, format!("Look not saved: {e}.")),
         },
         Run::Look(name) if confirm => match eng::load_and_apply_saved_look(&name, false) {
-            Ok(_) => said(Mark::Working, format!("{name}: queued for the game.")),
+            Ok(_) => said(Mark::Sent, format!("{name}: {UNVERIFIED}.")),
             Err(e) => said(Mark::Unavailable, format!("{name}: {e}.")),
         },
         Run::SpawnChosen if confirm => match cx.p.vehicle.clone() {
@@ -2685,7 +2901,10 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                 );
             };
             let choices = part_choices(slot);
-            let to = match choices.iter().position(|c| c.0 == slot.fitted) {
+            // From the part being fitted, if one is: a second press steps
+            // on from it, not to it again (the read is of before it).
+            let now = cx.a.fitting(cat, f.vehicle).unwrap_or(slot.fitted);
+            let to = match choices.iter().position(|c| c.0 == now) {
                 Some(at) => step(at, by, choices.len()),
                 None => 0,
             };
@@ -2814,7 +3033,10 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                     match cx.g.wear_pack(&pack.folder, outfit) {
                         Ok(label) => {
                             cx.l.packs.look = true;
-                            Outcome { mark: Mark::Working, text: format!("{label}: queued for the game.") }
+                            Outcome {
+                                mark: Mark::Sent,
+                                text: format!("{label}: {UNVERIFIED}."),
+                            }
                         }
                         Err(why) => return said(Mark::Failed, format!("{}: {why}.", pack.name)),
                     }
@@ -2824,7 +3046,9 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                     None => return said(Mark::Unavailable, format!("{}: the running game has no model named {model}.", pack.name)),
                 },
             };
-            if matches!(outcome.mark, Mark::Working | Mark::Confirmed) && cx.l.packs.powers.pack() != Some(pack.id.as_str()) {
+            if matches!(outcome.mark, Mark::Working | Mark::Confirmed | Mark::Sent)
+                && cx.l.packs.powers.pack() != Some(pack.id.as_str())
+            {
                 cx.l.packs.powers.start(&pack, cx.g, Instant::now());
             }
             Done::Said(outcome)
@@ -2869,12 +3093,20 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             if have.is_empty() {
                 return said(Mark::Unavailable, "The game lists none of the loadout's weapons now.");
             }
-            for w in &have {
-                cx.g.send(w.give());
-            }
+            let gives: Vec<(u32, Cmd)> = have.iter().map(|w| (w.hash32, w.give())).collect();
             let missing = cx.p.loadout.len() - have.len();
-            let note = if missing == 0 { String::new() } else { format!(" ({missing} not in this game)") };
-            sent(cx.g, Cmd::RefillAllAmmo, &format!("Loadout of {}{note}", have.len()))
+            let note = if missing == 0 {
+                String::new()
+            } else {
+                format!(" ({missing} not in this game)")
+            };
+            Done::Said(cx.a.give_weapons(
+                cx.g,
+                &gives,
+                &format!("Loadout of {}{note}", have.len()),
+                true,
+                weapons_readable(),
+            ))
         }
         Run::AddAmmo if confirm => {
             let all = cx.g.weapons();
@@ -2885,7 +3117,8 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
                 return said(Mark::Unavailable, format!("{} has no ammo item in this game build; Refill Equipped Weapon fills it.", w.name));
             }
             let n = AMMO[cx.l.ammo];
-            sent(cx.g, Cmd::GiveInventoryItem { item_hash32: w.ammo_item, quantity: n }, &format!("{n} ammo for {}", w.name))
+            // An item of the inventory: confirmed when the inventory takes it.
+            Done::Said(cx.a.give_item(cx.g, w.ammo_item, n, &format!("Ammo for {}", w.name)))
         }
         Run::RemovePiece if confirm => {
             cx.a.keep_outfit(f);
@@ -3009,6 +3242,24 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
     }
 }
 
+/// The character's own height in the engine's centimetres (its scale 1.0:
+/// a pack's 185 cm is 1.028 times it, `custom_chars::effective_override_scale`).
+const NATIVE_HEIGHT_CM: u16 = 180;
+
+/// The body a saved look carries, which the engine sets when the look is
+/// worn: the fat and muscle this menu set for the lead played (neutral
+/// when it set none), the native height and scale. The menu reads no
+/// height; the 0 cm it passed before was kept as 120 cm, and wearing the
+/// look shrank the character.
+fn look_body(a: &Actions, f: &Facts) -> (f32, f32, u16, f32) {
+    let body = f
+        .lead
+        .filter(|_| !f.animal)
+        .map(|l| a.body(l).clone())
+        .unwrap_or_default();
+    (body.fat, body.muscle, NATIVE_HEIGHT_CM, 1.0)
+}
+
 fn spawn(cx: &mut Ctx, hash64: u64, name: &str) -> Done {
     let enter = cx.p.enter;
     Done::Said(cx.a.spawn(cx.g, name, hash64, enter))
@@ -3020,7 +3271,10 @@ pub(super) fn typed(field: Field, text: &str, cx: &mut Ctx) -> Done {
         Field::Amount => match text.trim().parse::<i64>() {
             Ok(n) if (1..=super::actions::MOST_DEPOSIT).contains(&n) => {
                 cx.p.deposit = n;
-                said(Mark::Working, format!("Amount {}. Deposit to BuckMe Bank credits it.", dollars(n)))
+                said(
+                    Mark::Confirmed,
+                    format!("Amount {}. Deposit to BuckMe Bank credits it.", dollars(n)),
+                )
             }
             _ => said(Mark::Unavailable, format!("An amount from $1 to {}.", dollars(super::actions::MOST_DEPOSIT))),
         },
@@ -3129,6 +3383,8 @@ pub(super) mod tests {
         /// What the abilities tuned, and the packs' looks worn.
         pub tuned: Vec<Tune>,
         pub worn: Vec<(PathBuf, usize)>,
+        /// The bodies of the looks saved.
+        pub saved: Vec<(f32, f32, u16, f32)>,
         pub vehicles: Vec<Vehicle>,
         pub outfits: Vec<(u32, String, String)>,
         pub actors: Vec<Actor>,
@@ -3147,6 +3403,7 @@ pub(super) mod tests {
                 flags: Vec::new(),
                 tuned: Vec::new(),
                 worn: Vec::new(),
+                saved: Vec::new(),
                 vehicles: vec![v("Bravado Coupe", "bcoupe", "Sports", 0xC0), v("Vapid Truck", "vtruck", "Trucks", 0xC1), v("Dinka Bike", "dbike", "Bikes", 0xC2)],
                 outfits: vec![(7, "Casual".into(), "F".into()), (21, "Beach".into(), "F".into()), (30, "Suit".into(), "M".into()), (40, "Raincoat".into(), "U".into())],
                 actors: {
@@ -3267,9 +3524,142 @@ pub(super) mod tests {
             Ok(format!("pack look {outfit}"))
         }
 
+        fn save_look(&mut self, body: (f32, f32, u16, f32)) -> Result<String, String> {
+            self.saved.push(body);
+            Ok(format!("look {}", self.saved.len()))
+        }
+
         fn pad(&mut self, pad: &Pad) {
             self.pad = Some(*pad);
         }
+    }
+
+    #[test]
+    fn a_list_from_the_engine_is_read_once_in_its_time_and_again_after() {
+        let t = Instant::now();
+        let mut slot: Option<(Instant, Vec<u32>)> = None;
+        let reads = std::cell::Cell::new(0);
+        let read = |v: Vec<u32>| {
+            reads.set(reads.get() + 1);
+            v
+        };
+        assert_eq!(kept(&mut slot, t, || read(vec![1])), [1]);
+        assert_eq!(
+            kept(&mut slot, t + LISTS / 2, || read(vec![2])),
+            [1],
+            "kept"
+        );
+        assert_eq!(
+            kept(&mut slot, t + LISTS, || read(vec![3])),
+            [3],
+            "read anew once old"
+        );
+        assert_eq!(reads.get(), 2);
+        // An engine still scanning gives none: asked again at once.
+        let mut empty: Option<(Instant, Vec<u32>)> = None;
+        assert!(kept(&mut empty, t, Vec::new).is_empty());
+        assert_eq!(kept(&mut empty, t, || vec![9]), [9]);
+    }
+
+    #[test]
+    fn a_saved_look_carries_the_body_this_menu_set_at_the_characters_own_height() {
+        let mut a = Actions::default();
+        let mut f = Fake::ready().facts;
+        assert_eq!(look_body(&a, &f), (0.0, 0.0, 180, 1.0));
+        let mut g = Fake::ready();
+        a.change_body(&mut g, "Body Fat", |p| p.fat = 0.5);
+        assert_eq!(look_body(&a, &f), (0.5, 0.0, 180, 1.0));
+        // Jason's is his own; an animal has none.
+        f.lead = Some(Lead::Jason);
+        assert_eq!(look_body(&a, &f), (0.0, 0.0, 180, 1.0));
+        f.lead = Some(Lead::Lucia);
+        f.animal = true;
+        assert_eq!(look_body(&a, &f).0, 0.0);
+        // The row itself keeps the look with that body: never the 0 cm the
+        // engine kept as 120 cm.
+        let mut b = Bench::new();
+        let mut g = Fake::ready();
+        b.a.change_body(&mut g, "Body Fat", |p| p.fat = 0.5);
+        assert_eq!(
+            said_mark(b.press(Live::Wardrobe, "Save Current Look", 0)),
+            (Mark::Confirmed, "Look saved as look 1.".to_owned())
+        );
+        assert_eq!(b.stage.saved, [(0.5, 0.0, 180, 1.0)]);
+    }
+
+    #[test]
+    fn rows_say_what_they_do_and_deleting_a_vehicle_is_asked_twice() {
+        let mut b = Bench::new();
+        // The engine's MaxAllPlayerStats raises no stat.
+        assert!(!b.labels(Live::Player).iter().any(|l| l == "Max All Stats"));
+        let row = b.row(Live::Player, "Refill & Clean (No Penalties)");
+        assert!(
+            row.about
+                .contains("Stats such as Strength or Cardio are not changed")
+        );
+        assert_eq!(
+            said_mark(b.press(Live::Player, "Refill & Clean (No Penalties)", 0)).0,
+            Mark::Sent
+        );
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::MaxAllPlayerStats)
+        ));
+        b.stage.game.facts.vehicle = 0x4000;
+        let before = b.stage.game.sent.len();
+        assert!(
+            text(b.press(Live::Vehicle, "Delete This Vehicle", 0))
+                .starts_with("Delete This Vehicle? Press Enter again")
+        );
+        assert_eq!(b.stage.game.sent.len(), before);
+        assert_eq!(
+            said_mark(b.press(Live::Vehicle, "Delete This Vehicle", 0)),
+            (
+                Mark::Sent,
+                "Delete This Vehicle: sent, unverified.".to_owned()
+            )
+        );
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::DeleteCurrentVehicle)
+        ));
+    }
+
+    #[test]
+    fn a_part_stepped_twice_before_the_read_fits_the_one_after_the_one_being_fitted() {
+        let mut b = Bench::new();
+        b.stage.game = super::super::actions::tests::in_a_car();
+        b.press(Live::Vehicle, "Customize", 0);
+        b.stage.game.tick();
+        let hood = "Hood / Bonnet";
+        b.press(Live::Parts, hood, 1);
+        b.press(Live::Parts, hood, 1);
+        let fitted: Vec<u32> = b
+            .stage
+            .game
+            .sent
+            .iter()
+            .filter_map(|c| match c {
+                Cmd::ApplyVehicleLscItem { item_hash, .. } => Some(*item_hash),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            fitted,
+            [0xA2, 0xA3],
+            "the second press steps on from the first"
+        );
+        let done = b.settle();
+        assert_eq!(done.last().map(|o| o.mark), Some(Mark::Confirmed));
+        assert_eq!(
+            b.stage
+                .game
+                .facts
+                .parts
+                .slot(super::super::actions::tests::HOOD)
+                .map(|s| s.fitted),
+            Some(0xA3)
+        );
     }
 
     #[test]
@@ -3300,7 +3690,7 @@ pub(super) mod tests {
     fn a_pad_is_not_written_to_an_engine_not_started() {
         // The tests never start the engine: the bridge stays as it was.
         assert!(started().get().is_none());
-        Real.pad(&Pad {
+        Real::default().pad(&Pad {
             buttons: 0x800,
             right_trigger: 1.0,
             left_y: 1.0,
@@ -3628,7 +4018,7 @@ pub(super) mod tests {
         // Heal and Refill are for any character: an animal too.
         assert_eq!(
             said_mark(b.press(Live::Consumables, "Heal", 0)).0,
-            Mark::Working
+            Mark::Sent
         );
         b.stage.game.facts.animal = false;
         b.stage.game.facts.session = Session::Loading;
@@ -3910,9 +4300,18 @@ pub(super) mod tests {
         );
         // The table of this build has the strip's binding, so the row is listed.
         let mut b = Bench::new();
-        assert!(b.labels(Live::Wardrobe).contains(&"Remove All Clothing".to_owned()));
-        assert_eq!(text(b.press(Live::Wardrobe, "Remove All Clothing", 0)), "All removable clothing off: queued for the game.");
-        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::StripPlayerClothes)));
+        assert!(
+            b.labels(Live::Wardrobe)
+                .contains(&"Remove All Clothing".to_owned())
+        );
+        assert_eq!(
+            text(b.press(Live::Wardrobe, "Remove All Clothing", 0)),
+            "All removable clothing off: sent, unverified."
+        );
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::StripPlayerClothes)
+        ));
         b.press(Live::Wardrobe, "Restore Original Outfit", 0);
         assert!(b.stage.game.sent.iter().any(|c| matches!(c, Cmd::RestoreDefaultOutfit)));
     }
@@ -3940,7 +4339,10 @@ pub(super) mod tests {
         );
         assert_eq!(b.row(Live::Pack(0), "Flight").show, Shown::Info("F / LB+A".into()));
         // Played as: the engine's loader is given the pack's folder, the abilities are armed and off.
-        assert_eq!(text(b.press(Live::Pack(0), "Play As Nova Flare", 0)), "pack look 0: queued for the game.");
+        assert_eq!(
+            text(b.press(Live::Pack(0), "Play As Nova Flare", 0)),
+            "pack look 0: sent, unverified."
+        );
         assert_eq!(b.stage.worn, [(dir.join("nova-flare"), 0)]);
         assert_eq!(b.l.packs.powers.pack(), Some("nova-flare"));
         assert!(b.l.packs.powers.on().is_empty() && b.stage.flags.is_empty());
@@ -3953,8 +4355,16 @@ pub(super) mod tests {
         assert_eq!(b.l.packs.powers.on(), ["Flight"]);
         // Restore: powers off, and the look undone by the engine's clean restore.
         let said = text(b.press(Live::Packs, "Restore Original Character", 0));
-        assert_eq!(said, "Nova Flare: powers off (the original character is back), 1 stopped. Restore of the pack's look: queued for the game.");
-        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::RestoreOriginalCharacterClean { restore_default_outfit: true })));
+        assert_eq!(
+            said,
+            "Nova Flare: powers off (the original character is back), 1 stopped. Restore of the pack's look: sent, unverified."
+        );
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::RestoreOriginalCharacterClean {
+                restore_default_outfit: true
+            })
+        ));
         assert!(b.stage.flags.is_empty() && b.l.packs.powers.pack().is_none());
         // Disabled: kept in the folder, not played; All Toggles Off stops a pack's powers too.
         assert_eq!(text(b.press(Live::Pack(0), "Enabled", 0)), "nova-flare disabled.");
@@ -4124,9 +4534,20 @@ pub(super) mod tests {
         ] {
             assert!(text(b.press(page, label, 0)).starts_with("Not while you play as an animal"), "{label}");
         }
-        assert_eq!(b.stage.game.sent.len(), sent, "and nothing was sent for them");
-        assert_eq!(text(b.press(Live::Player, "Heal", 0)), "Heal: queued for the game.");
-        assert_eq!(text(b.press(Live::Weapons, "Give Weapon", 0)), "opens WeaponClasses", "a page still opens");
+        assert_eq!(
+            b.stage.game.sent.len(),
+            sent,
+            "and nothing was sent for them"
+        );
+        assert_eq!(
+            text(b.press(Live::Player, "Heal", 0)),
+            "Heal: sent, unverified."
+        );
+        assert_eq!(
+            text(b.press(Live::Weapons, "Give Weapon", 0)),
+            "opens WeaponClasses",
+            "a page still opens"
+        );
         // Another character on top: the way back is still the first.
         b.press(Live::Actor(0xCA1), "Play As Cal", 0);
         b.settle();
@@ -4170,20 +4591,68 @@ pub(super) mod tests {
         let mut b = Bench::new();
         b.l.weapon_search = "ar carb".into();
         assert_eq!(b.labels(Live::WeaponSearch), ["Carbine"]);
-        assert!(text(b.press(Live::Weapons, "Add Ammo", 0)).starts_with("Add Ammo is for a weapon this menu gave"));
-        assert!(text(b.press(Live::Weapons, "Save Loadout", 0)).starts_with("Give the weapons you want"));
-        assert_eq!(text(b.press(Live::WeaponSearch, "Carbine", 0)), "Carbine: queued for the game.");
-        assert!(matches!(b.stage.game.sent[..], [Cmd::GiveWeapon { hash32: 0x52, award_hash32: 0x53, ammo_award_hash32: 0x54, equip: true }, Cmd::InstantRefillWeaponAmmo]));
+        assert!(
+            text(b.press(Live::Weapons, "Add Ammo", 0))
+                .starts_with("Add Ammo is for a weapon this menu gave")
+        );
+        assert!(
+            text(b.press(Live::Weapons, "Save Loadout", 0))
+                .starts_with("Give the weapons you want")
+        );
+        assert_eq!(
+            said_mark(b.press(Live::WeaponSearch, "Carbine", 0)),
+            (Mark::Working, "Carbine: giving...".to_owned())
+        );
+        // Given; its ammo is refilled once the game reads it in the inventory.
+        assert!(matches!(
+            b.stage.game.sent[..],
+            [Cmd::GiveWeapon {
+                hash32: 0x52,
+                award_hash32: 0x53,
+                ammo_award_hash32: 0x54,
+                equip: true
+            }]
+        ));
+        let done = b.settle();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].mark, Mark::Confirmed);
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::InstantRefillWeaponAmmo)
+        ));
         b.press(Live::Weapons, "Add Ammo", 1);
         assert_eq!(b.row(Live::Weapons, "Ammo Amount").show, Shown::Choice("250".into()));
-        assert_eq!(text(b.press(Live::Weapons, "Add Ammo", 0)), "250 ammo for Carbine: queued for the game.");
-        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::GiveInventoryItem { item_hash32: 0xA52, quantity: 250 })));
+        // Its ammo is an item of the inventory: confirmed when it takes it.
+        assert_eq!(
+            said_mark(b.press(Live::Weapons, "Add Ammo", 0)),
+            (Mark::Working, "Ammo for Carbine: giving 250...".to_owned())
+        );
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::GiveInventoryItem {
+                item_hash32: 0xA52,
+                quantity: 250
+            })
+        ));
+        assert_eq!(b.settle()[0].mark, Mark::Confirmed);
         b.press(Live::WeaponsOf(1), "Bat", 0);
+        b.settle();
         assert!(text(b.press(Live::Weapons, "Add Ammo", 0)).starts_with("Bat has no ammo item"));
         assert_eq!(text(b.press(Live::Weapons, "Save Loadout", 0)), "Loadout saved: 2 weapons.");
         let before = b.stage.game.sent.len();
-        assert_eq!(text(b.press(Live::Weapons, "Give Saved Loadout", 0)), "Loadout of 2: queued for the game.");
-        assert!(matches!(b.stage.game.sent[before..], [Cmd::GiveWeapon { hash32: 0x52, .. }, Cmd::GiveWeapon { hash32: 0x53, .. }, Cmd::RefillAllAmmo]));
+        assert_eq!(
+            text(b.press(Live::Weapons, "Give Saved Loadout", 0)),
+            "Loadout of 2: giving..."
+        );
+        assert!(matches!(
+            b.stage.game.sent[before..],
+            [
+                Cmd::GiveWeapon { hash32: 0x52, .. },
+                Cmd::GiveWeapon { hash32: 0x53, .. }
+            ]
+        ));
+        assert_eq!(b.settle()[0].mark, Mark::Confirmed);
+        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::RefillAllAmmo)));
         // The two toggles are each their own.
         b.press(Live::Weapons, "Unlimited Ammo", 0);
         assert_eq!(b.stage.flags, [Flag::Loop(hook::LOOP_INF_AMMO)]);
@@ -4196,20 +4665,47 @@ pub(super) mod tests {
         b.press(Live::Weapons, "Ammo Amount", 1);
         assert!(text(b.press(Live::Weapons, "Remove All Weapons", 0)).starts_with("Remove All Weapons? Press Enter again"));
         assert_eq!(b.stage.game.sent.len(), before);
-        assert_eq!(text(b.press(Live::Weapons, "Remove All Weapons", 0)), "Remove All Weapons: queued for the game.");
-        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::RemoveAllWeapons)));
+        assert_eq!(
+            text(b.press(Live::Weapons, "Remove All Weapons", 0)),
+            "Remove All Weapons: sent, unverified."
+        );
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::RemoveAllWeapons)
+        ));
     }
 
     #[test]
     fn clothes_come_off_and_the_outfit_before_is_the_one_restored() {
         let mut b = Bench::new();
         b.press(Live::Wardrobe, "Remove Item", 1);
-        assert_eq!(b.row(Live::Wardrobe, "Remove Item").show, Shown::Choice("Glasses".into()));
-        assert!(b.stage.game.sent.is_empty(), "choosing a piece removes nothing");
-        assert_eq!(text(b.press(Live::Wardrobe, "Remove Item", 0)), "Glasses off: queued for the game.");
-        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::ClearWardrobeSlotGroup { group: 1, nearest_npc: false })));
-        assert_eq!(text(b.press(Live::Wardrobe, "Remove All Clothing", 0)), "All removable clothing off: queued for the game.");
-        assert!(matches!(b.stage.game.sent.last(), Some(Cmd::StripPlayerClothes)));
+        assert_eq!(
+            b.row(Live::Wardrobe, "Remove Item").show,
+            Shown::Choice("Glasses".into())
+        );
+        assert!(
+            b.stage.game.sent.is_empty(),
+            "choosing a piece removes nothing"
+        );
+        assert_eq!(
+            text(b.press(Live::Wardrobe, "Remove Item", 0)),
+            "Glasses off: sent, unverified."
+        );
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::ClearWardrobeSlotGroup {
+                group: 1,
+                nearest_npc: false
+            })
+        ));
+        assert_eq!(
+            text(b.press(Live::Wardrobe, "Remove All Clothing", 0)),
+            "All removable clothing off: sent, unverified."
+        );
+        assert!(matches!(
+            b.stage.game.sent.last(),
+            Some(Cmd::StripPlayerClothes)
+        ));
         // The game reads another outfit meanwhile; the first is what comes back.
         b.stage.game.facts.outfit = 21;
         b.press(Live::Wardrobe, "Restore Original Outfit", 0);
@@ -4253,7 +4749,10 @@ pub(super) mod tests {
         b.press(Live::Fun, "Traffic Randomizer", 0);
         b.press(Live::Fun, "Rainbow Cars", 0);
         b.press(Live::Fun, "Horn Boost", 0);
-        assert_eq!(text(b.press(Live::Fun, "Bounce Cars", 0)), "Bounce Cars: queued for the game.");
+        assert_eq!(
+            text(b.press(Live::Fun, "Bounce Cars", 0)),
+            "Bounce Cars: sent, unverified."
+        );
         let before = b.stage.game.sent.len();
         assert_eq!(
             said_mark(b.press(Live::Fun, "Reset All Effects", 0)),

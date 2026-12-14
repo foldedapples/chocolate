@@ -1748,6 +1748,46 @@ mod tests {
         }
     }
 
+    /// Chocolate Menu's step of a layer option is refused, and says so, for
+    /// an option a variable of the environment fixes or this run lacks: the
+    /// menu marks a refusal unavailable, not sent.
+    #[test]
+    fn a_step_from_another_menu_is_refused_when_fixed_or_not_there() {
+        let _held = test_globals();
+        let _globals = LodGlobals::save();
+        let def = SETTINGS
+            .iter()
+            .find(|s| s.env.is_some())
+            .expect("an option with a variable");
+        install(
+            vec![Opt {
+                def,
+                wanted: None,
+                running: None,
+                queued: None,
+                title: None,
+                env: Some(("1".to_owned(), 1.0)),
+            }],
+            None,
+        );
+        assert_eq!(
+            super::step_option(def.key, 1),
+            Err(format!(
+                "Fixed by {} in the environment: not changed here.",
+                def.env.unwrap_or_default()
+            ))
+        );
+        assert_eq!(
+            super::step_option("no_such_option", 1),
+            Err("Not there in this run.".to_owned())
+        );
+        state().take();
+        assert_eq!(
+            super::step_option(def.key, 1),
+            Err("Not there in this run.".to_owned())
+        );
+    }
+
     /// `upscaler_mode` read from a variable of its own, so no other test
     /// or the user's environment can race it.
     fn scale_from_env(value: &str) -> Option<(String, f64)> {

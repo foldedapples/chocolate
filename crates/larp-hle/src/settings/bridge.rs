@@ -42,13 +42,22 @@ pub fn option(key: &str) -> Option<LayerOption> {
 }
 
 /// Steps option `key` by `by` through its values (the default first) and
-/// sets it; what was done, for the menu's note line.
-pub fn step_option(key: &str, by: i32) -> Option<String> {
+/// sets it; what was done, for the menu's note line. `Err` says why
+/// nothing was changed: no such option in this run, or one a variable of
+/// the environment fixes.
+pub fn step_option(key: &str, by: i32) -> Result<String, String> {
     let mut guard = state();
-    let s = guard.as_mut()?;
-    let o = s.opts.iter().position(|o| o.def.key == key)?;
+    let not_there = || "Not there in this run.".to_owned();
+    let s = guard.as_mut().ok_or_else(not_there)?;
+    let o = s
+        .opts
+        .iter()
+        .position(|o| o.def.key == key)
+        .ok_or_else(not_there)?;
     if let Some(var) = s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
-        return Some(format!("Fixed by {var} in the environment: not changed here."));
+        return Err(format!(
+            "Fixed by {var} in the environment: not changed here."
+        ));
     }
     let n = s.opts[o].def.choices.len() as i64 + 1;
     let index = s.opts[o].wanted.map_or(0, |i| i as i64 + 1);
@@ -56,5 +65,9 @@ pub fn step_option(key: &str, by: i32) -> Option<String> {
     let pick: Pick = (to as usize).checked_sub(1);
     super::menu::change(s, o, pick);
     let opt = &s.opts[o];
-    Some(format!("{}: {}, saved to the settings file.", opt.def.label, opt.text(opt.wanted)))
+    Ok(format!(
+        "{}: {}, saved to the settings file.",
+        opt.def.label,
+        opt.text(opt.wanted)
+    ))
 }

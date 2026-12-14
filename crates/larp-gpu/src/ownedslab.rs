@@ -128,7 +128,10 @@ impl<H: Clone> Slabs<H> {
     /// `size` bytes, made by `make` if the last does not hold it; no
     /// placement for a copy to commit on its own.
     fn place(&mut self, size: u64, make: impl FnOnce() -> Option<H>) -> Placing<H> {
-        let mut out = Placing { placed: None, gone: None };
+        let mut out = Placing {
+            placed: None,
+            gone: None,
+        };
         if size == 0 || size > LARGEST {
             return out;
         }
@@ -153,7 +156,9 @@ impl<H: Clone> Slabs<H> {
             return out;
         }
         let Some(heap) = make() else { return out };
-        let Some((at, end)) = fit(0, bytes) else { return out };
+        let Some((at, end)) = fit(0, bytes) else {
+            return out;
+        };
         counts.kept.fetch_add(HEAP, Relaxed);
         let book = Arc::new(Book { counts });
         counts.live.fetch_add(bytes, Relaxed);
@@ -287,7 +292,11 @@ mod tests {
         let (_, _, keep) = first.placed.unwrap();
         // Fill heap 1, then one more: heap 2 is made and heap 1 handed back.
         let mut alive = vec![keep];
-        while slabs.now.as_ref().is_some_and(|n| fit(n.next, LARGEST).is_some()) {
+        while slabs
+            .now
+            .as_ref()
+            .is_some_and(|n| fit(n.next, LARGEST).is_some())
+        {
             alive.push(slabs.place(LARGEST, || unreachable!()).placed.unwrap().2);
         }
         let second = slabs.place(LARGEST, || Some(2));
@@ -298,7 +307,11 @@ mod tests {
         // No new heap may be made (nothing alive, the bound reached): the
         // heap let go still comes back.
         c.kept.store(4 * HEAP + SLACK, Relaxed);
-        while slabs.now.as_ref().is_some_and(|n| fit(n.next, LARGEST).is_some()) {
+        while slabs
+            .now
+            .as_ref()
+            .is_some_and(|n| fit(n.next, LARGEST).is_some())
+        {
             drop(slabs.place(LARGEST, || unreachable!()));
         }
         let refused = slabs.place(LARGEST, || unreachable!());

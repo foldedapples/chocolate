@@ -1,8 +1,12 @@
 name: Release
 
-# Publishes one alpha per version: when apps/chocolate/Cargo.toml on main names
-# a version whose tag (v<version>) has no release yet, this tests, builds the
-# Windows FULL zip from that exact commit, tags it and publishes a prerelease.
+# Publishes one release per version: when apps/chocolate/Cargo.toml on main
+# names a version whose tag (v<version>) has no release yet, this tests, builds
+# the Windows FULL zip from that exact commit, tags it and publishes it. A
+# version with a pre-release part (0.1.0-alpha.13, 0.2.0-beta.1, 0.2.0-rc.1) is
+# published as a prerelease; a plain version (0.2.0) as a release marked Latest,
+# whose notes must say how to install and update, what happens to the shader
+# cache and what is known not to work.
 # A version that is already released is left alone, and an existing tag is
 # never moved. docs/agents/releasing.md has the steps.
 
@@ -21,7 +25,7 @@ concurrency:
 
 jobs:
   release:
-    name: Windows FULL zip & prerelease
+    name: Windows FULL zip & release
     runs-on: windows-latest
     permissions:
       contents: write
@@ -45,7 +49,9 @@ jobs:
           $version = $line.Matches[0].Groups[1].Value
           $tag = "v$version"
           $head = (git rev-parse HEAD).Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+-alpha\.\d+$') { throw "version $version is not an alpha version" }
+          if ($version -match '^\d+\.\d+\.\d+$') { $kind = 'stable' }
+          elseif ($version -match '^\d+\.\d+\.\d+-(alpha|beta|rc)\.\d+$') { $kind = $Matches[1] }
+          else { throw "version $version is neither X.Y.Z nor X.Y.Z-alpha.N, -beta.N or -rc.N" }
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           $released = $LASTEXITCODE -eq 0
           $at = (git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>$null)
@@ -56,10 +62,22 @@ jobs:
             $go = 'false'
           } elseif ($at -and $at.Trim() -ne $head) {
             throw "tag $tag exists at $at without a release and this commit is $head. A tag is never moved: use the next version."
-          } elseif (-not (Select-String -Path CHANGELOG.md -Pattern "^## $([regex]::Escape($tag))\s*$" -Quiet)) {
-            throw "CHANGELOG.md has no '## $tag' section"
           }
-          "go=$go`nversion=$version`ntag=$tag`nhead=$head" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          # One rule for finding the version's section here and in the notes
+          # step: the line `## <tag>`, trailing spaces ignored.
+          $lines = @(Get-Content CHANGELOG.md -Encoding utf8 | ForEach-Object { $_.TrimEnd() })
+          $start = [array]::IndexOf($lines, "## $tag")
+          if ($go -eq 'true' -and $start -lt 0) { throw "CHANGELOG.md has no '## $tag' section" }
+          if ($go -eq 'true' -and $kind -eq 'stable') {
+            # A release marked Latest tells players how to get it and what to expect.
+            $end = $start + 1
+            while ($end -lt $lines.Count -and $lines[$end] -notmatch '^## ') { $end++ }
+            $section = @($lines[($start + 1)..($end - 1)])
+            foreach ($heading in '### Installing and updating', '### Shader cache', '### Known issues') {
+              if ($section -notcontains $heading) { throw "CHANGELOG.md's '## $tag' has no '$heading' section, which a release (not a prerelease) needs" }
+            }
+          }
+          "go=$go`nversion=$version`ntag=$tag`nhead=$head`nkind=$kind" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Cache Cargo dependencies
         if: steps.plan.outputs.go == 'true'
@@ -108,7 +126,7 @@ jobs:
           $exeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $out 'bin\chocolate.exe')).Hash.ToLowerInvariant()
           if ((Get-Content -Raw "$zip.sha256") -notmatch $zipHash) { throw 'the .sha256 file does not hold the zip''s hash' }
           # The version's section of CHANGELOG.md is the release's notes.
-          $lines = Get-Content CHANGELOG.md -Encoding utf8
+          $lines = @(Get-Content CHANGELOG.md -Encoding utf8 | ForEach-Object { $_.TrimEnd() })
           $start = [array]::IndexOf($lines, "## $tag")
           if ($start -lt 0) { throw "no '## $tag' in CHANGELOG.md" }
           $end = $start + 1
@@ -121,7 +139,7 @@ jobs:
           [System.IO.File]::WriteAllLines((Join-Path $env:RUNNER_TEMP 'notes.md'), $notes, (New-Object System.Text.UTF8Encoding $false))
           "ZIP_SHA256=$zipHash" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Tag the commit and publish the prerelease
+      - name: Tag the commit and publish the release
         if: steps.plan.outputs.go == 'true'
         shell: pwsh
         run: |
@@ -130,8 +148,13 @@ jobs:
           $zip = "dist\chocolate-$tag-windows-x64-FULL.zip"
           # --target makes the tag at this commit if it does not exist; an
           # existing tag was checked above to be this commit, and is not moved.
-          gh release create $tag --repo $env:GITHUB_REPOSITORY --target $head --prerelease `
-            --title "Chocolate $tag (experimental)" --notes-file (Join-Path $env:RUNNER_TEMP 'notes.md') `
+          $kind = '${{ steps.plan.outputs.kind }}'
+          # A prerelease is never Latest; a release is, so /releases/latest and
+          # anything that reads it find the newest release.
+          $flags = if ($kind -eq 'stable') { @('--latest') } else { @('--prerelease', '--latest=false') }
+          $title = if ($kind -eq 'stable') { "Chocolate $tag" } else { "Chocolate $tag ($kind)" }
+          gh release create $tag --repo $env:GITHUB_REPOSITORY --target $head @flags `
+            --title $title --notes-file (Join-Path $env:RUNNER_TEMP 'notes.md') `
             $zip "$zip.sha256"
           if ($LASTEXITCODE -ne 0) { throw "gh release create exited with $LASTEXITCODE" }
 
@@ -147,4 +170,15 @@ jobs:
           if ($hash -ne $env:ZIP_SHA256) { throw "the published zip's hash is $hash, built $env:ZIP_SHA256" }
           $at = (gh api "repos/$env:GITHUB_REPOSITORY/commits/$tag" -q .sha).Trim()
           if ($at -ne $head) { throw "tag $tag is at $at, not $head" }
+          if ('${{ steps.plan.outputs.kind }}' -eq 'stable') {
+            # Read again for a while: the published release stands either way,
+            # and a version already released is not published a second time.
+            $latest = ''
+            foreach ($try in 1..5) {
+              $latest = (gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" -q .tag_name).Trim()
+              if ($latest -eq $tag) { break }
+              Start-Sleep -Seconds 3
+            }
+            if ($latest -ne $tag) { throw "releases/latest is $latest, not $tag" }
+          }
           Write-Host "Published https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$tag ($hash)"

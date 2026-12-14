@@ -1,7 +1,8 @@
 # Releasing and branches (`foldedapples/chocolate`)
 
-Read this when an update is finished. Every completed update lands on `main` (directly, or through
-its pull request) and is published as one new alpha. `docs/RELEASING.md` has the same build by hand on a Windows PC.
+Read this when an update is finished. Every completed update lands on `main` (through its pull
+request) and is published as one new version: a prerelease until it has been played, a release
+marked Latest once it has. `docs/RELEASING.md` has the same build by hand on a Windows PC.
 
 ## Before the release: bring GitHub up to date
 
@@ -12,25 +13,34 @@ its pull request) and is published as one new alpha. `docs/RELEASING.md` has the
    `git pull --rebase` local unpushed commits first, never force-push). Check `origin/main` is
    that commit.
 
-## One alpha per update
+## One version per update
 
-1. **Version.** Take the highest `v0.1.0-alpha.N` tag (`git ls-remote --tags origin`) and use the
-   next unused number. A tag that exists without a Release: inspect it, and reuse it only if it
+1. **Version.** Take the highest tag (`git ls-remote --tags origin`) and use the next unused
+   version. A build not yet played is a prerelease, `X.Y.Z-alpha.N` (or `-beta.N`, `-rc.N`); a
+   build played on Windows NVIDIA from that commit's code is a release, `X.Y.Z` (the first is
+   `0.1.0`; then the minor number for new features, the patch number for fixes only). The
+   Release workflow takes the kind from the version. A release is always the highest version so
+   far: the workflow marks it Latest. A tag that exists without a Release: inspect it, and reuse it only if it
    points at the exact commit being released. **Never move or delete an existing tag.**
 2. **Show the version everywhere:** `apps/chocolate/Cargo.toml` (`chocolate --version`, the log
    and the window title come from it), `Cargo.lock` (`cargo update -p chocolate --offline` or a
    build), `README.md`, `docs/RELEASING.md`'s examples. Chocolate Menu's own revision (`0.6` in
    `crates/larp-hle/src/trainer/`) is separate and changes only when the menu does.
-3. **`CHANGELOG.md`:** a `## v0.1.0-alpha.N` section at the top with what changed for players
-   since the last *published* release, and a "Not verified yet" list of every gameplay check
-   that has not been run. The section is the release's notes, word for word.
+3. **`CHANGELOG.md`:** a `## vX.Y.Z…` section at the top with what changed for players since the
+   last *published* release. A prerelease has a "Not verified yet" list of every gameplay check
+   that has not been run. A release must have `### Installing and updating`, `### Shader cache`
+   (whether the update rebuilds the translated-shader cache or the pipelines, and what that
+   costs at first start) and `### Known issues` (including the hardware and systems not run);
+   the workflow refuses a release without them. The section is the notes, word for word. Never
+   state a speed or memory gain that was not measured in the game, and say how it was measured.
 4. **Push `main`.** The `Release` workflow (`.github/workflows/release.yml`) sees a
    version without a Release and, on GitHub's Windows machine, from that exact commit: runs the
    workspace's tests, fetches the Agility runtime from NuGet (hash pinned), runs
    `tools\package\package.ps1`, checks that `BUILD.txt` and `chocolate.exe --version` in the zip
    name the commit and version, writes the SHA-256, tags the commit, and publishes a GitHub
-   **prerelease** with the FULL zip, its `.sha256` and the changelog section; then downloads the
-   published zip and compares its hash. A push whose version is already released publishes
+   **prerelease** (marked not Latest), or a **release marked Latest** for a plain `X.Y.Z`, with the
+   FULL zip, its `.sha256` and the changelog section; then downloads the published zip and
+   compares its hash, and for a release checks that `/releases/latest` is the new tag. A push whose version is already released publishes
    nothing.
 5. **Verify** as someone signed out would: the Release page opens, the zip downloads, its
    SHA-256 is the one in the notes, the tag is the commit on `main`
@@ -44,20 +54,21 @@ and push again with the same version. Once a tag exists at another commit, use t
 Check the failed job's log and fix the cause before retrying. A successful push alone does not
 finish a release. Wait for the Release workflow and verify the public assets before reporting it.
 
-Releases are prereleases while builds are experimental, so GitHub's `/releases/latest` does not
-point at them; link the Releases page or the tag.
+GitHub's `/releases/latest` (and the "Latest" badge) is the newest release, never a prerelease:
+link it for players. A prerelease is linked by its tag.
 
 ## Channels
 
 | Channel | What it is | Made by | Needs |
 |---|---|---|---|
 | **Nightly** | The FULL zip of `main`'s head, as a 14-day workflow artifact with its SHA-256 and a build provenance attestation; no tag, no Release | `.github/workflows/nightly.yml` (daily when `main` moved, or by hand) | green tests |
-| **Alpha** | `v0.1.0-alpha.N`, a GitHub prerelease | `.github/workflows/release.yml` on a version bump | green CI; a "Not verified yet" list in its notes |
-| **Beta** | an alpha marked beta in its notes and README | by hand | runtime evidence: the bench procedure (`docs/BENCHMARKING.md`) on at least one NVIDIA and one AMD PC, 3 runs, cold and warm cache; no open crash regression against the previous beta |
-| **Stable** | a beta promoted unchanged | by hand | the soak of AGENTS.md §5 (Windows NVIDIA, Windows AMD, Linux/Proton) and no regression report for its time as beta |
+| **Prerelease** | `vX.Y.Z-alpha.N` (or `-beta.N`, `-rc.N`), a GitHub prerelease, never Latest | `.github/workflows/release.yml` on a version bump | green CI; a "Not verified yet" list in its notes |
+| **Release** | `vX.Y.Z`, a GitHub release marked **Latest** | `.github/workflows/release.yml` on a version bump | the build played on Windows NVIDIA from that commit's code (story start, a city drive, combat, the menu, a save and load) with no crash or visual regression against the previous release; any speed or memory claim measured with the bench procedure (`docs/BENCHMARKING.md`); `Installing and updating`, `Shader cache` and `Known issues` in its notes, the last naming Windows AMD and Linux/Proton where they were not run |
 
-A channel is promoted only on evidence from the game. Unit tests, synthetic benchmarks and a green
-CI make an alpha, never a beta. Every published build keeps its `BUILD.txt` (commit), SHA-256 and,
+A build becomes a Release only on evidence from the game. Unit tests, synthetic benchmarks and a
+green CI make a prerelease, never a Release. A prerelease that was then played is released by
+bumping the version to the plain `X.Y.Z` with no other code change, so the Release is the build
+that was played. Every published build keeps its `BUILD.txt` (commit), SHA-256 and,
 for nightlies, a provenance attestation (`gh attestation verify <zip> -R foldedapples/chocolate`).
 
 ## Automated checks

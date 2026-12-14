@@ -19,7 +19,8 @@ marked Latest once it has. `docs/RELEASING.md` has the same build by hand on a W
    version. A build not yet played is a prerelease, `X.Y.Z-alpha.N` (or `-beta.N`, `-rc.N`); a
    build played on Windows NVIDIA from that commit's code is a release, `X.Y.Z` (the first is
    `0.1.0`; then the minor number for new features, the patch number for fixes only). The
-   Release workflow takes the kind from the version. A tag that exists without a Release: inspect it, and reuse it only if it
+   Release workflow takes the kind from the version. A release is always the highest version so
+   far: the workflow marks it Latest. A tag that exists without a Release: inspect it, and reuse it only if it
    points at the exact commit being released. **Never move or delete an existing tag.**
 2. **Show the version everywhere:** `apps/chocolate/Cargo.toml` (`chocolate --version`, the log
    and the window title come from it), `Cargo.lock` (`cargo update -p chocolate --offline` or a

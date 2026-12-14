@@ -62,13 +62,14 @@ jobs:
             $go = 'false'
           } elseif ($at -and $at.Trim() -ne $head) {
             throw "tag $tag exists at $at without a release and this commit is $head. A tag is never moved: use the next version."
-          } elseif (-not (Select-String -Path CHANGELOG.md -Pattern "^## $([regex]::Escape($tag))\s*$" -Quiet)) {
-            throw "CHANGELOG.md has no '## $tag' section"
           }
+          # One rule for finding the version's section here and in the notes
+          # step: the line `## <tag>`, trailing spaces ignored.
+          $lines = @(Get-Content CHANGELOG.md -Encoding utf8 | ForEach-Object { $_.TrimEnd() })
+          $start = [array]::IndexOf($lines, "## $tag")
+          if ($go -eq 'true' -and $start -lt 0) { throw "CHANGELOG.md has no '## $tag' section" }
           if ($go -eq 'true' -and $kind -eq 'stable') {
             # A release marked Latest tells players how to get it and what to expect.
-            $lines = Get-Content CHANGELOG.md -Encoding utf8
-            $start = [array]::IndexOf($lines, "## $tag")
             $end = $start + 1
             while ($end -lt $lines.Count -and $lines[$end] -notmatch '^## ') { $end++ }
             $section = @($lines[($start + 1)..($end - 1)])
@@ -125,7 +126,7 @@ jobs:
           $exeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $out 'bin\chocolate.exe')).Hash.ToLowerInvariant()
           if ((Get-Content -Raw "$zip.sha256") -notmatch $zipHash) { throw 'the .sha256 file does not hold the zip''s hash' }
           # The version's section of CHANGELOG.md is the release's notes.
-          $lines = Get-Content CHANGELOG.md -Encoding utf8
+          $lines = @(Get-Content CHANGELOG.md -Encoding utf8 | ForEach-Object { $_.TrimEnd() })
           $start = [array]::IndexOf($lines, "## $tag")
           if ($start -lt 0) { throw "no '## $tag' in CHANGELOG.md" }
           $end = $start + 1
@@ -170,7 +171,14 @@ jobs:
           $at = (gh api "repos/$env:GITHUB_REPOSITORY/commits/$tag" -q .sha).Trim()
           if ($at -ne $head) { throw "tag $tag is at $at, not $head" }
           if ('${{ steps.plan.outputs.kind }}' -eq 'stable') {
-            $latest = (gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" -q .tag_name).Trim()
+            # Read again for a while: the published release stands either way,
+            # and a version already released is not published a second time.
+            $latest = ''
+            foreach ($try in 1..5) {
+              $latest = (gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" -q .tag_name).Trim()
+              if ($latest -eq $tag) { break }
+              Start-Sleep -Seconds 3
+            }
             if ($latest -ne $tag) { throw "releases/latest is $latest, not $tag" }
           }
           Write-Host "Published https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$tag ($hash)"

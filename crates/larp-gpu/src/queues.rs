@@ -74,46 +74,164 @@ pub(crate) const GRAPHICS: usize = 0;
 /// The host queue of the title's compute queues.
 pub(crate) const COMPUTE: usize = 1;
 
-/// The type of host queue [`COMPUTE`]. A second direct queue takes the
-/// host lists as they are made (all direct) and every resource state the
-/// layer moves textures to. A compute queue (`D3D12_COMMAND_LIST_TYPE_COMPUTE`)
-/// would need the compute queues' host lists and their preludes made of
-/// that type, and no move to or from a state of the graphics stages
-/// (targets, depth, pixel-shader reads) on them. The waits between the
-/// queues are fence waits, which a compute queue takes as they are.
-/// `LARP_ASYNC_COMPUTE=1`: run the title's compute queues on a true D3D12
-/// `D3D12_COMMAND_LIST_TYPE_COMPUTE` queue (with compute-typed allocators/lists
-/// and sanitized compute barriers) so compute work can overlap graphics on GPU.
-/// Disabled when `LARP_ONE_QUEUE=1`.
+/// `LARP_ASYNC_COMPUTE=1` (off by default; experimental): host queue
+/// [`COMPUTE`] is a compute queue (`D3D12_COMMAND_LIST_TYPE_COMPUTE`), which
+/// the card may run beside the graphics queue, instead of a second direct
+/// queue. Every list that goes to it is then of that type, recorded on
+/// allocators of that type (`crate::allocators::COMPUTE`): the title's
+/// compute lists' host lists, their preludes, the lists behind them, the
+/// title's waits recorded anew and the compare of copies in the card's
+/// memory (`crate::host`). The layer's barriers on those lists are made
+/// legal on a compute list where an exact form exists (`crate::barriers`
+/// `compute_sync` and the others, `crate::host::compute_state`); what has
+/// none is counted and said once ([`illegal_on_compute`]). The waits
+/// between the queues are fence waits, which a compute queue takes as they
+/// are.
+///
+/// Refused (the compute host queue stays direct) with `LARP_ONE_QUEUE=1`,
+/// where no list runs on it, and with `LARP_GPU_TIMING=1`, whose
+/// submissions are waited for on the graphics queue whatever their kind
+/// (`crate::host::late`). Upstream: VODKA fb9c548 (skuza-oss). Plan: made
+/// the default if the owner's A/B on NVIDIA shows a gain with the D3D12
+/// Debug Layer and DRED clean, removed otherwise.
 pub(crate) fn async_compute() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !one()
-            && std::env::var("LARP_ASYNC_COMPUTE")
-                .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"));
-        if on {
-            tracing::info!("host queues: true async compute queue enabled (LARP_ASYNC_COMPUTE=1)");
+        let asked = larp_core::switch::on("LARP_ASYNC_COMPUTE");
+        let on = decide_async(asked, one(), crate::host::late());
+        if asked && !on {
+            tracing::warn!(
+                "host queues: LARP_ASYNC_COMPUTE=1 refused (LARP_ONE_QUEUE=1 or LARP_GPU_TIMING=1); the compute host \
+                 queue stays a direct queue"
+            );
+        } else if on {
+            tracing::info!("host queues: the compute host queue is a compute queue (LARP_ASYNC_COMPUTE=1)");
         }
         on
     })
 }
 
-/// The D3D12 command queue type for host queue [`COMPUTE`].
+/// Whether the compute host queue is a compute queue: `asked` for
+/// (`LARP_ASYNC_COMPUTE`), no `one_queue` (`LARP_ONE_QUEUE`), and the
+/// title's submissions sent ahead (`late`: without, they are run on the
+/// graphics queue).
+fn decide_async(asked: bool, one_queue: bool, late: bool) -> bool {
+    asked && !one_queue && late
+}
+
+/// The type of host queue [`COMPUTE`]: direct unless [`async_compute`].
 pub(crate) fn compute_type() -> D3D12_COMMAND_LIST_TYPE {
-    if async_compute() {
+    type_for(async_compute())
+}
+
+fn type_for(async_on: bool) -> D3D12_COMMAND_LIST_TYPE {
+    if async_on {
         D3D12_COMMAND_LIST_TYPE_COMPUTE
     } else {
         D3D12_COMMAND_LIST_TYPE_DIRECT
     }
 }
 
-/// The `crate::allocators` kind for a list submitted to `compute_queue`.
-pub(crate) fn allocator_kind(compute_queue: bool) -> usize {
-    if compute_queue && async_compute() {
+/// Whether the lists sent to host queue `queue` are compute lists: those
+/// of [`COMPUTE`] with [`async_compute`].
+pub(crate) fn compute_typed(queue: usize) -> bool {
+    typed_for(async_compute(), queue)
+}
+
+fn typed_for(async_on: bool, queue: usize) -> bool {
+    async_on && queue == COMPUTE
+}
+
+/// Whether the host list of a title list of kind `kind` (its
+/// `D3D12_COMMAND_LIST_TYPE`) is a compute list: the kind's submissions run
+/// on host queue [`COMPUTE`] ([`for_kind`]) and that is a compute queue.
+pub(crate) fn kind_compute_typed(kind: u32) -> bool {
+    compute_typed(for_kind(kind))
+}
+
+/// The `crate::allocators` kind of a host list that is a compute list or
+/// not ([`compute_typed`], `crate::host::HostList::compute_typed`).
+pub(crate) fn allocator_kind(compute_typed: bool) -> usize {
+    if compute_typed {
         crate::allocators::COMPUTE
     } else {
         crate::allocators::DIRECT
     }
+}
+
+#[cfg(test)]
+fn allocator_kind_for(async_on: bool, queue: usize) -> usize {
+    allocator_kind(typed_for(async_on, queue))
+}
+
+/// What the layer met on a compute list that no compute list may hold, or
+/// that is not known to be legal there ([`illegal_on_compute`]):
+/// - `ILLEGAL_LAYOUT`: a texture barrier from or to a layout of the
+///   graphics stages or the direct queue's (the texture is in it: no other
+///   layout names it truly). Recorded as it is.
+/// - `ILLEGAL_STATE`: a legacy transition of a texture of the layer's own
+///   from or to a state of the graphics stages (the loaded textures rest
+///   in the pixel and non-pixel shader read states). Recorded as it is:
+///   the transition must name the state the texture is in, and an enhanced
+///   barrier may not name a texture in a legacy state other than COMMON.
+/// - `ILLEGAL_PASS`: the pass that draws a depth plane's twin into the
+///   plane (a draw). Not recorded.
+/// - `ILLEGAL_READ`: a use, with no barrier of the list's, of a texture in
+///   a layout no compute queue may access (the direct queue's, the
+///   graphics stages'), as one made in DIRECT_QUEUE_GENERIC_READ for a
+///   read state with the depth read (`crate::barriers::state_layout`).
+///   Nothing is recorded for it: counted where the use is noted.
+/// - `ILLEGAL_FOREIGN`: an upscaler, sharpen or frame generation pass of a
+///   runtime of another's (NGX, FidelityFX, NIS) recorded into a compute
+///   list, whose own commands the layer does not see. Recorded.
+/// - `ILLEGAL_COPYBACK`: a copy of a texture read back whose layouts a
+///   compute list may not name: not recorded behind this submission, it
+///   is copied behind a later one (`crate::copyback::behind`).
+pub(crate) const ILLEGAL_LAYOUT: usize = 0;
+pub(crate) const ILLEGAL_STATE: usize = 1;
+pub(crate) const ILLEGAL_PASS: usize = 2;
+pub(crate) const ILLEGAL_READ: usize = 3;
+pub(crate) const ILLEGAL_FOREIGN: usize = 4;
+pub(crate) const ILLEGAL_COPYBACK: usize = 5;
+const ILLEGAL_KINDS: usize = 6;
+static ILLEGAL: [std::sync::atomic::AtomicU64; ILLEGAL_KINDS] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; ILLEGAL_KINDS];
+
+/// What is done with what [`illegal_on_compute`] counts, by `ILLEGAL_`
+/// place.
+fn illegal_outcome(what: usize) -> &'static str {
+    match what {
+        ILLEGAL_PASS => "not recorded",
+        ILLEGAL_READ => "nothing recorded for it",
+        ILLEGAL_FOREIGN => "recorded; not checked by the layer",
+        ILLEGAL_COPYBACK => "copied behind a later submission instead",
+        _ => "recorded as it is",
+    }
+}
+
+/// Counts what the layer met on a compute list that no compute list may
+/// hold or that is not known to be legal there (an `ILLEGAL_` place), said
+/// once a kind: with `LARP_ASYNC_COMPUTE`, a run of the D3D12 Debug Layer
+/// names the place.
+pub(crate) fn illegal_on_compute(what: usize, detail: std::fmt::Arguments) {
+    static SAID: [std::sync::Once; ILLEGAL_KINDS] =
+        [const { std::sync::Once::new() }; ILLEGAL_KINDS];
+    ILLEGAL[what].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    SAID[what].call_once(|| {
+        tracing::warn!(
+            "host queues: LARP_ASYNC_COMPUTE: {detail} on a compute list, which no compute list may hold or which is \
+             not known to be legal on one; {} (said once; counted)",
+            illegal_outcome(what)
+        );
+    });
+}
+
+/// The counts of [`illegal_on_compute`] so far, by `ILLEGAL_` place.
+#[cfg(any(test, feature = "diagnostics"))]
+pub(crate) fn illegal_counts() -> [u64; ILLEGAL_KINDS] {
+    ILLEGAL
+        .each_ref()
+        .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// The title's queue kind (`D3D12_COMMAND_LIST_TYPE`: 2 compute) as the
@@ -413,6 +531,16 @@ fn writes_line(frames: f64) {
 #[cfg(feature = "diagnostics")]
 pub(crate) fn line(frames: f64) {
     writes_line(frames);
+    if async_compute() {
+        let [layouts, states, passes, reads, foreign, copybacks] = illegal_counts();
+        tracing::debug!(
+            "  LARP_ASYNC_COMPUTE, so far, on compute lists: texture barriers of layouts no compute list may name \
+             {layouts} and moves of the layer's textures from or to graphics states {states} (recorded as they are), \
+             passes into depth planes {passes} (not recorded), uses of textures in layouts no compute queue may \
+             access {reads}, passes of NGX, FidelityFX or NIS {foreign} (recorded, unchecked), copies of textures \
+             read back put behind a later submission {copybacks}"
+        );
+    }
     use std::sync::atomic::Ordering::Relaxed;
     let c = COUNTS.each_ref().map(|q| q.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames));
     let u = UNORDERED.each_ref().map(|q| q.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames));
@@ -492,7 +620,61 @@ pub(crate) fn line(frames: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_one_queue;
+    use super::{
+        COMPUTE, GRAPHICS, allocator_kind_for, decide_async, parse_one_queue, type_for, typed_for,
+    };
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_COMMAND_LIST_TYPE_COMPUTE, D3D12_COMMAND_LIST_TYPE_DIRECT,
+    };
+
+    #[test]
+    fn async_compute_off_keeps_every_host_list_direct() {
+        assert_eq!(type_for(false), D3D12_COMMAND_LIST_TYPE_DIRECT);
+        for queue in [GRAPHICS, COMPUTE] {
+            assert!(!typed_for(false, queue));
+            assert_eq!(allocator_kind_for(false, queue), crate::allocators::DIRECT);
+        }
+    }
+
+    #[test]
+    fn async_compute_on_types_only_the_compute_queue_lists_as_compute() {
+        assert_eq!(type_for(true), D3D12_COMMAND_LIST_TYPE_COMPUTE);
+        assert!(!typed_for(true, GRAPHICS));
+        assert!(typed_for(true, COMPUTE));
+        assert_eq!(
+            allocator_kind_for(true, GRAPHICS),
+            crate::allocators::DIRECT
+        );
+        assert_eq!(
+            allocator_kind_for(true, COMPUTE),
+            crate::allocators::COMPUTE
+        );
+    }
+
+    #[test]
+    fn what_no_compute_list_may_hold_is_counted_by_kind() {
+        let before = super::illegal_counts();
+        super::illegal_on_compute(super::ILLEGAL_PASS, format_args!("a test pass"));
+        super::illegal_on_compute(super::ILLEGAL_LAYOUT, format_args!("a test layout"));
+        let after = super::illegal_counts();
+        // (Other tests may count too: at least these.)
+        assert!(after[super::ILLEGAL_PASS] > before[super::ILLEGAL_PASS]);
+        assert!(after[super::ILLEGAL_LAYOUT] > before[super::ILLEGAL_LAYOUT]);
+        // Every kind has its own count and says what is done with it.
+        for what in 0..super::ILLEGAL_KINDS {
+            let before = super::illegal_counts()[what];
+            super::illegal_on_compute(what, format_args!("a test of kind {what}"));
+            assert!(super::illegal_counts()[what] > before, "kind {what}");
+        }
+    }
+
+    #[test]
+    fn async_compute_is_refused_with_one_queue_or_waited_submissions() {
+        assert!(!decide_async(false, false, true));
+        assert!(decide_async(true, false, true));
+        assert!(!decide_async(true, true, true));
+        assert!(!decide_async(true, false, false));
+    }
 
     #[test]
     fn one_queue_flag_trims_environment_whitespace() {

@@ -27,6 +27,7 @@ use windows::core::{Interface, PCWSTR, w};
 use crate::askwhy::{Ask, Who};
 use crate::hostmem::Pool;
 use crate::pipeline::{WindowsIdentity, set_windows_identity};
+use crate::queues::allocator_kind;
 
 /// Resource states without the console's own bits (compression hints from
 /// bit 25 up), which the host rejects.
@@ -511,6 +512,21 @@ type SmallList = (
     Vec<std::sync::Arc<crate::shadow::Shadow>>,
 );
 static SMALL_LISTS: Mutex<Vec<SmallList>> = Mutex::new(Vec::new());
+/// As [`SMALL_LISTS`], the compute lists of the title's waits recorded
+/// anew on the compute host queue when it is a compute queue
+/// (`crate::queues::async_compute`): kept apart, so that no direct list
+/// goes to that queue nor a compute list to the graphics queue.
+static SMALL_COMPUTE_LISTS: Mutex<Vec<SmallList>> = Mutex::new(Vec::new());
+
+/// The pool of the small lists of type `compute` ([`SMALL_LISTS`],
+/// [`SMALL_COMPUTE_LISTS`]).
+fn small_pool(compute: bool) -> &'static Mutex<Vec<SmallList>> {
+    if compute {
+        &SMALL_COMPUTE_LISTS
+    } else {
+        &SMALL_LISTS
+    }
+}
 
 /// The copy queue's lists ([`Host::copy_send`]), each with the submission
 /// it went ahead of and the lease of the allocator it was recorded from:
@@ -520,10 +536,19 @@ type CopyList = (u64, Option<crate::allocators::Lease>, ID3D12GraphicsCommandLis
 static COPY_LISTS: Mutex<Vec<CopyList>> = Mutex::new(Vec::new());
 
 /// Keeps `small`, closed and sent ahead of submission `number`, with the
-/// copies it names ([`SMALL_LISTS`]).
-fn keep_small(number: u64, (lease, list): Small, held: Vec<std::sync::Arc<crate::shadow::Shadow>>) {
+/// copies it names ([`SMALL_LISTS`]); a compute list (`compute`) in its
+/// own pool.
+fn keep_small(
+    compute: bool,
+    number: u64,
+    (lease, list): Small,
+    held: Vec<std::sync::Arc<crate::shadow::Shadow>>,
+) {
     lease.closed();
-    SMALL_LISTS.lock().unwrap_or_else(|e| e.into_inner()).push((number, Some(lease), list, held));
+    small_pool(compute)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((number, Some(lease), list, held));
 }
 
 /// Keeps `copy`, closed and sent ahead of submission `number` on the copy
@@ -3306,7 +3331,7 @@ fn create() -> windows::core::Result<Host> {
             })?,
         };
         let compute: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-            Type: crate::queues::COMPUTE_TYPE,
+            Type: crate::queues::compute_type(),
             ..Default::default()
         })?;
         let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
@@ -3607,6 +3632,12 @@ pub(crate) struct HostList {
     /// internal layer lists (`present`, `rt`, `capture`, `passrec`), which
     /// record commands directly onto the host list without touching `deferred`.
     title: bool,
+    /// A compute list (`D3D12_COMMAND_LIST_TYPE_COMPUTE`), recorded on
+    /// compute allocators with its prelude and its list behind: that of a
+    /// title list whose submissions run on the compute host queue when it
+    /// is a compute queue (`crate::queues::async_compute`). Fixed when the
+    /// list is made.
+    compute: bool,
     /// True after the list has been opened for recording and not yet cleared
     /// by `clear()`, so `reset()` skips a redundant second `clear()` on lists
     /// already cleared in `release()`.
@@ -4633,6 +4664,9 @@ struct CardWork {
     /// After them, in the same submission: the compare of the declared
     /// ranges with their bytes from before. As `sync`.
     check: Vec<Prelude>,
+    /// As `check`, compute lists for the submissions sent to the compute
+    /// host queue when it is a compute queue (`crate::queues::async_compute`).
+    check_compute: Vec<Prelude>,
     /// After it ran: the pieces that differ come down.
     fetch: Prelude,
     root: ID3D12RootSignature,
@@ -5030,6 +5064,18 @@ struct CardRange {
 }
 
 /// What a submission does for copies in the card's memory.
+/// The pool of [`CardWork`] a list of a [`CardPlan`] goes back to.
+#[derive(Clone, Copy)]
+enum CardPool {
+    /// `CardWork::sync`.
+    Sync,
+    /// `CardWork::check`.
+    Check,
+    /// `CardWork::check_compute`: a compare recorded as a compute list
+    /// (`crate::queues::async_compute`).
+    CheckCompute,
+}
+
 struct CardPlan {
     ranges: Vec<CardRange>,
     /// The compare, run after the submission's lists.
@@ -5037,9 +5083,9 @@ struct CardPlan {
     /// The copies whose card side was brought up to date, alive until the
     /// submission has run.
     _synced: Vec<std::sync::Arc<crate::shadow::Shadow>>,
-    /// The lists of ours the plan recorded (whether the compare, the
-    /// list), given back by `Host::card_done`.
-    lists: Vec<(bool, Prelude)>,
+    /// The lists of ours the plan recorded (the pool each goes back to,
+    /// the list), given back by `Host::card_done`.
+    lists: Vec<(CardPool, Prelude)>,
     /// With [`late`], the number of this plan's send of changed ranges
     /// (`QUEUE_ORDER`); else 0.
     sent_as: u64,
@@ -8128,24 +8174,37 @@ impl Host {
     /// A new list, open for recording on one of this thread's allocators.
     #[track_caller]
     pub(crate) fn new_list(&self) -> windows::core::Result<HostList> {
-        self.counted_list(true)
+        self.counted_list(true, false)
+    }
+
+    /// [`Host::new_list`], a compute list for `compute`
+    /// ([`HostList::compute_typed`]: one sent to a compute queue).
+    #[track_caller]
+    pub(crate) fn new_list_for(&self, compute: bool) -> windows::core::Result<HostList> {
+        self.counted_list(true, compute)
     }
 
     /// A new list, closed and on no allocator, as one given back is
     /// ([`HostList::release`]): [`HostList::reset`] opens it.
     #[track_caller]
     pub(crate) fn new_closed_list(&self) -> windows::core::Result<HostList> {
-        self.counted_list(false)
+        self.counted_list(false, false)
+    }
+
+    /// [`Host::new_closed_list`], a compute list for `compute`.
+    #[track_caller]
+    pub(crate) fn new_closed_list_for(&self, compute: bool) -> windows::core::Result<HostList> {
+        self.counted_list(false, compute)
     }
 
     #[track_caller]
-    fn counted_list(&self, open: bool) -> windows::core::Result<HostList> {
+    fn counted_list(&self, open: bool, compute: bool) -> windows::core::Result<HostList> {
         crate::made::at("host list", 0);
         #[cfg(feature = "diagnostics")]
         let started = std::time::Instant::now();
         #[cfg(feature = "diagnostics")]
         let before = private_bytes();
-        let list = self.make_list(open);
+        let list = self.make_list(open, compute);
         LISTS[0].fetch_add(1, Ordering::Relaxed);
         // (May shrink while a list is made, on another thread's account:
         // added as it is, the sum is what counts.)
@@ -8165,15 +8224,21 @@ impl Host {
     /// of their own, they keep their allocators.
     #[track_caller]
     fn own_pair(&self) -> Option<Prelude> {
+        self.own_pair_of(false)
+    }
+
+    /// [`Host::own_pair`], of compute type for `compute` (the compare of a
+    /// submission sent to a compute queue, [`Host::card_before`]).
+    #[track_caller]
+    fn own_pair_of(&self, compute: bool) -> Option<Prelude> {
         crate::made::at("allocator and list", 0);
+        let kind = crate::allocators::list_type(allocator_kind(compute));
         // SAFETY: plain object creation.
         let made: windows::core::Result<Prelude> = unsafe {
             (|| {
-                let allocator: ID3D12CommandAllocator =
-                    self.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                let allocator: ID3D12CommandAllocator = self.device.CreateCommandAllocator(kind)?;
                 let list: ID3D12GraphicsCommandList =
-                    self.device
-                        .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
+                    self.device.CreateCommandList(0, kind, &allocator, None)?;
                 list.Close()?;
                 Ok((allocator, list))
             })()
@@ -8192,7 +8257,14 @@ impl Host {
     /// (preludes, lists behind, the sends ahead of a submission).
     #[track_caller]
     fn closed_list(&self, kind: usize) -> Option<ID3D12GraphicsCommandList> {
-        crate::made::at(if kind == crate::allocators::COPY { "copy list" } else { "list" }, 0);
+        crate::made::at(
+            match kind {
+                crate::allocators::COPY => "copy list",
+                crate::allocators::COMPUTE => "compute list",
+                _ => "list",
+            },
+            0,
+        );
         match crate::allocators::closed_list(kind, &self.device) {
             Ok(list) => Some(list),
             Err(e) => {
@@ -8203,22 +8275,24 @@ impl Host {
     }
 
     /// [`Host::closed_list`] for a host list's prelude or list behind,
-    /// counted as a prelude ([`LISTS`]).
+    /// counted as a prelude ([`LISTS`]): of the host list's type
+    /// (`compute`, [`HostList::compute_typed`]), as it runs on its queue.
     #[track_caller]
-    fn prelude_list(&self) -> Option<ID3D12GraphicsCommandList> {
+    fn prelude_list(&self, compute: bool) -> Option<ID3D12GraphicsCommandList> {
         LISTS[1].fetch_add(1, Ordering::Relaxed);
-        self.closed_list(crate::allocators::DIRECT)
+        self.closed_list(allocator_kind(compute))
     }
 
     /// A host list, open on one of this thread's allocators or closed on
-    /// none.
-    fn make_list(&self, open: bool) -> windows::core::Result<HostList> {
+    /// none; a compute list for `compute`.
+    fn make_list(&self, open: bool, compute: bool) -> windows::core::Result<HostList> {
         let _zone = larp_tracy::zone!("host list made");
+        let kind = allocator_kind(compute);
         let (lease, list) = if open {
-            let (lease, list) = crate::allocators::create(crate::allocators::DIRECT, &self.device)?;
+            let (lease, list) = crate::allocators::create(kind, &self.device)?;
             (Some(lease), list)
         } else {
-            (None, crate::allocators::closed_list(crate::allocators::DIRECT, &self.device)?)
+            (None, crate::allocators::closed_list(kind, &self.device)?)
         };
         {
             let prelude = OnceLock::new();
@@ -8237,6 +8311,7 @@ impl Host {
                 has_away: std::sync::atomic::AtomicBool::new(false),
                 has_barrier: std::sync::atomic::AtomicBool::new(false),
                 title: false,
+                compute,
                 dirty: std::sync::atomic::AtomicBool::new(lease.is_some()),
                 twins: Mutex::default(),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
@@ -8316,11 +8391,15 @@ impl Host {
     /// A list for the sends ahead of a submission ([`Host::small_send`]
     /// and the others), open on one of this thread's allocators: one whose
     /// submission has finished, or a new one. [`keep_small`] keeps it once
-    /// it is closed and sent.
-    fn small_list(&self) -> Option<Small> {
+    /// it is closed and sent. A compute list for `compute` (one that goes to
+    /// a compute queue), from its own pool.
+    fn small_list(&self, compute: bool) -> Option<Small> {
         let finished = FINISHED.load(Ordering::Acquire);
+        let kind = allocator_kind(compute);
         let kept = {
-            let mut pool = SMALL_LISTS.lock().unwrap_or_else(|e| e.into_inner());
+            let mut pool = small_pool(compute)
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             // Those whose submission has finished give their allocators back.
             for (_, lease, ..) in pool.iter_mut().filter(|(n, ..)| *n <= finished) {
                 *lease = None;
@@ -8329,9 +8408,9 @@ impl Host {
         };
         let list = match kept {
             Some(list) => list,
-            None => self.closed_list(crate::allocators::DIRECT)?,
+            None => self.closed_list(kind)?,
         };
-        match crate::submitzones::host(|| crate::allocators::open(crate::allocators::DIRECT, &list)) {
+        match crate::submitzones::host(|| crate::allocators::open(kind, &list)) {
             Ok(lease) => Some((lease, list)),
             Err(e) => {
                 tracing::warn!(error = %e, "submissions: a list sent ahead of one did not open");
@@ -8345,11 +8424,12 @@ impl Host {
     /// again with no reset since ([`Repeat`]): one of the small lists, kept
     /// until submission `number` has finished, so that no list is sent
     /// again while it may be on the card. `None` where no list could be
-    /// had, the wait not be recorded or the list not be closed.
-    fn sync_list(&self, number: u64) -> Option<ID3D12CommandList> {
-        let (lease, list) = self.small_list()?;
+    /// had, the wait not be recorded or the list not be closed. A compute
+    /// list for `compute` (the submission goes to a compute queue).
+    fn sync_list(&self, number: u64, compute: bool) -> Option<ID3D12CommandList> {
+        let (lease, list) = self.small_list(compute)?;
         crate::cardzones::layer(&list, false, "layer: title's waits for earlier work, recorded again");
-        let recorded = crate::barriers::sync_on(&list).is_ok();
+        let recorded = crate::barriers::sync_on(&list, compute).is_ok();
         // (A list not sent is not closed for the card's times: they are
         // not read.)
         if recorded {
@@ -8359,7 +8439,7 @@ impl Host {
         // recorded, as a list kept is.
         let closed = unsafe { list.Close() }.is_ok();
         let out = if recorded && closed { list.cast().ok() } else { None };
-        keep_small(number, (lease, list), Vec::new());
+        keep_small(compute, number, (lease, list), Vec::new());
         out
     }
 
@@ -8485,7 +8565,7 @@ impl Host {
                 .iter()
                 .any(|send| t.names(std::sync::Arc::as_ptr(&send.copy) as usize))
         });
-        let Some((lease, list)) = self.small_list() else {
+        let Some((lease, list)) = self.small_list(false) else {
             fail(format_args!("no host list to send readback objects' bytes up"));
         };
         crate::cardzones::layer(&list, true, "layer: readback objects' bytes up");
@@ -8526,7 +8606,7 @@ impl Host {
         if !retired_up.is_empty() {
             retire_release(retired_bytes, retired_up);
         }
-        keep_small(number, (lease, list), held);
+        keep_small(false, number, (lease, list), held);
     }
 
     fn small_send(&self, number: u64) {
@@ -8564,7 +8644,7 @@ impl Host {
             return;
         }
         self.graphics_send(crate::queues::SEND_READBACK, |t| owned.iter().any(|send| t.names(std::sync::Arc::as_ptr(&send.copy) as usize)));
-        let Some((lease, list)) = self.small_list() else {
+        let Some((lease, list)) = self.small_list(false) else {
             fail(format_args!("no host list to send readback objects' bytes up"));
         };
         crate::cardzones::layer(&list, true, "layer: readback objects' bytes up");
@@ -8600,7 +8680,7 @@ impl Host {
             }
             held.push(send.copy);
         }
-        keep_small(number, (lease, list), held);
+        keep_small(false, number, (lease, list), held);
     }
 
     /// A list of the copy queue's for [`Host::copy_send`], open on one of
@@ -8911,7 +8991,7 @@ impl Host {
             // in heaps: not tracked per flight.)
             self.graphics_send(crate::queues::SEND_EVENT_TEXTURES, |_| false);
             let read = crate::texevents::shader_read();
-            let Some((lease, list)) = self.small_list() else {
+            let Some((lease, list)) = self.small_list(false) else {
                 fail(format_args!("no host list for the texture events' uploads"));
             };
             crate::cardzones::layer(&list, true, "layer: texture uploads");
@@ -8978,7 +9058,7 @@ impl Host {
             for (h, _) in &textures {
                 h.set_sent(number);
             }
-            keep_small(number, (lease, list), Vec::new());
+            keep_small(false, number, (lease, list), Vec::new());
             self.card_sent(crate::queues::GRAPHICS);
         }
         // Until this submission has finished (it is counted started).
@@ -9036,7 +9116,7 @@ impl Host {
             }
         }
         self.graphics_send(crate::queues::SEND_MIP_HANDLES, |_| false);
-        let Some((lease, list)) = self.small_list() else {
+        let Some((lease, list)) = self.small_list(false) else {
             fail(format_args!("no host list for the mip handles' copies"));
         };
         crate::cardzones::layer(&list, true, "layer: mip handles' copies");
@@ -9133,7 +9213,7 @@ impl Host {
             // sent from here on (`crate::mips::level_image`).
             crate::mips::sent(*handle);
         }
-        keep_small(number, (lease, list), Vec::new());
+        keep_small(false, number, (lease, list), Vec::new());
         self.card_sent(crate::queues::GRAPHICS);
         // Until this submission has finished (it is counted started).
         retire_unique_upload_buffers(buffers);
@@ -9172,7 +9252,7 @@ impl Host {
             to_copy.extend(there);
             back.extend(from);
         }
-        let Some((lease, list)) = self.small_list() else {
+        let Some((lease, list)) = self.small_list(false) else {
             fail(format_args!("no host list for the texture events' uploads into texture objects"));
         };
         crate::cardzones::layer(&list, true, "layer: uploads into texture objects");
@@ -9210,7 +9290,7 @@ impl Host {
         if let Err(e) = sent {
             fail(format_args!("the texture events' uploads into texture objects could not be sent ({e})"));
         }
-        keep_small(number, (lease, list), Vec::new());
+        keep_small(false, number, (lease, list), Vec::new());
         self.card_sent(crate::queues::GRAPHICS);
         // Until this submission has finished (it is counted started).
         for u in uploads {
@@ -9317,6 +9397,7 @@ impl Host {
             Ok(CardWork {
                 sync: vec![list()?],
                 check: vec![list()?],
+                check_compute: Vec::new(),
                 fetch: list()?,
                 root,
                 pso,
@@ -9411,8 +9492,16 @@ impl Host {
     ///
     /// `flown`: the submission is sent ahead with [`late`]. Its compare
     /// then stores the hashes it makes (see [`flagged_pieces`] and
-    /// `crate::shadow`'s notes on the relay).
-    fn card_before(&self, _runs: &[&HostList], back: &[Declared], flown: bool) -> Option<CardPlan> {
+    /// `crate::shadow`'s notes on the relay). `compute`: the submission's
+    /// lists go to a compute queue, and the compare, which runs among
+    /// them, is a compute list.
+    fn card_before(
+        &self,
+        _runs: &[&HostList],
+        back: &[Declared],
+        flown: bool,
+        compute: bool,
+    ) -> Option<CardPlan> {
         let _zone = larp_tracy::zone!("card_before: copies in the card's memory up");
         use std::sync::Arc;
         // The ranges this submission's shaders may write, per copy in card memory.
@@ -9496,7 +9585,7 @@ impl Host {
         if !copies.is_empty() {
             self.behind_copies(crate::queues::GRAPHICS);
         }
-        let mut used: Vec<(bool, Prelude)> = Vec::new();
+        let mut used: Vec<(CardPool, Prelude)> = Vec::new();
         if !dirty.is_empty() {
             let Some(sync) = work.sync.pop().or_else(|| self.own_pair()) else {
                 fail(format_args!("no host list to bring host copies in the card's memory up to date"));
@@ -9581,7 +9670,7 @@ impl Host {
                 fail(format_args!("host copies in the card's memory could not be brought up to date ({e})"));
             }
             self.card_sent(crate::queues::GRAPHICS);
-            used.push((false, sync));
+            used.push((CardPool::Sync, sync));
         }
         // Behind the send-up, in a list of their own (every buffer starts
         // it in the common state and is in one state there: a copy's
@@ -9619,7 +9708,7 @@ impl Host {
                 fail(format_args!("copies between host copies on the card could not be sent ({e})"));
             }
             self.card_sent(crate::queues::GRAPHICS);
-            used.push((false, sync));
+            used.push((CardPool::Sync, sync));
         }
         // The copies' buffers live until the flight lands.
         let held: Vec<Arc<crate::shadow::Shadow>> = copies.into_iter().flat_map(|c| [c.src, c.dst]).collect();
@@ -9666,7 +9755,12 @@ impl Host {
         }
         work.taken = at;
         if plan.ranges.iter().any(|r| r.compared) {
-            let Some(check) = work.check.pop().or_else(|| self.own_pair()) else {
+            let kept = if compute {
+                work.check_compute.pop()
+            } else {
+                work.check.pop()
+            };
+            let Some(check) = kept.or_else(|| self.own_pair_of(compute)) else {
                 fail(format_args!("no host list for the compare of host copies in the card's memory"));
             };
             let (allocator, list) = &check;
@@ -9746,7 +9840,14 @@ impl Host {
                 Ok(list) => plan.check = Some(list),
                 Err(e) => fail(format_args!("the compare of host copies in the card's memory could not be recorded ({e})")),
             }
-            plan.lists.push((true, check));
+            plan.lists.push((
+                if compute {
+                    CardPool::CheckCompute
+                } else {
+                    CardPool::Check
+                },
+                check,
+            ));
         }
         work.out += 1;
         Some(plan)
@@ -9772,8 +9873,12 @@ impl Host {
         let Some(work) = work.as_mut() else {
             return;
         };
-        for (check, list) in plan.lists {
-            if check { work.check.push(list) } else { work.sync.push(list) }
+        for (pool, list) in plan.lists {
+            match pool {
+                CardPool::Sync => work.sync.push(list),
+                CardPool::Check => work.check.push(list),
+                CardPool::CheckCompute => work.check_compute.push(list),
+            }
         }
         work.out = work.out.saturating_sub(1);
         // With the relay other plans may be on the card, their results
@@ -11218,6 +11323,26 @@ impl Host {
         after: [u64; 2],
     ) -> Option<(std::sync::MutexGuard<'a, [u64; 2]>, Sent)> {
         let queue = if late { queue } else { crate::queues::GRAPHICS };
+        // The lists' type is the queue's (`crate::queues::async_compute`):
+        // a compute list runs on a compute queue only, a direct one on a
+        // direct queue only. A title list's host list is made of the type
+        // of the queue its kind's submissions run on, and with the switch
+        // on they are all sent ahead (`crate::queues::decide_async`). A
+        // list of the other type here would be a device removal: the
+        // process ends with the reason instead.
+        let compute = crate::queues::compute_typed(queue);
+        if let Some(other) = runs.iter().find(|r| r.compute_typed() != compute) {
+            fail(format_args!(
+                "a {} host list was to run on the {} host queue, a {} queue",
+                if other.compute_typed() {
+                    "compute"
+                } else {
+                    "direct"
+                },
+                crate::queues::name(queue),
+                if compute { "compute" } else { "direct" },
+            ));
+        }
         // Diagnostics, with the fed heap's check: the lists' host queue,
         // for its lines (`crate::heapfeed::Reads::check`).
         #[cfg(feature = "diagnostics")]
@@ -11444,7 +11569,7 @@ impl Host {
             let repeat = list.repeat();
             if repeat.again
                 && repeat.syncs
-                && let Some(sync) = self.sync_list(this_submission)
+                && let Some(sync) = self.sync_list(this_submission, compute)
             {
                 lists.push(Some(sync));
             }
@@ -11594,7 +11719,7 @@ impl Host {
         crate::sparse::send(self);
         crate::submitzones::to(crate::submitzones::Place::CardBefore);
         let back = declared_writes(runs);
-        let card = self.card_before(runs, &back, flown);
+        let card = self.card_before(runs, &back, flown, compute);
         if let Some(check) = card.as_ref().and_then(|c| c.check.clone()) {
             lists.push(Some(check));
         }
@@ -12342,7 +12467,8 @@ impl HostList {
     fn open_side(&self, side: usize, list: &ID3D12GraphicsCommandList) -> windows::core::Result<()> {
         let mut leases = self.leases.lock().unwrap_or_else(|e| e.into_inner());
         leases[side] = None;
-        let lease = crate::submitzones::host(|| crate::allocators::open(crate::allocators::DIRECT, list))?;
+        let kind = allocator_kind(self.compute);
+        let lease = crate::submitzones::host(|| crate::allocators::open(kind, list))?;
         leases[side] = Some(lease);
         if side == LEASE_LIST {
             self.dirty.store(true, Ordering::Relaxed);
@@ -12461,6 +12587,9 @@ impl HostList {
             n.write |= write;
             (before, new)
         };
+        if self.compute && before != class && copy.rest().is_none() {
+            self.access_on_compute(copy);
+        }
         // Diagnostics: what the title's barriers say of the texture where
         // the use stands. (Unordered access asked of a depth texture is
         // its twin's: the title has the texture in that layout all the
@@ -12481,6 +12610,40 @@ impl HostList {
             self.texture_writes.fetch_add(1, Ordering::Relaxed);
         }
         true
+    }
+
+    /// On a compute list, where its use of `copy` changes
+    /// ([`HostList::uses`]): a subresource in a layout no compute queue
+    /// may access where the list stands (one the texture was made in for a
+    /// read state with the depth read, `crate::barriers::state_layout`; a
+    /// layout of the direct queue's or the graphics stages' a graphics list
+    /// left it in) is counted and said once
+    /// (`crate::queues::ILLEGAL_READ`). Nothing a compute list may record
+    /// takes a texture out of such a layout. A barrier of the list's that
+    /// takes it into one is counted where it is recorded
+    /// (`crate::barriers`).
+    fn access_on_compute(&self, copy: &std::sync::Arc<crate::resource::HostTexture>) {
+        if copy
+            .layouts()
+            .iter()
+            .all(|&(_, layout)| crate::barriers::layout_on_compute(layout))
+        {
+            return;
+        }
+        let [mips, slices, planes] = copy.shape();
+        let count = mips.saturating_mul(slices).saturating_mul(planes);
+        let illegal = (0..count).find_map(|subresource| {
+            self.layout_of_now(copy, subresource)
+                .filter(|&layout| !crate::barriers::layout_on_compute(layout))
+        });
+        if let Some(layout) = illegal {
+            crate::queues::illegal_on_compute(
+                crate::queues::ILLEGAL_READ,
+                format_args!(
+                    "a use of a texture in layout {layout}, which no compute queue may access,"
+                ),
+            );
+        }
     }
 
     /// How often a texture the list names went from another use to one
@@ -12584,6 +12747,7 @@ impl HostList {
             }
             from
         };
+        self.own_state_on_compute(from, to);
         let barrier = transition(&copy.texture, D3D12_RESOURCE_STATES(from as i32), D3D12_RESOURCE_STATES(to as i32));
         // SAFETY: an open list and a live texture.
         unsafe { self.list.ResourceBarrier(&[barrier]) };
@@ -12600,12 +12764,30 @@ impl HostList {
             .iter()
             .filter_map(|(copy, state)| {
                 let rest = copy.rest()?;
+                self.own_state_on_compute(*state, rest);
                 Some(transition(&copy.texture, D3D12_RESOURCE_STATES(*state as i32), D3D12_RESOURCE_STATES(rest as i32)))
             })
             .collect();
         if !barriers.is_empty() {
             // SAFETY: an open list and live textures (`away`).
             unsafe { self.list.ResourceBarrier(&barriers) };
+        }
+    }
+
+    /// On a compute list: a move of a texture of the layer's own from legacy
+    /// state `from` to `to` that no compute list may record is counted and
+    /// said once (`crate::queues::illegal_on_compute`), and recorded as it
+    /// is. No legal form exists: a legacy transition must name the state
+    /// the texture is in (a loaded texture rests in the pixel and non-pixel
+    /// shader reads together, `crate::texevents`), and an enhanced barrier
+    /// may not name a texture whose legacy state is other than COMMON.
+    /// Not safe yet with `LARP_ASYNC_COMPUTE` (`docs/environment-variables.md`).
+    fn own_state_on_compute(&self, from: u32, to: u32) {
+        if self.compute && !(state_on_compute(from) && state_on_compute(to)) {
+            crate::queues::illegal_on_compute(
+                crate::queues::ILLEGAL_STATE,
+                format_args!("a layer texture's move from state {from:#x} to {to:#x}"),
+            );
         }
     }
 
@@ -12693,6 +12875,18 @@ impl HostList {
         #[cfg(feature = "diagnostics")]
         crate::barriers::stats::add(crate::barriers::stats::TWINS_OUT, 1);
         let Some(plane) = &twin.plane else { return };
+        // A compute list draws nothing, nor names the depth write layout:
+        // the pass is not recorded there, and the depth plane keeps what
+        // it held before the compute work (the copy above, of the twin
+        // into the texture, is; as the layer's other copies of depth
+        // textures on the title's lists are).
+        if self.compute {
+            crate::queues::illegal_on_compute(
+                crate::queues::ILLEGAL_PASS,
+                format_args!("the pass that draws a depth plane's twin into the plane"),
+            );
+            return;
+        }
         crate::query::outside(self, || {
             let [write, back] = crate::barriers::depth_written(depth);
             crate::barriers::record_textures(&self.list, &[write]);
@@ -12722,7 +12916,11 @@ impl HostList {
         if fills.is_empty() {
             return None;
         }
-        let Some(list) = self.prelude.get_or_init(|| host().and_then(|h| h.prelude_list())).as_ref() else {
+        let Some(list) = self
+            .prelude
+            .get_or_init(|| host().and_then(|h| h.prelude_list(self.compute)))
+            .as_ref()
+        else {
             fail(format_args!("no host list for a prelude"));
         };
         // SAFETY: the prelude's last submission has finished (the list's
@@ -12747,9 +12945,13 @@ impl HostList {
                         chunks.push(chunk);
                     }
                 }
+                // (On a compute list, the reads a compute list may name:
+                // the chunk is the list's for this submission, and decays
+                // to the common state behind it.)
+                let read_state = compute_state(self.compute, D3D12_RESOURCE_STATE_GENERIC_READ);
                 let read: Vec<D3D12_RESOURCE_BARRIER> = chunks
                     .iter()
-                    .map(|c| transition(c, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_GENERIC_READ))
+                    .map(|c| transition(c, D3D12_RESOURCE_STATE_COPY_DEST, read_state))
                     .collect();
                 list.ResourceBarrier(&read);
                 crate::cardzones::layer_close(list);
@@ -12933,6 +13135,13 @@ impl HostList {
         self.title
     }
 
+    /// Whether this is a compute list ([`HostList::compute`]): one that
+    /// runs on the compute host queue when that is a compute queue
+    /// (`crate::queues::async_compute`).
+    pub(crate) fn compute_typed(&self) -> bool {
+        self.compute
+    }
+
     /// Notes that a buffer or global barrier was recorded on this list.
     pub(crate) fn noted_barrier(&self) {
         self.has_barrier.store(true, Ordering::Relaxed);
@@ -13051,9 +13260,15 @@ impl HostList {
         *used += room;
         // Read as a constant buffer (a root view) and through a raw view (a
         // table's constants): every read state a shader's buffer takes.
-        let constants = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
-            | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
-            | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        // (On a compute list, those a compute list may name: the buffer is
+        // the list's own, and decays to the common state behind its
+        // submission.)
+        let constants = compute_state(
+            self.compute,
+            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+                | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        );
         // SAFETY: an open list; both buffers are live and the ranges inside
         // them (checked above).
         unsafe {
@@ -13227,7 +13442,10 @@ impl HostList {
     /// As for the prelude, the list is not executing: a host list is
     /// submitted again only once its last submission has run.
     pub(crate) fn record_behind(&self, record: impl FnOnce(&ID3D12GraphicsCommandList)) -> Option<ID3D12CommandList> {
-        let list = self.behind.get_or_init(|| host().and_then(|h| h.prelude_list())).as_ref()?;
+        let list = self
+            .behind
+            .get_or_init(|| host().and_then(|h| h.prelude_list(self.compute)))
+            .as_ref()?;
         // SAFETY: as above; the caller records commands on live objects.
         let recorded = unsafe {
             self.open_side(LEASE_BEHIND, list).and_then(|()| {
@@ -19001,6 +19219,83 @@ fn in_flight(history: &[D3D12_AUTO_BREADCRUMB_OP], markers: &[(u32, String)], do
     text
 }
 
+/// The legacy states a compute list may name in a transition: the
+/// vertex and constant buffers, unordered access, non-pixel shader
+/// resources, indirect arguments (predication), copies, the acceleration
+/// structures' (and COMMON, 0). Not the graphics stages' (index buffer,
+/// targets, depth, pixel shader resources, stream output, resolves,
+/// shading rate).
+const STATES_ON_COMPUTE: u32 = 0x1 | 0x8 | 0x40 | 0x200 | 0x400 | 0x800 | 0x40_0000;
+
+/// Whether a compute list may name legacy state `state` in a transition.
+pub(crate) fn state_on_compute(state: u32) -> bool {
+    state & !STATES_ON_COMPUTE == 0
+}
+
+/// The read state `state` of a buffer of the list's own (one whose state
+/// decays to the common state behind the submission, so that the list
+/// alone names it) as a list of type `compute` may name it: on a compute
+/// list, pixel shader reads become non-pixel ones and the index buffer's
+/// (and the other graphics stages') go, as no compute list makes them.
+pub(crate) fn compute_state(compute: bool, state: D3D12_RESOURCE_STATES) -> D3D12_RESOURCE_STATES {
+    if !compute {
+        return state;
+    }
+    let bits = state.0 as u32;
+    let pixel = bits & D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0 as u32 != 0;
+    let kept = bits & STATES_ON_COMPUTE
+        | if pixel {
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32
+        } else {
+            0
+        };
+    D3D12_RESOURCE_STATES(kept as i32)
+}
+
+#[cfg(test)]
+mod async_compute_state_tests {
+    use super::{compute_state, state_on_compute};
+    use windows::Win32::Graphics::Direct3D12::*;
+
+    /// `LARP_ASYNC_COMPUTE`: the layer's own buffers' read state on a
+    /// compute list names no graphics state; the moves of its own textures
+    /// that no compute list may record are told apart (counted,
+    /// `HostList::own_state_on_compute`): those from or to the loaded
+    /// textures' resting states, not those of a twin's (unordered access).
+    #[test]
+    fn compute_lists_name_only_compute_states() {
+        let constants = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+            | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+            | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        let on_compute = compute_state(true, constants);
+        assert!(state_on_compute(on_compute.0 as u32));
+        assert_eq!(
+            on_compute,
+            D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
+                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+        );
+        assert_eq!(compute_state(false, constants), constants);
+        let generic = compute_state(true, D3D12_RESOURCE_STATE_GENERIC_READ);
+        assert!(state_on_compute(generic.0 as u32));
+        assert_eq!(
+            generic.0 & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0,
+            0x40
+        );
+        // Loaded textures rest in 0xC0 or 0x8C0: no move from them is legal.
+        for rest in [0xc0, 0x8c0] {
+            assert!(!state_on_compute(rest), "rest {rest:#x}");
+        }
+        // A twin rests in unordered access; its copies' states are legal.
+        for state in [0x8, 0x400, 0x800, 0x40, 0] {
+            assert!(state_on_compute(state), "state {state:#x}");
+        }
+        // The graphics stages' states are not.
+        for state in [0x2, 0x4, 0x10, 0x20, 0x80, 0x1000, 0x2000] {
+            assert!(!state_on_compute(state), "state {state:#x}");
+        }
+    }
+}
+
 pub(crate) fn transition(
     resource: &ID3D12Resource,
     before: D3D12_RESOURCE_STATES,
@@ -20152,6 +20447,7 @@ pub(crate) mod pix_test_support {
             has_away: std::sync::atomic::AtomicBool::new(false),
             has_barrier: std::sync::atomic::AtomicBool::new(false),
             title: false,
+            compute: false,
             dirty: std::sync::atomic::AtomicBool::new(false),
             twins: Mutex::default(),
             pass_state: std::sync::atomic::AtomicBool::new(false),

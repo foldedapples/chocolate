@@ -3188,6 +3188,12 @@ impl State {
         self.host_heaps = [0; 2];
         self.input_vertex = None;
         self.input_index = None;
+        // A compute list (`crate::queues::async_compute`) holds no target,
+        // topology, viewport or other state of the graphics stages: none
+        // is set on one.
+        if list.compute_typed() {
+            return;
+        }
         if self.targets_set {
             self.targets_viewed(list);
         } else {

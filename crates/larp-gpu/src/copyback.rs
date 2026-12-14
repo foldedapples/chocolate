@@ -232,7 +232,28 @@ pub(crate) fn behind(
 ) -> Option<ID3D12CommandList> {
     let last = runs.last()?;
     // The textures read through a buffer that the runs' lists wrote.
-    let kept = buffers::written(runs);
+    let mut kept = buffers::written(runs);
+    // Behind a compute list (`crate::queues::async_compute`): a texture
+    // with a subresource in a layout no compute list may name (a target's,
+    // a depth texture's, the direct queue's) is neither taken from it nor
+    // copied there; it is copied behind a later submission
+    // (`buffers::not_recorded`), one of the graphics queue's or one where
+    // the layouts allow it.
+    if last.compute_typed() {
+        let (here, later): (Vec<_>, Vec<_>) = kept
+            .into_iter()
+            .partition(|(_, copy)| copy_on_compute(&copy.layouts()));
+        kept = here;
+        if !later.is_empty() {
+            crate::queues::illegal_on_compute(
+                crate::queues::ILLEGAL_COPYBACK,
+                format_args!(
+                    "a copy of a texture read back, in a layout no compute list may name,"
+                ),
+            );
+            buffers::not_recorded(&later);
+        }
+    }
     // The readback objects the runs' lists wrote, and the check's compares.
     let buffer_copies = readbacks::copies(host, runs, number);
     if kept.is_empty() && buffer_copies.is_empty() {
@@ -274,6 +295,16 @@ pub(crate) fn behind(
         last.defer_texture_backs(kept.into_iter().map(|(k, _)| Back(k, frame)).collect());
     }
     Some(list)
+}
+
+/// Whether a texture with subresource layouts `layouts`
+/// (`crate::resource::HostTexture::layouts`) may be taken to the copy
+/// source layout and back, and copied from, on a compute list: every
+/// layout is one a compute list may name.
+fn copy_on_compute(layouts: &[([u32; 6], u32)]) -> bool {
+    layouts
+        .iter()
+        .all(|&(_, layout)| crate::barriers::layout_on_compute(layout))
 }
 
 /// The copies into textures' readback buffers of a submission that has
@@ -386,6 +417,38 @@ pub(crate) fn report(frames: f64) {
     );
 }
 
+
+#[cfg(test)]
+mod copy_on_compute_tests {
+    use super::copy_on_compute;
+    use crate::barriers::{
+        LAYOUT_COMMON, LAYOUT_COPY_SOURCE, LAYOUT_UNDEFINED, LAYOUT_UNORDERED_ACCESS, WHOLE,
+    };
+
+    /// `LARP_ASYNC_COMPUTE`: a texture read back that has any subresource
+    /// in a target's, a depth texture's or the direct queue's layout is
+    /// not copied behind a compute list (its bracket would name that
+    /// layout there); one in layouts a compute list may name is.
+    #[test]
+    fn a_texture_in_a_graphics_or_direct_queue_layout_is_not_copied_on_a_compute_list() {
+        let sub = |mip: u32| [mip, 1, 0, 1, 0, 1];
+        assert!(copy_on_compute(&[(WHOLE, LAYOUT_COMMON)]));
+        assert!(copy_on_compute(&[
+            (sub(0), LAYOUT_UNORDERED_ACCESS),
+            (sub(1), LAYOUT_COPY_SOURCE),
+            (sub(2), LAYOUT_UNDEFINED),
+        ]));
+        // RENDER_TARGET 2, DEPTH_STENCIL_WRITE 4, DIRECT_QUEUE_GENERIC_READ
+        // 19, DIRECT_QUEUE_UNORDERED_ACCESS 20.
+        for layout in [2, 4, 19, 20] {
+            assert!(!copy_on_compute(&[(WHOLE, layout)]), "layout {layout}");
+            assert!(
+                !copy_on_compute(&[(sub(0), LAYOUT_COMMON), (sub(1), layout)]),
+                "layout {layout}"
+            );
+        }
+    }
+}
 
 #[cfg(test)]
 mod source_dedup_tests {

@@ -420,6 +420,8 @@ fn assemble_block(
         return;
     }
     debug_assert!(group.is_sorted_by_key(|w| w.at));
+    // `Feed::queue` buffers only writes of at most `SMALL_MAX` bytes: a longer
+    // one starting further left than `floor` would be missed below.
     debug_assert!(group.iter().all(|w| w.len as usize <= SMALL_MAX));
     // Only the writes that can reach this window: none starting at or past its
     // end, none ending before its start.
@@ -473,7 +475,8 @@ fn assemble_block(
         read_gap(cursor, &mut out[(cursor - span_start) as usize..]);
     }
     // Address order back for the next window, even where the only bytes left
-    // for it come from a write straddling this window's end.
+    // for it come from a write straddling this window's end. (`more` implies a
+    // write crossing `span_end` as the chain is built; it is kept as a guard.)
     if !ordered && (more || cursor > span_end) {
         group.sort_unstable_by_key(|w| w.at);
     }
@@ -841,6 +844,8 @@ impl Feed {
     fn queue(&mut self, start: usize, from: usize, to: usize, made: &mut Option<Made>) -> Result<(), Want> {
         let byte_len = to - from;
         debug_assert!(byte_len > 0);
+        // Only writes of at most `SMALL_MAX` bytes are buffered: `assemble_block`
+        // finds a window's writes by that bound.
         if coalesce_on() && byte_len <= SMALL_MAX {
             if pending_over_cap(self.pending_small.len(), self.scratch.len(), byte_len) {
                 self.flush_pending(made)?;
@@ -2720,78 +2725,51 @@ mod coalesce_tests {
     /// benchmark below: every window scans and sorts the whole shared group.
     fn old_assemble_block(
         span_start: u64,
-
         span_end: u64,
-
         group: &mut [SmallWrite],
-
         scratch: &[u8],
-
         out: &mut Vec<u8>,
-
         mut read_gap: impl FnMut(u64, &mut [u8]),
     ) {
         let block_len = (span_end - span_start) as usize;
-
         out.resize(block_len, 0);
-
         if group.len() > 1 && !group.is_sorted_by_key(|w| w.at) {
             group.sort_unstable_by_key(|w| w.at);
         }
-
         let mut cursor = span_start;
-
         for w in group.iter() {
             let a = w.at.max(span_start);
-
             let b = (w.at + u64::from(w.len)).min(span_end);
-
             if a >= b {
                 continue;
             }
-
             if a > cursor {
                 let gap_len = (a - cursor) as usize;
-
                 let dst_off = (cursor - span_start) as usize;
-
                 read_gap(cursor, &mut out[dst_off..dst_off + gap_len]);
             }
-
             if b > cursor {
                 cursor = b;
             }
         }
-
         if cursor < span_end {
             let gap_len = (span_end - cursor) as usize;
-
             let dst_off = (cursor - span_start) as usize;
-
             read_gap(cursor, &mut out[dst_off..dst_off + gap_len]);
         }
-
         if group.len() > 1 {
             group.sort_unstable_by_key(|w| w.scratch_off);
         }
-
         for w in group.iter() {
             let a = w.at.max(span_start);
-
             let b = (w.at + u64::from(w.len)).min(span_end);
-
             if a >= b {
                 continue;
             }
-
             let dst_off = (a - span_start) as usize;
-
             let trim = (a - w.at) as usize;
-
             let len = (b - a) as usize;
-
             let src_off = w.scratch_off as usize + trim;
-
             out[dst_off..dst_off + len].copy_from_slice(&scratch[src_off..src_off + len]);
         }
     }

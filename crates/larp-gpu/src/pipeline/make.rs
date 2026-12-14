@@ -2425,7 +2425,9 @@ const KEEP_WHEN_SHORT: usize = 2;
 /// (`LARP_COMPILE_HEADROOM_MB`, 2048 unset, `0` off) of physical memory
 /// free, or of commit left. Each driver compile takes 400 to 600 MB, and a
 /// PC that runs out of commit ends the title (an idea from VODKA). Asked
-/// at most every 250 ms; the others read the last answer.
+/// at most every 250 ms; the others read the last answer. Once short, the
+/// waiting workers resume only when both are back to the floor plus
+/// [`RESUME_MARGIN_BYTES`] ([`still_short`]).
 fn memory_short() -> bool {
     static FLOOR: OnceLock<u64> = OnceLock::new();
     static ASKED_MS: AtomicU64 = AtomicU64::new(0);
@@ -2447,9 +2449,12 @@ fn memory_short() -> bool {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..unsafe { std::mem::zeroed() }
     };
+    // Only the caller that won the exchange above samples, 250 ms after the
+    // last one, so the answer it starts from is the last one written.
+    let was = SHORT.load(Ordering::Relaxed);
     // SAFETY: `dwLength` is initialized to the struct's exact size.
     let short = unsafe { GlobalMemoryStatusEx(&mut mem) } != 0
-        && short_of(mem.ullAvailPhys, mem.ullAvailPageFile, floor);
+        && still_short(was, mem.ullAvailPhys, mem.ullAvailPageFile, floor);
     if SHORT.swap(short, Ordering::Relaxed) != short && !SAID.swap(true, Ordering::Relaxed) {
         tracing::warn!(
             free_mb = mem.ullAvailPhys >> 20,
@@ -2462,6 +2467,27 @@ fn memory_short() -> bool {
 
 fn short_of(free: u64, commit_left: u64, floor: u64) -> bool {
     free < floor || commit_left < floor
+}
+
+/// How far above the floor free memory and commit left must both be before
+/// the waiting workers resume: 512 MiB, VODKA v0.7.1's
+/// `PRELOAD_RECOVERY_MARGIN`. Each waiting worker starts a driver compile of
+/// 400 to 600 MB as it resumes, so resuming them all at the floor itself put
+/// the PC back under it at their first compiles and switched the wait on and
+/// off every sample.
+const RESUME_MARGIN_BYTES: u64 = 512 << 20;
+
+/// Whether the PC is short of memory after a reading of `free` and
+/// `commit_left`, given whether it was (`was`): short under the floor
+/// ([`short_of`]), and, once short, until both are back to the floor plus
+/// [`RESUME_MARGIN_BYTES`].
+fn still_short(was: bool, free: u64, commit_left: u64, floor: u64) -> bool {
+    let needed = if was {
+        floor.saturating_add(RESUME_MARGIN_BYTES)
+    } else {
+        floor
+    };
+    short_of(free, commit_left, needed)
 }
 
 fn parse_headroom_mb(value: Option<&str>) -> u64 {
@@ -3006,6 +3032,30 @@ mod tests {
         assert_eq!(parse_headroom_mb(Some("off")), 0);
         assert_eq!(parse_headroom_mb(Some("4096")), 4096);
         assert_eq!(parse_headroom_mb(Some("lots")), 2048);
+    }
+
+    #[test]
+    fn waiting_compiles_resume_only_past_the_floor_plus_the_margin() {
+        let gib = 1u64 << 30;
+        let floor = 2 * gib;
+        let resume = floor + RESUME_MARGIN_BYTES;
+        assert_eq!(RESUME_MARGIN_BYTES, 512 << 20);
+        // Not short: the floor alone decides, as before.
+        assert!(!still_short(false, floor, floor, floor));
+        assert!(still_short(false, floor - 1, 20 * gib, floor));
+        assert!(still_short(false, 20 * gib, floor - 1, floor));
+        // Short: back at the floor is not enough, for either reading.
+        assert!(still_short(true, floor, 20 * gib, floor));
+        assert!(still_short(true, 20 * gib, resume - 1, floor));
+        assert!(still_short(true, resume - 1, resume, floor));
+        // Both at the floor plus the margin: the workers resume.
+        assert!(!still_short(true, resume, resume, floor));
+        // A reading between the floor and the margin keeps the last answer.
+        let between = floor + RESUME_MARGIN_BYTES / 2;
+        assert!(!still_short(false, between, between, floor));
+        assert!(still_short(true, between, between, floor));
+        // A floor near the top does not wrap the resume point.
+        assert!(still_short(true, u64::MAX - 1, u64::MAX - 1, u64::MAX - 1));
     }
 
     #[test]

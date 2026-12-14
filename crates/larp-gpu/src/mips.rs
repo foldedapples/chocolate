@@ -47,6 +47,11 @@
 //! it), its texture becomes the handle's (the registry's entry at the
 //! handle, `crate::texevents::handle_shows`), and the slots showing the
 //! handle are made again at the next drain, after its copies.
+//! An incomplete change never displaces a complete texture: one whose
+//! host texture had no memory, or that lacks a piece of a level or slice,
+//! leaves the handle showing the complete one it had ([`replaces_shown`]).
+//! A later whole read of the texture can bring the levels it then lacks
+//! ([`read_levels`]). Adapted from VODKA v0.7.1.
 //!
 //! A texture per change, where the console mapped pages into one range: a
 //! host texture whose levels come and go in place would be a reserved
@@ -1044,13 +1049,26 @@ pub fn landed(into: Destination, ok: bool) {
         let id = b.change?;
         let cpu = r.range.cpu_read;
         let origin = (r.range.kind, r.range.shifted);
-        let c = r.changes.iter_mut().find(|c| c.id == id)?;
+        let pos = r.changes.iter().position(|c| c.id == id)?;
+        let c = &r.changes[pos];
         if let (Some(shape), Some(hosted), false) = (c.shape.clone(), c.hosted.clone(), b.failed) {
             let image = (r.range.shifted && c.first > 0).then(|| (shifted_layout(&r.key, c.first), c.first));
-            return Some((b, Work::Change { id, shape, hosted, new: c.new, cpu, image, origin }));
+            let new = read_levels(r, c, &shape, b.offset, b.memory.len);
+            return Some((
+                b,
+                Work::Change {
+                    id,
+                    shape,
+                    hosted,
+                    new,
+                    cpu,
+                    image,
+                    origin,
+                },
+            ));
         }
         // (Nothing to detile: the change goes on without it.)
-        c.open -= 1;
+        r.changes[pos].open -= 1;
         advance(&mut m.store, handle, r);
         None
     });
@@ -1120,7 +1138,7 @@ pub fn landed(into: Destination, ok: bool) {
             r.cpu_image = cpu_image_of(r, &shape);
         }
         let Some(c) = r.changes.iter_mut().find(|c| c.id == id) else { return };
-        c.done.extend(d.done);
+        record_pieces(c, new, shape.layout().slices, d.done);
         c.hashes.extend(d.hashes.into_iter().map(|(piece, hash)| (piece, (hash, origin.0, origin.1))));
         c.open -= 1;
         advance(&mut m.store, handle, r);
@@ -1413,6 +1431,80 @@ fn cpu_image_of(r: &mut Record, shape: &Shape) -> Option<CpuImage> {
 
 /// Completes `r`'s changes that are complete, oldest first: each only once
 /// the one before it is.
+/// The levels a read of `c` (a buffer of `len` bytes at `offset`) detiles:
+/// the levels it brings, or every level from its first on when the read
+/// holds the whole texture and the handle may lack levels it keeps. A
+/// change left out ([`replaces_shown`]) leaves the texture shown coarser
+/// than the title's level set; the copy of its kept levels then lacks some.
+/// Only a whole, unshifted 2D read of an in-place handle is widened (a
+/// volume's or a shifted read's levels lie elsewhere). A change queued
+/// behind another is widened too: the one before it may still be left out.
+/// Adapted from VODKA v0.7.1 (skuza-oss).
+fn read_levels(r: &Record, c: &Change, shape: &Shape, offset: u64, len: usize) -> (u32, u32) {
+    let layout = shape.layout();
+    let whole_2d_read = offset == 0
+        && len as u64 >= layout.size
+        && r.range.kind == Kind::InPlace
+        && !r.range.shifted
+        && layout.desc.dimension == larp_formats::texture::Dimension::Tex2d;
+    let shown = r.shown.as_ref().map(|(base, ..)| *base);
+    let behind = r.changes.front().is_some_and(|front| front.id != c.id);
+    widened_levels(
+        c.new,
+        c.first,
+        layout.desc.mips,
+        whole_2d_read && !c.found,
+        shown,
+        behind,
+    )
+}
+
+/// [`read_levels`]' decision: `new` the levels a change from `first` brings,
+/// `mips` the texture's, `whole_read` whether its read may supply them all,
+/// `shown` the first level of the texture shown, `behind` whether another
+/// change completes first.
+fn widened_levels(
+    new: (u32, u32),
+    first: u32,
+    mips: u32,
+    whole_read: bool,
+    shown: Option<u32>,
+    behind: bool,
+) -> (u32, u32) {
+    let growth = new.0 < new.1 && new.1 < mips;
+    if whole_read && growth && (shown.is_none_or(|base| base > new.1) || behind) {
+        (first, mips)
+    } else {
+        new
+    }
+}
+
+/// The pieces `pieces` of a read of `c` have been detiled, of the levels
+/// `new` ([`read_levels`]): `c` brings those levels once every piece of
+/// them is there, never fewer than it asked for.
+fn record_pieces(c: &mut Change, new: (u32, u32), slices: u32, pieces: Vec<(u32, u32)>) {
+    c.done.extend(pieces);
+    if new.1 > c.new.1
+        && (new.0..new.1).all(|level| (0..slices).all(|slice| c.done.contains(&(level, slice))))
+    {
+        c.new = new;
+    }
+}
+
+/// Whether a change completing with its host texture `unmade` (the host had
+/// no memory for it), holding every piece of its levels (`whole`), from
+/// level `first` of `mips`, takes the place of the texture the handle
+/// shows, which holds every piece of its own levels (`shown_whole`). A
+/// texture lacking a slice or a level shows what was in its memory before
+/// (`crate::texheap`); one with no memory shows nothing. The complete
+/// texture shown stays instead. With none complete, the first change shows
+/// what it has, as before. Adapted from VODKA v0.7.1 (skuza-oss): "Keep
+/// the previous complete texture visible if an in-place detail change runs
+/// out of GPU memory or fails to load every requested array slice".
+fn replaces_shown(unmade: bool, whole: bool, first: u32, mips: u32, shown_whole: bool) -> bool {
+    !unmade && !(shown_whole && (!whole || first >= mips))
+}
+
 fn advance(store: &mut Store, handle: u64, r: &mut Record) {
     while r.changes.front().is_some_and(|c| c.issued && c.open == 0) {
         let Some(c) = r.changes.pop_front() else { break };
@@ -1429,6 +1521,15 @@ fn advance(store: &mut Store, handle: u64, r: &mut Record) {
 /// no copy (module comment, "Kept textures": the order).
 fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
     let (Some(shape), Some(hosted)) = (c.shape, c.hosted) else { return };
+    if hosted.unmade() {
+        // (No memory for it: the texture shown stays, [`replaces_shown`].)
+        if c.found
+            && let Some(name) = c.name
+        {
+            store.release(name, &hosted);
+        }
+        return;
+    }
     if c.found {
         let Some(name) = c.name else { return };
         // The texture it shows already: the change's hold is let go.
@@ -1466,7 +1567,7 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
     // Whether it will hold every piece of its levels, and their hashes.
     let mut whole = missing == 0;
     let mut hashes = c.hashes;
-    let mut ops = Vec::new();
+    let mut copy = None;
     let kept: Vec<u32> = (c.first..layout.desc.mips).filter(|l| !(c.new.0..c.new.1).contains(l)).collect();
     if !kept.is_empty() {
         match &r.shown {
@@ -1493,10 +1594,8 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
                     whole = false;
                     premise(PLACE, || format!("handle {handle:#x}: {lacking} pieces of the levels it keeps are not in its texture"));
                 }
-                add(CARD_COPIES, subresources.len() as u64);
-                add(CARD_BYTES, bytes);
                 if !subresources.is_empty() {
-                    ops.push(Op::Copy { from: old.clone(), into: hosted.clone(), subresources });
+                    copy = Some((old.clone(), subresources, bytes));
                 }
             }
             None => {
@@ -1506,6 +1605,22 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
                 });
             }
         }
+    }
+    // A piece missing from a complete texture: it stays shown, with every
+    // piece of its levels, and later changes copy from it.
+    let mips = layout.desc.mips;
+    if !replaces_shown(hosted.unmade(), whole, c.first, mips, r.shown_whole) {
+        return;
+    }
+    let mut ops = Vec::new();
+    if let Some((old, subresources, bytes)) = copy {
+        add(CARD_COPIES, subresources.len() as u64);
+        add(CARD_BYTES, bytes);
+        ops.push(Op::Copy {
+            from: old,
+            into: hosted.clone(),
+            subresources,
+        });
     }
     exchange(handle, r, c.first, shape.clone(), hosted.clone(), ops);
     let hashes = kept_check().then(|| Arc::new(hashes));
@@ -1767,6 +1882,86 @@ fn kept_cap() -> Option<u64> {
 fn parse_kept_cap(value: Option<&str>) -> Option<u64> {
     let mb: u64 = value?.trim().parse().ok()?;
     Some(mb.min(1 << 20) << 20)
+}
+
+#[cfg(test)]
+mod keep_complete_tests {
+    use super::*;
+
+    fn change(first: u32, new: (u32, u32)) -> Change {
+        Change {
+            id: 0,
+            first,
+            new,
+            shape: None,
+            hosted: None,
+            open: 0,
+            issued: false,
+            done: BTreeSet::new(),
+            name: None,
+            found: false,
+            found_hashes: None,
+            hashes: Hashes::new(),
+        }
+    }
+
+    #[test]
+    fn an_incomplete_or_unmade_change_never_displaces_a_complete_texture() {
+        const MIPS: u32 = 10;
+        // Complete: it takes the complete texture's place.
+        assert!(replaces_shown(false, true, 2, MIPS, true));
+        // A missing slice or level, a level set past the last level, no memory.
+        assert!(!replaces_shown(false, false, 2, MIPS, true));
+        assert!(!replaces_shown(false, true, MIPS, MIPS, true));
+        assert!(!replaces_shown(true, true, 2, MIPS, true));
+        // With nothing complete shown the first change shows what it has, as
+        // before; one with no memory still shows nothing new.
+        assert!(replaces_shown(false, false, 2, MIPS, false));
+        assert!(replaces_shown(false, true, MIPS, MIPS, false));
+        assert!(!replaces_shown(true, true, 2, MIPS, false));
+    }
+
+    #[test]
+    fn only_a_whole_read_of_a_growth_with_a_gap_or_a_change_before_it_is_widened() {
+        const MIPS: u32 = 10;
+        let grow = |whole, shown, behind| widened_levels((2, 4), 2, MIPS, whole, shown, behind);
+        // Growth 2..4 while the texture shown starts at 6 (a change left out).
+        assert_eq!(grow(true, Some(6), false), (2, MIPS));
+        // No texture shown, or a change before it that may be left out.
+        assert_eq!(grow(true, None, false), (2, MIPS));
+        assert_eq!(grow(true, Some(4), true), (2, MIPS));
+        // The texture shown holds what it keeps: only the asked levels.
+        assert_eq!(grow(true, Some(4), false), (2, 4));
+        assert_eq!(grow(true, Some(3), false), (2, 4));
+        // Not a whole read, a drop, or levels to the last already.
+        assert_eq!(grow(false, Some(6), true), (2, 4));
+        assert_eq!(widened_levels((5, 5), 5, MIPS, true, Some(6), true), (5, 5));
+        let full = widened_levels((0, MIPS), 0, MIPS, true, None, true);
+        assert_eq!(full, (0, MIPS));
+    }
+
+    #[test]
+    fn a_widened_read_counts_only_once_every_piece_of_every_slice_is_there() {
+        const SLICES: u32 = 2;
+        let all = |from: u32, to: u32| -> Vec<(u32, u32)> {
+            (from..to)
+                .flat_map(|level| (0..SLICES).map(move |slice| (level, slice)))
+                .collect()
+        };
+        // One slice of level 5 missing: it brings only the levels it asked for.
+        let mut c = change(2, (2, 4));
+        let mut pieces = all(2, 6);
+        pieces.retain(|&p| p != (5, 1));
+        record_pieces(&mut c, (2, 6), SLICES, pieces);
+        assert_eq!(c.new, (2, 4));
+        assert!(c.done.contains(&(3, 1)) && !c.done.contains(&(5, 1)));
+        // A later read brings the missing piece: every level from its first.
+        record_pieces(&mut c, (2, 6), SLICES, vec![(5, 1)]);
+        assert_eq!(c.new, (2, 6));
+        // A read of fewer levels never narrows what it brings.
+        record_pieces(&mut c, (2, 4), SLICES, all(2, 4));
+        assert_eq!(c.new, (2, 6));
+    }
 }
 
 #[cfg(test)]

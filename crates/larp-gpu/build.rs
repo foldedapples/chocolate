@@ -5,6 +5,9 @@
 //! ([`description_sources`]), for the warm manifest's identity
 //! (`src/pipeline/manifest.rs`).
 
+#[path = "build_support/lock.rs"]
+mod lock;
+
 fn main() {
     description_sources();
     println!("cargo:rerun-if-changed=d3d12ma");
@@ -38,8 +41,9 @@ fn main() {
 /// version, the target, the optimization level and this crate's features.
 /// Each crate's files are hashed but for its `tests` and `benches` folders.
 /// The application, the menu, audio, locales and docs are outside it, as is
-/// the version stamp: a release that changes none of this keeps the warm
-/// manifest. Set as `CHOCOLATE_DESCRIPTION_SOURCES` (64 hex digits) and the
+/// the version stamp: the workspace's own packages' versions are left out of
+/// `Cargo.lock` as read ([`lock::without_own_versions`]), so a release that
+/// changes none of this keeps the warm manifest. Set as `CHOCOLATE_DESCRIPTION_SOURCES` (64 hex digits) and the
 /// crates as `CHOCOLATE_DESCRIPTION_CRATES`.
 fn description_sources() {
     use std::path::{Path, PathBuf};
@@ -113,7 +117,11 @@ fn description_sources() {
         println!("cargo:rerun-if-changed={}", path.display());
         let bytes: Vec<u8> = std::fs::read(&path).unwrap_or_default().into_iter().filter(|&b| b != b'\r').collect();
         part(file.as_bytes());
-        part(&bytes);
+        if file == "Cargo.lock" {
+            part(lock::without_own_versions(&String::from_utf8_lossy(&bytes)).as_bytes());
+        } else {
+            part(&bytes);
+        }
     }
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let version = std::process::Command::new(rustc).arg("-V").output().map(|o| o.stdout).unwrap_or_default();

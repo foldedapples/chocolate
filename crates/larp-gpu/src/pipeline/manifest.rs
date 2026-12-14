@@ -51,7 +51,7 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 19] = [
+const RUNTIME_ONLY: [&str; 20] = [
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
@@ -71,6 +71,9 @@ const RUNTIME_ONLY: [&str; 19] = [
     "LARP_STACKS",
     "LARP_STACKS_AT_KILL",
     "LARP_TITLE_WATCHDOG",
+    // Which threads translate recorded lists (`LARP_DEFER_LISTS`): scheduling
+    // only, never a pipeline's description, so an A/B of it keeps the manifest.
+    "LARP_DEFER_LISTS",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
@@ -786,6 +789,8 @@ mod tests {
     /// shader replacements, or the blobs' own switch.
     #[test]
     fn runtime_knobs_never_name_a_description_input() {
+        assert!(RUNTIME_ONLY.contains(&"LARP_DEFER_LISTS"));
+        assert!(!affects_blobs(OsStr::new("LARP_DEFER_LISTS")));
         let inputs = larp_shader::SWITCHES.iter().copied().chain(["LARP_SHADER_REPLACE", "LARP_PIPELINE_BLOBS"]);
         for input in inputs {
             assert!(affects_blobs(OsStr::new(input)), "{input} is left out of the identity");

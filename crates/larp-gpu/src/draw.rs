@@ -782,12 +782,50 @@ struct Scratch {
     words: Vec<u32>,
     starts: Vec<Placed>,
     selected: Vec<u32>,
+    /// [`State::stage_lists`], per table ([`TableScratch`]).
+    table: TableScratch,
+}
+
+/// [`State::stage_lists`]' vectors for one table, emptied for each: the
+/// entries shown an unsigned twin ([`half_twins`]), the entries named by
+/// their bytes' place, and the class each twin's entry is named as. Kept
+/// with the list's other scratch vectors (VODKA v0.7.1's `TableScratch`),
+/// so a bind that makes a stage's own list allocates none of them again.
+#[derive(Default)]
+struct TableScratch {
+    twins: Vec<(u32, View, View)>,
+    viewed: Vec<(u32, ResourceType)>,
+    kinds: Vec<Option<ResourceType>>,
+}
+
+impl TableScratch {
+    fn clear(&mut self) {
+        use crate::host::Reuse;
+        let TableScratch {
+            twins,
+            viewed,
+            kinds,
+        } = self;
+        twins.reuse();
+        viewed.reuse();
+        kinds.reuse();
+    }
 }
 
 impl Scratch {
     fn clear(&mut self) {
         use crate::host::Reuse;
-        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected } = self;
+        let Scratch {
+            values,
+            made,
+            addresses,
+            constants,
+            rtvs,
+            words,
+            starts,
+            selected,
+            table,
+        } = self;
         values.reuse();
         made.reuse();
         addresses.reuse();
@@ -796,6 +834,7 @@ impl Scratch {
         words.reuse();
         starts.reuse();
         selected.reuse();
+        table.clear();
     }
 }
 
@@ -5492,13 +5531,17 @@ impl State {
         let mut words = std::mem::take(&mut self.scratch.words);
         let mut starts = std::mem::take(&mut self.scratch.starts);
         let mut selected = std::mem::take(&mut self.scratch.selected);
+        let mut per_table = std::mem::take(&mut self.scratch.table);
         words.clear();
         starts.clear();
-        let lists = (&mut words, &mut starts, &mut selected);
+        let lists = (&mut words, &mut starts, &mut selected, &mut per_table);
         let handle = self.stage_lists(list, t, plan, compute, made, lists);
         self.scratch.words = words;
         self.scratch.starts = starts;
         self.scratch.selected = selected;
+        // Emptied now: the twins' views are the bind's alone.
+        per_table.clear();
+        self.scratch.table = per_table;
         #[cfg(feature = "diagnostics")]
         if handle.is_none() {
             drawstat::add(drawstat::LIST_DROPPED, 1);
@@ -5529,8 +5572,18 @@ impl State {
         plan: &crate::pipeline::host::Plan,
         compute: bool,
         made: &mut Vec<(u8, u32)>,
-        (words, starts, selected): (&mut Vec<u32>, &mut Vec<Placed>, &mut Vec<u32>),
+        (words, starts, selected, per_table): (
+            &mut Vec<u32>,
+            &mut Vec<Placed>,
+            &mut Vec<u32>,
+            &mut TableScratch,
+        ),
     ) -> Option<D3D12_GPU_DESCRIPTOR_HANDLE> {
+        let TableScratch {
+            twins,
+            viewed,
+            kinds,
+        } = per_table;
         #[cfg(feature = "diagnostics")]
         use crate::descriptor::host::drawstat;
         let Some(heap) = (match self.heaps[0] {
@@ -5634,25 +5687,38 @@ impl State {
             let reach = (table_plan.named.len() as u32).max(picks.last().map_or(0, |&k| k + 1));
             // The entries at which the shader is shown the unsigned twin of
             // a 16-bit float or signed view (`crate::halves`).
-            let twins = if table_plan.half_dwords.is_empty() {
-                Vec::new()
-            } else {
-                half_twins(heap, &self.live, table, &table_plan.half_dwords)
-            };
+            twins.clear();
+            if !table_plan.half_dwords.is_empty() {
+                half_twins(heap, &self.live, table, &table_plan.half_dwords, twins);
+            }
             let built = self.built_ref(compute, at);
             let len = built.words.len();
             // The entries named by their bytes' place that the stage reads
             // and whose word its program takes as a slot alone
             // (`slot_views`): each with the class the layout names it as.
-            let viewed: Vec<(u32, ResourceType)> = built
-                .bytes
-                .iter()
-                .filter(|&&k| {
-                    let slot = table_plan.slot_bits.get(k as usize / 64).is_some_and(|w| w & 1 << (k % 64) != 0);
-                    (table_plan.every_slot || slot) && reads.has(u32::from(k))
-                })
-                .filter_map(|&k| Some((u32::from(k), entry_kind(*built.entries.get(usize::from(*built.at.get(k as usize)?).checked_sub(1)?)?))))
-                .collect();
+            viewed.clear();
+            viewed.extend(
+                built
+                    .bytes
+                    .iter()
+                    .filter(|&&k| {
+                        let slot = table_plan
+                            .slot_bits
+                            .get(k as usize / 64)
+                            .is_some_and(|w| w & 1 << (k % 64) != 0);
+                        (table_plan.every_slot || slot) && reads.has(u32::from(k))
+                    })
+                    .filter_map(|&k| {
+                        Some((
+                            u32::from(k),
+                            entry_kind(
+                                *built
+                                    .entries
+                                    .get(usize::from(*built.at.get(k as usize)?).checked_sub(1)?)?,
+                            ),
+                        ))
+                    }),
+            );
             let strip_shifts = t.replaced && has_packed_shift(&built.words);
             if !strip_shifts && twins.is_empty() && viewed.is_empty() && reach as usize <= len {
                 starts.push(Placed { slot, source: Source::Table(at), len, chunk: built.chunk, offset: built.offset });
@@ -5673,14 +5739,18 @@ impl State {
                 // entry as. A place the layout does not name has no twin:
                 // the title wrote no record there, and it reads the null
                 // slot as in the table's list.
-                let kinds: Vec<Option<ResourceType>> = twins
-                    .iter()
-                    .map(|(k, ..)| built.entries.iter().find(|&&e| e & crate::tablefill::INDEX == *k).map(|&e| entry_kind(e)))
-                    .collect();
+                kinds.clear();
+                kinds.extend(twins.iter().map(|(k, ..)| {
+                    built
+                        .entries
+                        .iter()
+                        .find(|&&e| e & crate::tablefill::INDEX == *k)
+                        .map(|&e| entry_kind(e))
+                }));
                 if !twins.is_empty() {
                     crate::halves::add(crate::halves::N::Fresh, 1);
                 }
-                for ((k, view, twin), kind) in twins.iter().zip(kinds) {
+                for ((k, view, twin), &kind) in twins.iter().zip(kinds.iter()) {
                     let Some(kind) = kind else {
                         continue;
                     };
@@ -5692,7 +5762,7 @@ impl State {
                 if table_plan.every_slot {
                     crate::tablefill::add(crate::tablefill::N::ByteViewsEvery, viewed.len() as u64);
                 }
-                for (k, kind) in viewed {
+                for &(k, kind) in viewed.iter() {
                     let word = self.view_entry(list, host, heap_key, table + u64::from(k) * 32, kind)?;
                     if let Some(w) = words.get_mut(start + k as usize) {
                         *w = word;
@@ -6619,7 +6689,10 @@ impl State {
     /// list's other dynamic slots until its submission has run.
     fn single(&mut self, heap_key: usize, host: &crate::descriptor::host::HostHeap) -> Option<u32> {
         if self.singles.0 != heap_key {
-            self.singles = (heap_key, Vec::new());
+            // (The other heap's slots stay in `dynamic`, given back with the
+            // list's; only the vector's room is kept.)
+            self.singles.0 = heap_key;
+            self.singles.1.clear();
         }
         if let Some(index) = self.singles.1.pop() {
             return Some(index);
@@ -7473,15 +7546,16 @@ fn host_signature_made(kind: u32, stride: u32) -> Option<ID3D12CommandSignature>
 
 /// For the table at `table`, the entries among the shader's half places
 /// there (`halves`, their dwords, `HostShader::half_views`) whose view has
-/// an unsigned twin (`crate::halves::twin`): (entry, view, twin). Each half
-/// place's view is counted by its format (`crate::halves::looked`).
+/// an unsigned twin (`crate::halves::twin`): (entry, view, twin), added to
+/// `twins`. Each half place's view is counted by its format
+/// (`crate::halves::looked`).
 fn half_twins(
     heap: &crate::descriptor::Heap,
     live: &crate::descriptor::stage::Live,
     table: u64,
     halves: &[u32],
-) -> Vec<(u32, View, View)> {
-    let mut twins = Vec::new();
+    twins: &mut Vec<(u32, View, View)>,
+) {
     for &dword in halves {
         let k = dword / 8;
         let handle = table + u64::from(k) * 32;
@@ -7502,7 +7576,6 @@ fn half_twins(
             twins.push((k, view, twin));
         }
     }
-    twins
 }
 
 /// The kind a list's entry is made readable as: its class in the table's
@@ -8509,6 +8582,62 @@ fn map_hud_scissors_into(
         top: (viewport.TopLeftY + r.top as f32 * viewport.Height / 2160.0).floor() as i32,
         bottom: (viewport.TopLeftY + r.bottom as f32 * viewport.Height / 2160.0).ceil() as i32,
     }));
+}
+
+#[cfg(test)]
+mod table_scratch_tests {
+    use super::{ResourceType, Scratch, TableScratch};
+
+    /// A bind's per-table vectors keep their room for the next bind and
+    /// start empty there (one bind's entries are never another's).
+    #[test]
+    fn a_bind_reuses_the_last_binds_room_and_starts_empty() {
+        let mut scratch = Scratch::default();
+        let mut per_table = std::mem::take(&mut scratch.table);
+        per_table
+            .viewed
+            .extend((0..32).map(|k| (k, ResourceType::Srv)));
+        per_table.kinds.extend([Some(ResourceType::Uav); 16]);
+        let at = (
+            per_table.viewed.as_ptr() as usize,
+            per_table.kinds.as_ptr() as usize,
+        );
+        per_table.clear();
+        scratch.table = per_table;
+
+        let again = std::mem::take(&mut scratch.table);
+        assert!(again.twins.is_empty() && again.viewed.is_empty() && again.kinds.is_empty());
+        assert_eq!(
+            (
+                again.viewed.as_ptr() as usize,
+                again.kinds.as_ptr() as usize
+            ),
+            at
+        );
+        assert!(again.viewed.capacity() >= 32 && again.kinds.capacity() >= 16);
+    }
+
+    /// Room past `crate::host::KEEP_BYTES` is let go at the list's reset, so
+    /// one large bind does not hold its memory on an idle list.
+    #[test]
+    fn room_past_the_bound_is_let_go_at_reset() {
+        let mut scratch = Scratch::default();
+        let most = crate::host::KEEP_BYTES / size_of::<(u32, ResourceType)>();
+        scratch
+            .table
+            .viewed
+            .extend((0..=most as u32).map(|k| (k, ResourceType::Cbv)));
+        scratch.table.kinds.push(None);
+        scratch.clear();
+        assert_eq!(scratch.table.viewed.capacity(), 0);
+        assert!(scratch.table.kinds.is_empty() && scratch.table.kinds.capacity() > 0);
+        let TableScratch {
+            twins,
+            viewed,
+            kinds,
+        } = &scratch.table;
+        assert!(twins.is_empty() && viewed.is_empty() && kinds.is_empty());
+    }
 }
 
 #[cfg(test)]

@@ -1157,38 +1157,64 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
     {
         // SAFETY: the title passes `count` barriers.
         let barriers = unsafe { std::slice::from_raw_parts(barriers, count as usize) };
-        let mut host: Vec<Barrier> = barriers
-            .iter()
-            .filter_map(|b| host_barrier(list, b))
-            .collect();
-        // Buffers have host copies, not resources the barrier can name:
-        // a barrier on one waits for every shader write before it.
-        if barriers.iter().any(|b| {
-            b.kind != 1 && !b.first.is_null() && crate::resource::buffer_bytes(b.first).is_some()
-        }) {
-            host.push(UAV_BARRIER);
-            #[cfg(feature = "diagnostics")]
-            crate::copystat::add(crate::copystat::C::WaitsForBuffers, 1);
-        }
-        if !host.is_empty() {
-            list.noted_barrier();
-            #[cfg(feature = "diagnostics")]
-            crate::barriers::other_barrier(list);
-            use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
-            const _: () = assert!(size_of::<Barrier>() == size_of::<D3D12_RESOURCE_BARRIER>());
-            // SAFETY: the same layout; borrowed resource pointers, never
-            // released through this slice.
-            let host = unsafe {
-                std::slice::from_raw_parts(
-                    host.as_ptr().cast::<D3D12_RESOURCE_BARRIER>(),
-                    host.len(),
-                )
-            };
-            // SAFETY: an open list and live resources.
-            unsafe { list.list.ResourceBarrier(host) };
-        }
+        with_barrier_scratch(|host| {
+            host.extend(barriers.iter().filter_map(|b| host_barrier(list, b)));
+            // Buffers have host copies, not resources the barrier can name:
+            // a barrier on one waits for every shader write before it.
+            if barriers.iter().any(|b| {
+                b.kind != 1
+                    && !b.first.is_null()
+                    && crate::resource::buffer_bytes(b.first).is_some()
+            }) {
+                host.push(UAV_BARRIER);
+                #[cfg(feature = "diagnostics")]
+                crate::copystat::add(crate::copystat::C::WaitsForBuffers, 1);
+            }
+            if !host.is_empty() {
+                list.noted_barrier();
+                #[cfg(feature = "diagnostics")]
+                crate::barriers::other_barrier(list);
+                use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
+                const _: () = assert!(size_of::<Barrier>() == size_of::<D3D12_RESOURCE_BARRIER>());
+                // SAFETY: the same layout; borrowed resource pointers, never
+                // released through this slice.
+                let host = unsafe {
+                    std::slice::from_raw_parts(
+                        host.as_ptr().cast::<D3D12_RESOURCE_BARRIER>(),
+                        host.len(),
+                    )
+                };
+                // SAFETY: an open list and live resources.
+                unsafe { list.list.ResourceBarrier(host) };
+            }
+        });
     }
     0
+}
+
+thread_local! {
+    /// The host barriers of the recording thread's last [`barrier`] call,
+    /// emptied: its room is kept for the next call (VODKA v0.7.1's
+    /// `LEGACY`), within [`crate::host::KEEP_BYTES`].
+    static BARRIER_SCRATCH: std::cell::Cell<Vec<Barrier>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// Runs `f` with an empty vector for one call's host barriers: the
+/// thread's kept one, given back emptied afterwards (none is kept past
+/// the call, so no resource pointer outlives it). The vector is taken out
+/// while `f` runs: a nested call finds none and starts its own.
+fn with_barrier_scratch<R>(f: impl FnOnce(&mut Vec<Barrier>) -> R) -> R {
+    use crate::host::Reuse;
+    // (During the thread's exit the kept one is gone: a fresh vector.)
+    let mut host = BARRIER_SCRATCH
+        .try_with(std::cell::Cell::take)
+        .unwrap_or_default();
+    host.clear();
+    let r = f(&mut host);
+    host.reuse();
+    // A nested call's vector, given back first, is let go for this one.
+    let _ = BARRIER_SCRATCH.try_with(|kept| kept.set(host));
+    r
 }
 
 /// A command of the title's about to be recorded into the list uses
@@ -3540,5 +3566,59 @@ mod legacy_barrier_tests {
         assert!(out_title.first.is_null());
         assert!(held_twins.is_empty());
         assert!(held_owned.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod barrier_scratch_tests {
+    use super::{Barrier, UAV_BARRIER, with_barrier_scratch};
+
+    /// Each test runs on its own thread, so the thread's kept vector is the
+    /// test's alone.
+    fn kept() -> (usize, usize) {
+        with_barrier_scratch(|host| (host.capacity(), host.len()))
+    }
+
+    #[test]
+    fn a_call_reuses_the_last_calls_room_and_starts_empty() {
+        let first = with_barrier_scratch(|host| {
+            host.extend(std::iter::repeat_n(UAV_BARRIER, 24));
+            host.as_ptr() as usize
+        });
+        let second = with_barrier_scratch(|host| {
+            assert!(host.is_empty(), "a call sees no barrier of the call before");
+            assert!(host.capacity() >= 24);
+            host.push(UAV_BARRIER);
+            host.as_ptr() as usize
+        });
+        // The same block: the second call allocated nothing.
+        assert_eq!(first, second);
+        let (capacity, len) = kept();
+        assert!(capacity >= 24);
+        assert_eq!(len, 0);
+    }
+
+    #[test]
+    fn room_past_the_bound_is_let_go() {
+        let most = crate::host::KEEP_BYTES / size_of::<Barrier>();
+        with_barrier_scratch(|host| host.extend(std::iter::repeat_n(UAV_BARRIER, most + 1)));
+        assert_eq!(kept(), (0, 0));
+    }
+
+    #[test]
+    fn a_nested_call_gets_its_own_vector() {
+        let outer = with_barrier_scratch(|host| {
+            host.push(UAV_BARRIER);
+            let inner = with_barrier_scratch(|inner| {
+                assert!(inner.is_empty());
+                inner.push(UAV_BARRIER);
+                inner.len()
+            });
+            assert_eq!(inner, 1);
+            host.push(UAV_BARRIER);
+            host.len()
+        });
+        assert_eq!(outer, 2);
+        assert_eq!(kept().1, 0);
     }
 }

@@ -137,6 +137,9 @@ pub(super) struct Facts {
     /// a transaction it issued), and the last one's item.
     pub items_given: u32,
     pub last_item: u32,
+    /// How many of the engine's checks of a weapon (`ProbeRefreshDiag`
+    /// with a weapon's hash) found it in the character's inventory.
+    pub weapon_hits: u32,
 }
 
 /// A vehicle's parts as the game read them last (the engine's scan of
@@ -324,6 +327,19 @@ enum Pending {
         given: u32,
         since: u64,
     },
+    /// The weapons `hashes` are being given. Once their gives have run the
+    /// game is asked whether the character has each (a round, sent at
+    /// tick `round` with the checks' count then `hits`); their ammo is
+    /// refilled once it has them all (every weapon's with `refill_all`,
+    /// else the one in the hands).
+    Weapons {
+        hashes: Vec<u32>,
+        name: String,
+        refill_all: bool,
+        hits: u32,
+        round: Option<u64>,
+        since: u64,
+    },
 }
 
 impl Pending {
@@ -336,7 +352,8 @@ impl Pending {
             | Pending::Model { name, .. }
             | Pending::Actor { name, .. }
             | Pending::Part { name, .. }
-            | Pending::Item { name, .. } => name.clone(),
+            | Pending::Item { name, .. }
+            | Pending::Weapons { name, .. } => name.clone(),
             Pending::Restore { .. } => "Restore Original Outfit".into(),
             Pending::Spawn { name, copy, .. } => {
                 if *copy {
@@ -348,6 +365,37 @@ impl Pending {
             Pending::Unswap { .. } => "Restore Original Character".into(),
         }
     }
+
+    /// What asks the game anew for the state that confirms it, while it
+    /// waits: the cash slots for a deposit once it was sent, the outfit
+    /// and wanted reads for those. The menu no longer has the game read
+    /// these on a timer of its own.
+    fn probe(&self) -> Option<Cmd> {
+        match self {
+            Pending::Deposit { before: Some(_), .. } => Some(Cmd::RefreshCashBalances),
+            Pending::Wanted { .. } | Pending::Outfit { .. } | Pending::Restore { .. } => {
+                Some(Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })
+            }
+            _ => None,
+        }
+    }
+
+    /// The tick its last step started at.
+    fn since(&self) -> u64 {
+        match self {
+            Pending::Deposit { since, .. }
+            | Pending::Wanted { since, .. }
+            | Pending::Outfit { since, .. }
+            | Pending::Restore { since, .. }
+            | Pending::Spawn { since, .. }
+            | Pending::Model { since, .. }
+            | Pending::Unswap { since, .. }
+            | Pending::Actor { since, .. }
+            | Pending::Part { since, .. }
+            | Pending::Item { since, .. }
+            | Pending::Weapons { since, .. } => *since,
+        }
+    }
 }
 
 /// An action awaiting the game's answer, and when the menu first looked
@@ -356,6 +404,8 @@ impl Pending {
 struct Waiting {
     p: Pending,
     seen: Option<Instant>,
+    /// The tick the game was last asked anew for what confirms it.
+    probed: u64,
 }
 
 /// The actions under way and what the menu knows of the session.
@@ -474,6 +524,11 @@ pub(super) fn dollars(n: i64) -> String {
     out
 }
 
+/// The refill of every weapon's ammo, or of the one in the hands.
+fn refill(all: bool) -> Cmd {
+    if all { Cmd::RefillAllAmmo } else { Cmd::InstantRefillWeaponAmmo }
+}
+
 fn stars(n: i32) -> String {
     format!("{n} star{}", if n == 1 { "" } else { "s" })
 }
@@ -493,7 +548,7 @@ impl Actions {
     }
 
     fn wait(&mut self, p: Pending) {
-        self.pending.push(Waiting { p, seen: None });
+        self.pending.push(Waiting { p, seen: None, probed: 0 });
     }
 
     /// Whether anything awaits the game's answer.
@@ -617,6 +672,10 @@ impl Actions {
         }
         if f.outfit == handle {
             return outcome(Mark::Confirmed, format!("{name}: already worn."));
+        }
+        // The same outfit again while it is put on is not sent twice.
+        if self.busy(|p| matches!(p, Pending::Outfit { handle: h, .. } if *h == handle)) {
+            return outcome(Mark::Working, format!("{name}: still putting it on..."));
         }
         self.keep_outfit(&f);
         if let Err(o) = Self::sent(g, Cmd::ApplyPedOutfitHandle(handle)).and_then(|()| Self::sent(g, Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })) {
@@ -771,13 +830,17 @@ impl Actions {
             );
         };
         let what = format!("{}: {name}", slot.name);
-        if slot.fitted == part {
+        if self.fitting(cat, f.vehicle) == Some(part) {
+            return outcome(Mark::Working, format!("{what}: still fitting..."));
+        }
+        if slot.fitted == part && self.fitting(cat, f.vehicle).is_none() {
             return outcome(Mark::Confirmed, format!("{what} is fitted already."));
         }
         let cmd = if part == 0 {
             Cmd::RemoveVehicleLscItem {
                 cat_hash: cat,
-                item_hash: slot.fitted,
+                // What is being fitted, if a part is: the read is of before.
+                item_hash: self.fitting(cat, f.vehicle).filter(|&p| p != 0).unwrap_or(slot.fitted),
             }
         } else {
             Cmd::ApplyVehicleLscItem {
@@ -823,6 +886,9 @@ impl Actions {
                 format!("{name}: not an item of this game build."),
             );
         }
+        if self.busy(|p| matches!(p, Pending::Item { item: i, .. } if *i == item)) {
+            return outcome(Mark::Working, format!("{name}: still being given."));
+        }
         if self.busy(|p| matches!(p, Pending::Item { .. })) {
             return outcome(Mark::Working, "An item is still being given.");
         }
@@ -843,6 +909,68 @@ impl Actions {
             since: f.ticks,
         });
         outcome(Mark::Working, format!("{name}: giving {quantity}..."))
+    }
+
+    /// Gives the weapons `gives` (each its hash and the command that gives
+    /// it), named `name` together. With `readable` (the address table has
+    /// the game's own check of a weapon) the game is asked once they have
+    /// run whether the character has each, and their ammo refilled when it
+    /// has them all (every weapon's with `refill_all`, else the one in the
+    /// hands): confirmed then, and not before. Without it they are sent,
+    /// with the refill, and said as sent.
+    pub(super) fn give_weapons(
+        &mut self,
+        g: &mut (impl Game + ?Sized),
+        gives: &[(u32, Cmd)],
+        name: &str,
+        refill_all: bool,
+        readable: bool,
+    ) -> Outcome {
+        let f = match Self::ready(g) {
+            Ok(f) => f,
+            Err(o) => return o,
+        };
+        let hashes: Vec<u32> = gives.iter().map(|w| w.0).filter(|&h| h != 0).collect();
+        if hashes.is_empty() {
+            return outcome(Mark::Unavailable, format!("{name}: not a weapon of this game build."));
+        }
+        // The same again while it is under way is not given twice.
+        if self.busy(|p| matches!(p, Pending::Weapons { hashes: h, .. } if *h == hashes)) {
+            return outcome(Mark::Working, format!("{name}: still being given."));
+        }
+        if self.busy(|p| matches!(p, Pending::Weapons { .. })) {
+            return outcome(Mark::Working, "A weapon is still being given.");
+        }
+        for &(h, cmd) in gives {
+            if h != 0
+                && let Err(o) = Self::sent(g, cmd)
+            {
+                return o;
+            }
+        }
+        if !readable {
+            if let Err(o) = Self::sent(g, refill(refill_all)) {
+                return o;
+            }
+            return outcome(Mark::Sent, format!("{name}: given, with a refill of its ammo: sent, unverified."));
+        }
+        self.wait(Pending::Weapons {
+            hashes,
+            name: name.to_owned(),
+            refill_all,
+            hits: f.weapon_hits,
+            round: None,
+            since: f.ticks,
+        });
+        outcome(Mark::Working, format!("{name}: giving..."))
+    }
+
+    /// The part being fitted in category `cat` of `vehicle`, if one is.
+    pub(super) fn fitting(&self, cat: u32, vehicle: u64) -> Option<u32> {
+        self.pending.iter().find_map(|w| match &w.p {
+            Pending::Part { cat: c, part, vehicle: v, .. } if *c == cat && *v == vehicle => Some(*part),
+            _ => None,
+        })
     }
 
     /// Spawns a vehicle saved with what this menu gave it, and seats the
@@ -1005,7 +1133,19 @@ impl Actions {
                     what.clone(),
                     outcome(Mark::Failed, format!("{what}: timed out, no answer from the game in {} s (paused or loading); not confirmed.", TIMEOUT.as_secs())),
                 )),
-                None => keep.push(w),
+                None => {
+                    // Not read back yet: the game is asked anew, once a
+                    // tick has passed since it last was (never on a tick
+                    // that stands still, and never twice in one).
+                    if let Some(cmd) = w.p.probe()
+                        && f.ticks >= w.p.since() + SETTLE
+                        && f.ticks > w.probed
+                        && g.send(cmd)
+                    {
+                        w.probed = f.ticks;
+                    }
+                    keep.push(w);
+                }
             }
         }
         self.pending = keep;
@@ -1221,6 +1361,61 @@ impl Actions {
                     },
                 ))
             }
+            Pending::Weapons {
+                hashes,
+                name,
+                refill_all,
+                hits,
+                round,
+                since,
+            } => {
+                let n = hashes.len() as u32;
+                let Some(at) = *round else {
+                    // The gives have run: the game is asked whether the
+                    // character has each.
+                    if settled(*since) {
+                        *hits = f.weapon_hits;
+                        *round = Some(f.ticks);
+                        for &h in hashes.iter() {
+                            g.send(Cmd::ProbeRefreshDiag { check_weapon_hash: h });
+                        }
+                    }
+                    return None;
+                };
+                if f.ticks < at + SETTLE {
+                    return None;
+                }
+                let has = f.weapon_hits.wrapping_sub(*hits).min(n);
+                if has >= n {
+                    g.send(refill(*refill_all));
+                    let what = if n == 1 {
+                        format!("{name}: given (the game reads it in your inventory)")
+                    } else {
+                        format!("{name}: all {n} given (the game reads each in your inventory)")
+                    };
+                    let refill = if *refill_all {
+                        "a refill of every weapon's ammo"
+                    } else {
+                        "a refill of the weapon in your hands"
+                    };
+                    return Some(outcome(Mark::Confirmed, format!("{what}; {refill} was sent.")));
+                }
+                if late(*since) {
+                    let text = if n == 1 {
+                        format!("{name}: the game did not give it (the inventory does not read it).")
+                    } else {
+                        format!("{name}: the game reads {has} of the {n} weapons in your inventory.")
+                    };
+                    return Some(outcome(Mark::Failed, text));
+                }
+                // Not all read yet: asked again, a round at a time.
+                *hits = f.weapon_hits;
+                *round = Some(f.ticks);
+                for &h in hashes.iter() {
+                    g.send(Cmd::ProbeRefreshDiag { check_weapon_hash: h });
+                }
+                None
+            }
             Pending::Item {
                 item,
                 quantity,
@@ -1274,6 +1469,9 @@ pub(super) mod tests {
         pub refuses_part: Option<u32>,
         /// An item the made-up game's inventory does not take.
         pub refuses_item: Option<u32>,
+        /// The weapons the character has, and one the game does not give.
+        pub owned: Vec<u32>,
+        pub refuses_weapon: Option<u32>,
     }
 
     /// The model the made-up game's player starts as.
@@ -1300,7 +1498,17 @@ pub(super) mod tests {
                     Cmd::AddStoryCashAccount { amount, account: 0 } => self.facts.pocket += amount,
                     Cmd::ClearWantedIfActive => self.level = 0,
                     Cmd::SetWantedLevel(n) => self.level = n,
-                    Cmd::ProbeRefreshDiag { .. } => self.facts.wanted = Some(self.level),
+                    Cmd::ProbeRefreshDiag { check_weapon_hash } => {
+                        self.facts.wanted = Some(self.level);
+                        if check_weapon_hash != 0 && self.owned.contains(&check_weapon_hash) {
+                            self.facts.weapon_hits += 1;
+                        }
+                    }
+                    Cmd::GiveWeapon { hash32, .. } if self.refuses_weapon != Some(hash32) => {
+                        if !self.owned.contains(&hash32) {
+                            self.owned.push(hash32);
+                        }
+                    }
                     Cmd::ApplyPedOutfitHandle(h) if self.refuses_outfit != Some(h) => self.facts.outfit = h,
                     Cmd::RestoreDefaultOutfit => self.facts.outfit = self.default_outfit,
                     Cmd::SpawnVehicleHash64 { .. } if !self.no_spawn => {
@@ -1956,5 +2164,108 @@ pub(super) mod tests {
             Mark::Unavailable
         );
         assert!(g.sent.is_empty() && !a.working());
+    }
+
+    const PISTOL: u32 = 0x51;
+    const CARBINE: u32 = 0x52;
+
+    fn gives(hashes: &[u32]) -> Vec<(u32, Cmd)> {
+        hashes
+            .iter()
+            .map(|&h| (h, Cmd::GiveWeapon { hash32: h, award_hash32: 0, ammo_award_hash32: 0, equip: true }))
+            .collect()
+    }
+
+    #[test]
+    fn a_weapon_is_confirmed_by_the_games_check_of_the_inventory_and_refilled_after() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        let o = a.give_weapons(&mut g, &gives(&[PISTOL]), "Pistol", false, true);
+        assert_eq!((o.mark, o.text.as_str()), (Mark::Working, "Pistol: giving..."));
+        // The refill waits for the weapon: sent with the give, it would fill
+        // the one in the hands before.
+        assert!(matches!(g.sent[..], [Cmd::GiveWeapon { hash32: PISTOL, .. }]));
+        // Pressed again while it is under way: not given twice.
+        let again = a.give_weapons(&mut g, &gives(&[PISTOL]), "Pistol", false, true);
+        assert_eq!((again.mark, again.text.as_str()), (Mark::Working, "Pistol: still being given."));
+        assert_eq!(g.sent.len(), 1);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(
+            done,
+            [outcome(
+                Mark::Confirmed,
+                "Pistol: given (the game reads it in your inventory); a refill of the weapon in your hands was sent."
+            )]
+        );
+        let at_give = g.sent.iter().position(|c| matches!(c, Cmd::GiveWeapon { .. })).unwrap();
+        let at_check = g.sent.iter().position(|c| matches!(c, Cmd::ProbeRefreshDiag { check_weapon_hash: PISTOL })).unwrap();
+        let at_refill = g.sent.iter().position(|c| matches!(c, Cmd::InstantRefillWeaponAmmo)).unwrap();
+        assert!(at_give < at_check && at_check < at_refill);
+    }
+
+    #[test]
+    fn a_weapon_the_game_does_not_give_fails_and_an_unchecked_one_is_said_as_sent() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        g.refuses_weapon = Some(CARBINE);
+        a.give_weapons(&mut g, &gives(&[PISTOL, CARBINE]), "Loadout of 2", true, true);
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].mark, Mark::Failed);
+        assert_eq!(done[0].text, "Loadout of 2: the game reads 1 of the 2 weapons in your inventory.");
+        assert!(!g.sent.iter().any(|c| matches!(c, Cmd::RefillAllAmmo)), "no refill for a give not confirmed");
+        // No check of a weapon in the address table: sent, and said so.
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        let o = a.give_weapons(&mut g, &gives(&[PISTOL]), "Pistol", false, false);
+        assert_eq!(o.mark, Mark::Sent);
+        assert!(matches!(g.sent[..], [Cmd::GiveWeapon { .. }, Cmd::InstantRefillWeaponAmmo]));
+        assert!(!a.working());
+    }
+
+    #[test]
+    fn a_pending_action_asks_the_game_anew_only_as_its_ticks_move() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        g.refuses_outfit = Some(33);
+        a.outfit(&mut g, 33, "Uniform");
+        let probes = |g: &Fake| g.sent.iter().filter(|c| matches!(c, Cmd::ProbeRefreshDiag { .. })).count();
+        assert_eq!(probes(&g), 1, "one read with the change");
+        for _ in 0..3 {
+            g.tick();
+        }
+        a.poll(&mut g, at());
+        assert_eq!(probes(&g), 2, "settled and not read back: asked again");
+        // The game's tick stands still (paused): nothing more is asked.
+        for _ in 0..5 {
+            a.poll(&mut g, at());
+        }
+        assert_eq!(probes(&g), 2);
+        g.tick();
+        a.poll(&mut g, at());
+        assert_eq!(probes(&g), 3);
+        // Nothing pending, nothing watched: no poll reads or asks.
+        let (mut idle, mut quiet) = (Actions::default(), Fake::ready());
+        assert!(idle.poll(&mut quiet, at()).is_empty());
+        assert!(quiet.sent.is_empty());
+    }
+
+    #[test]
+    fn the_same_outfit_pressed_twice_is_sent_once() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        a.outfit(&mut g, 21, "Beach");
+        let o = a.outfit(&mut g, 21, "Beach");
+        assert_eq!((o.mark, o.text.as_str()), (Mark::Working, "Beach: still putting it on..."));
+        assert_eq!(g.sent.iter().filter(|c| matches!(c, Cmd::ApplyPedOutfitHandle(21))).count(), 1);
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Confirmed);
+    }
+
+    #[test]
+    fn a_part_being_fitted_is_not_sent_again_and_taking_off_removes_it() {
+        let (mut a, mut g) = (Actions::default(), in_a_car());
+        a.part(&mut g, HOOD, 0xA2, "Carbon Hood");
+        assert_eq!(a.fitting(HOOD, CAR), Some(0xA2));
+        let o = a.part(&mut g, HOOD, 0xA2, "Carbon Hood");
+        assert_eq!(o.mark, Mark::Working);
+        assert_eq!(g.sent.iter().filter(|c| matches!(c, Cmd::ApplyVehicleLscItem { .. })).count(), 1);
+        // Taken off before the read: the part asked for is the one removed.
+        a.part(&mut g, HOOD, 0, "None");
+        assert!(g.sent.iter().any(|c| matches!(c, Cmd::RemoveVehicleLscItem { cat_hash: HOOD, item_hash: 0xA2 })));
     }
 }

@@ -182,6 +182,12 @@ pub(super) struct Menu {
     /// The actions awaiting the game's answer.
     actions: Actions,
     polled: Option<Instant>,
+    /// When the game was last asked, with the menu open, to read what the
+    /// pages show ([`engine::PROBE`]).
+    probed: Option<Instant>,
+    /// The row pressed last whose action awaits the game's answer: it
+    /// shows so at once, until the answer comes.
+    pressed: Option<(Live, u64)>,
     /// The game's state as the abilities last read it, and when.
     power_facts: Option<(Instant, super::actions::Facts)>,
     /// The game: the engine's, or a test's.
@@ -224,8 +230,10 @@ impl Default for Menu {
             local: engine::Local::default(),
             actions: Actions::default(),
             polled: None,
+            probed: None,
+            pressed: None,
             power_facts: None,
-            world: Box::new(engine::Real),
+            world: Box::new(engine::Real::default()),
             logged: None,
             logs: 0,
         }
@@ -389,6 +397,9 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
             act_on(s, act);
             changed = true;
         }
+        if s.menu.open && s.menu.probed.is_none_or(|at| now.saturating_duration_since(at) >= engine::PROBE) {
+            probe(s, now);
+        }
         if s.menu.open {
             let due = s.menu.drawn.as_ref().is_none_or(|(_, at)| now.duration_since(*at) >= REFRESH);
             if changed || due {
@@ -468,10 +479,24 @@ pub(super) fn packs_found(s: &State) -> (usize, usize) {
     (found.len(), found.iter().filter(|f| f.pack.is_ok()).count())
 }
 
+/// With the menu open, the game is asked to read anew what the pages show
+/// (the outfit worn, the wanted state, the cash: one command, which reads
+/// the cash too), in a session that is ready. Closed, nothing is asked
+/// but what an action under way needs.
+fn probe(s: &mut State, now: Instant) {
+    s.menu.probed = Some(now);
+    if s.menu.world.facts().session == Session::Ready {
+        s.menu.world.send(m0_trainer_engine::MainThreadCmd::ProbeRefreshDiag { check_weapon_hash: 0 });
+    }
+}
+
 /// The game's answers to the actions under way, taken; true if there
 /// was one.
 fn answers(s: &mut State, now: Instant) -> bool {
     let done = s.menu.actions.poll(s.menu.world.as_mut(), now);
+    if !s.menu.actions.working() {
+        s.menu.pressed = None;
+    }
     let any = !done.is_empty();
     for (action, o) in done {
         s.menu.tell(&action, o);
@@ -590,6 +615,7 @@ fn keep(s: &mut State) {
 /// The rows of a page over the game.
 fn live_items(s: &State, f: &Facts, page: Live) -> Vec<Item> {
     let usable = f.session == Session::Ready;
+    let pressed = s.menu.pressed.filter(|_| s.menu.actions.working());
     let view = engine::View {
         g: &*s.menu.world,
         f,
@@ -610,6 +636,8 @@ fn live_items(s: &State, f: &Facts, page: Live) -> Vec<Item> {
                 engine::Shown::Info(t) if t == "*" => Show::Text(t, Tone::Rgb(GOLD)),
                 engine::Shown::Info(t) => Show::Text(t, Tone::Value),
             };
+            // The row pressed shows at once that it was taken.
+            let show = if pressed == Some((page, e.key)) { Show::Text(Mark::Working.word().into(), Tone::Rgb(GOLD)) } else { show };
             Item { fav: e.fav, ..item(e.label, show, Id::Live(page, i, e.key), e.about) }
         })
         .collect()
@@ -803,7 +831,9 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
         }
         Id::Live(page, index, key) => {
             let done = engine::run(*page, *index, *key, dir, confirm, &mut engine::Ctx { g: s.menu.world.as_mut(), l: &mut s.menu.local, p: &mut s.prefs, a: &mut s.menu.actions });
+            let waits = matches!(&done, engine::Done::Said(o) if o.mark == Mark::Working) && s.menu.actions.working();
             took(s, &row.label, done);
+            s.menu.pressed = waits.then_some((*page, *key));
         }
         Id::Speed => {
             let now = super::speed();
@@ -1213,6 +1243,60 @@ mod tests {
     /// poll of the keyboard does.
     fn press(s: &mut State, act: u32) {
         act_on(s, act);
+    }
+
+    #[test]
+    fn a_row_pressed_shows_it_was_taken_at_once_until_the_game_answers() {
+        let (mut s, game) = test_state();
+        s.menu.open = true;
+        let first = |s: &mut State| texts(&panel(s))[2].clone();
+        assert_eq!(first(&mut s), "Add to BuckMe Bank|+$100,000");
+        press(&mut s, CONFIRM);
+        // On the row itself, in the same poll as the press.
+        assert_eq!(first(&mut s), "Add to BuckMe Bank|QUEUED");
+        settle(&mut s, &game);
+        assert_eq!(note(&s).0, Mark::Confirmed);
+        assert_eq!(first(&mut s), "Add to BuckMe Bank|+$100,000");
+        // A press with nothing to wait for marks no row: it is said as sent.
+        s.menu.stack.push(Page::Live(Live::Player));
+        press(&mut s, CONFIRM);
+        assert_eq!(note(&s), (Mark::Sent, "Heal: sent, unverified."));
+        assert_eq!(s.menu.pressed, None);
+        assert_eq!(texts(&panel(&mut s))[2], "Heal");
+    }
+
+    #[test]
+    fn the_game_is_asked_to_read_only_while_the_menu_is_open_or_an_action_waits() {
+        let (mut s, game) = test_state();
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let reads = |g: &Shared| {
+            g.stage().game.sent.iter().filter(|c| matches!(c, Cmd::ProbeRefreshDiag { .. } | Cmd::RefreshCashBalances)).count()
+        };
+        let mut none: [Option<Pad>; PADS] = [None; PADS];
+        let mut at = 0u64;
+        let mut run = |s: &mut State, polls: u64| {
+            for _ in 0..polls {
+                game.stage().game.tick();
+                poll(s, &[], &mut none, Prompts::Keyboard, t + ms(8 * at));
+                at += 1;
+            }
+        };
+        // Closed, nothing under way: three seconds of polls ask nothing.
+        run(&mut s, 375);
+        assert_eq!(reads(&game), 0);
+        // Closed, playing as a dog (watched for the game putting the lead
+        // back): the menu looks, and still asks the game's thread nothing.
+        let dog = s.menu.actions.play_as(s.menu.world.as_mut(), 0xD06, "Boxer Dog", true, false);
+        assert_eq!(dog.mark, Mark::Working);
+        run(&mut s, 50);
+        assert!(!s.menu.actions.working() && s.menu.actions.watching());
+        run(&mut s, 375);
+        assert_eq!(reads(&game), 0);
+        // Open: what the pages show is read once a second.
+        s.menu.open = true;
+        run(&mut s, 375);
+        assert_eq!(reads(&game), 3);
     }
 
     #[test]

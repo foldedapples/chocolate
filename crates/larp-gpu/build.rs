@@ -118,7 +118,8 @@ fn description_sources() {
         let bytes: Vec<u8> = std::fs::read(&path).unwrap_or_default().into_iter().filter(|&b| b != b'\r').collect();
         part(file.as_bytes());
         if file == "Cargo.lock" {
-            part(lock::without_own_versions(&String::from_utf8_lossy(&bytes)).as_bytes());
+            let lock = lock::without_own_versions(&String::from_utf8_lossy(&bytes));
+            part(lock.as_bytes());
         } else {
             part(&bytes);
         }

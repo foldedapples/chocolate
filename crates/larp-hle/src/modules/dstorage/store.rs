@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Condvar, Mutex, OnceLock, RwLock};
 
+use super::scratch::{RETAIN_CAP, Scratch};
 use super::{BCPACK, MEMORY_SOURCE, Request, ZLIB};
 
 /// `LARP_DSTORAGE_CACHE_CHECK=1`, diagnostics builds: a hit is decoded
@@ -67,8 +68,6 @@ const DEFAULT_CAP_GB: u64 = 256;
 const KEEP_FREE: u64 = 10 << 30;
 /// Bytes stored between two looks at the drive's free space.
 const LOOK_EVERY: u64 = 256 << 20;
-/// Largest thread-local read/write scratch buffer retained between requests.
-const SCRATCH_RETAIN_CAP: usize = 8 << 20;
 /// Payloads up to this size are merged with their record header into one write.
 const WRITE_MERGE_MAX: usize = 16 << 10;
 /// Records read per chunk when loading `index.bin` at startup (~64 KiB).
@@ -490,7 +489,7 @@ fn append_entry(
         write_all_at(&files.data, bytes, loc.offset + head_len as u64)?;
     }
     write_all_at(&files.index, &record, files.index_end)?;
-    if write_buf.capacity() > SCRATCH_RETAIN_CAP {
+    if write_buf.capacity() > RETAIN_CAP {
         *write_buf = Vec::new();
     }
     files.data_end += loc.record_len();
@@ -655,18 +654,15 @@ pub(crate) fn wanted<'a>(request: &Request, file: Option<&'a FileId>) -> Option<
     })
 }
 
-/// Per-thread reader handle and reusable scratch buffer for cache hits.
+/// Per-thread reader handle for cache hits (their bytes are read into the
+/// worker's [`Scratch`], shared with its file reads).
 struct Reader {
     open: Option<(PathBuf, std::fs::File)>,
-    scratch: Vec<u8>,
 }
 
 impl Reader {
     const fn new() -> Self {
-        Self {
-            open: None,
-            scratch: Vec::new(),
-        }
+        Self { open: None }
     }
 
     fn file_for(&mut self, path: &Path) -> Option<&std::fs::File> {
@@ -681,47 +677,28 @@ impl Reader {
         }
         self.open.as_ref().map(|(_, file)| file)
     }
-
-    fn return_scratch(&mut self, buf: Vec<u8>) {
-        if buf.capacity() <= SCRATCH_RETAIN_CAP && buf.capacity() > self.scratch.capacity() {
-            self.scratch = buf;
-        }
-    }
 }
 
 thread_local! {
     static READER: RefCell<Reader> = const { RefCell::new(Reader::new()) };
 }
 
-/// A stored result read back: the thread-local scratch buffer returned on
-/// drop, and the slice of decoded bytes inside it.
+/// A stored result read back: the worker's scratch buffer (given back on
+/// drop), and where the decoded bytes start inside it.
 pub(crate) struct Stored {
-    record: Vec<u8>,
+    record: Scratch,
     start: usize,
-    end: usize,
 }
 
 impl Stored {
     pub(crate) fn bytes(&self) -> &[u8] {
-        &self.record[self.start..self.end]
-    }
-}
-
-impl Drop for Stored {
-    fn drop(&mut self) {
-        let buf = std::mem::take(&mut self.record);
-        if buf.capacity() <= SCRATCH_RETAIN_CAP && !buf.is_empty() {
-            let _ = READER.try_with(|cell| {
-                if let Ok(mut reader) = cell.try_borrow_mut() {
-                    reader.return_scratch(buf);
-                }
-            });
-        }
+        &self.record[self.start..]
     }
 }
 
 /// Why a stored result was not served: this thread has no handle on the
-/// data file, or the record did not check (dropped from the index).
+/// data file or no buffer for the record, or the record did not check
+/// (dropped from the index).
 enum Unread {
     NoReader,
     Bad,
@@ -778,34 +755,23 @@ impl Wanted<'_> {
     /// handle on the data file and reusable scratch buffer.
     fn read(&self, store: &Store, loc: Loc) -> Result<Stored, Unread> {
         let need = loc.record_len() as usize;
-        let (mut record, read) = READER.with(|cell| {
+        let record = READER.with(|cell| {
             let mut reader = cell.borrow_mut();
-            let mut record = std::mem::take(&mut reader.scratch);
-            let Some(file) = reader.file_for(&store.data) else {
-                reader.return_scratch(record);
-                return (Vec::new(), None);
-            };
-            if record.len() < need {
-                record.resize(need, 0);
-            }
-            let ok = read_all_at(file, &mut record[..need], loc.offset).is_ok();
-            (record, Some(ok))
-        });
-        let Some(read) = read else {
-            return Err(Unread::NoReader);
-        };
+            let file = reader.file_for(&store.data).ok_or(Unread::NoReader)?;
+            let mut record = Scratch::read(need).map_err(|_| Unread::NoReader)?;
+            read_all_at(file, &mut record, loc.offset).map_err(|_| Unread::Bad)?;
+            Ok(record)
+        })?;
         let start = RECORD_HEAD + loc.path_len as usize;
-        let slice = &record[..need];
-        let ok = read
-            && slice[..4] == RECORD_MAGIC.to_le_bytes()
+        let slice = &record[..];
+        let ok = slice[..4] == RECORD_MAGIC.to_le_bytes()
             && slice[4..8] == loc.path_len.to_le_bytes()
             && slice[8..RECORD_HEAD] == self.key.0
             && slice[RECORD_HEAD..start] == *self.file.path.as_bytes()
             && zlib_rs::crc32::crc32(0, &slice[start..]) == loc.crc;
         if ok {
-            Ok(Stored { record, start, end: need })
+            Ok(Stored { record, start })
         } else {
-            READER.with(|cell| cell.borrow_mut().return_scratch(std::mem::take(&mut record)));
             Err(Unread::Bad)
         }
     }
@@ -1077,15 +1043,14 @@ mod tests {
         let file = fake_file("G:\\data\\mips.rpf");
 
         let normal = vec![0x5Au8; 256 << 10];
-        let outlier = vec![0xA5u8; SCRATCH_RETAIN_CAP + 4096];
+        let outlier = vec![0xA5u8; RETAIN_CAP + 4096];
         let e_normal = make_entry(&file, 0x100, normal.clone());
         let e_outlier = make_entry(&file, 0x200, outlier.clone());
         let mut write_buf = Vec::new();
         append_entry(&store, &mut files, &e_normal, &mut write_buf).expect("write normal");
         append_entry(&store, &mut files, &e_outlier, &mut write_buf).expect("write outlier");
 
-        READER.with(|c| c.borrow_mut().scratch.clear());
-        READER.with(|c| c.borrow_mut().scratch.shrink_to_fit());
+        super::super::scratch::clear_idle();
 
         let w_normal = Wanted { key: e_normal.key, file: &file };
         let first_ptr = {
@@ -1104,11 +1069,11 @@ mod tests {
         {
             let s = w_outlier.get_from(&store).expect("outlier read");
             assert_eq!(s.bytes(), outlier.as_slice());
-            assert!(s.record.capacity() > SCRATCH_RETAIN_CAP);
+            assert!(s.record.len() > RETAIN_CAP);
         }
-        let retained_cap = READER.with(|c| c.borrow().scratch.capacity());
+        let retained_cap = super::super::scratch::idle_bytes();
         assert!(
-            retained_cap <= SCRATCH_RETAIN_CAP,
+            retained_cap <= RETAIN_CAP,
             "oversized buffer ({retained_cap}) must not be retained in TLS"
         );
     }

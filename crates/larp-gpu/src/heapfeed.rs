@@ -376,11 +376,19 @@ fn coalesce_spans_into(
 }
 
 /// Assembles the exact bytes for coalesced block `[span_start, span_end)` into
-/// `out`: scans `group` to fill uncovered gaps via `read_gap(heap_offset, dst)`
-/// (only called for gaps verified outside `cards_own`, where title memory is
-/// CPU-owned), then sorts `group` by chronological `scratch_off` and replays
-/// all snapshotted writes clipped to `[span_start, span_end)` so later
-/// overlapping writes win byte-for-byte.
+/// `out`: fills uncovered gaps via `read_gap(heap_offset, dst)` (only called
+/// for gaps verified outside `cards_own`, where title memory is CPU-owned) and
+/// replays the snapshotted writes in chronological `scratch_off` order, clipped
+/// to `[span_start, span_end)`, so later overlapping writes win byte-for-byte.
+///
+/// `group` comes in sorted by address (`coalesce_spans_into`) and leaves sorted
+/// by address wherever a later window of the same split group still needs it.
+/// A long overlap chain split into `max_span` windows shares one `group`: each
+/// window looks only at the writes that can reach it (a write is at most
+/// `SMALL_MAX` bytes, so none starting further left than that), not the whole
+/// group, and sorts by capture order only when address order is not already
+/// capture order. Adapted from VODKA v0.7.0 (skuza-oss/vodka ad61e45,
+/// `assemble_block_with`).
 fn assemble_block(
     span_start: u64,
     span_end: u64,
@@ -391,44 +399,86 @@ fn assemble_block(
 ) {
     let block_len = (span_end - span_start) as usize;
     out.resize(block_len, 0);
-    if group.len() > 1 && !group.is_sorted_by_key(|w| w.at) {
-        group.sort_unstable_by_key(|w| w.at);
+    let end_of = |w: &SmallWrite| w.at + u64::from(w.len);
+    let bytes_of =
+        |w: &SmallWrite| &scratch[w.scratch_off as usize..w.scratch_off as usize + w.len as usize];
+    // A pair covering this exact window needs neither a gap scan nor a sort.
+    if let [a, b] = group
+        && a.at == span_start
+        && b.at <= end_of(a)
+        && end_of(a).max(end_of(b)) == span_end
+    {
+        let (older, newer) = if a.scratch_off < b.scratch_off {
+            (*a, *b)
+        } else {
+            (*b, *a)
+        };
+        for w in [older, newer] {
+            let dst = (w.at - span_start) as usize;
+            out[dst..dst + w.len as usize].copy_from_slice(bytes_of(&w));
+        }
+        return;
     }
+    debug_assert!(group.is_sorted_by_key(|w| w.at));
+    // `Feed::queue` buffers only writes of at most `SMALL_MAX` bytes: a longer
+    // one starting further left than `floor` would be missed below.
+    debug_assert!(group.iter().all(|w| w.len as usize <= SMALL_MAX));
+    // Only the writes that can reach this window: none starting at or past its
+    // end, none ending before its start.
+    let floor = span_start.saturating_sub(SMALL_MAX as u64);
+    let first = if group.first().is_some_and(|w| w.at < floor) {
+        group.partition_point(|w| w.at < floor)
+    } else {
+        0
+    };
+    let last = if group.last().is_some_and(|w| w.at >= span_end) {
+        group.partition_point(|w| w.at < span_end)
+    } else {
+        group.len()
+    };
+    let more = last < group.len();
+    let group = &mut group[first..last];
+    // When address order is also capture order, gaps are filled while copying;
+    // otherwise they are found before the sort by capture order.
+    let ordered = group.is_sorted_by_key(|w| w.scratch_off);
     let mut cursor = span_start;
-    for w in group.iter() {
-        let a = w.at.max(span_start);
-        let b = (w.at + u64::from(w.len)).min(span_end);
-        if a >= b {
-            continue;
+    if !ordered {
+        for w in group.iter() {
+            if w.at > cursor {
+                read_gap(
+                    cursor,
+                    &mut out[(cursor - span_start) as usize..(w.at - span_start) as usize],
+                );
+            }
+            cursor = cursor.max(end_of(w));
         }
-        if a > cursor {
-            let gap_len = (a - cursor) as usize;
-            let dst_off = (cursor - span_start) as usize;
-            read_gap(cursor, &mut out[dst_off..dst_off + gap_len]);
-        }
-        if b > cursor {
-            cursor = b;
-        }
-    }
-    if cursor < span_end {
-        let gap_len = (span_end - cursor) as usize;
-        let dst_off = (cursor - span_start) as usize;
-        read_gap(cursor, &mut out[dst_off..dst_off + gap_len]);
-    }
-    if group.len() > 1 {
         group.sort_unstable_by_key(|w| w.scratch_off);
     }
     for w in group.iter() {
         let a = w.at.max(span_start);
-        let b = (w.at + u64::from(w.len)).min(span_end);
+        let b = end_of(w).min(span_end);
         if a >= b {
             continue;
         }
-        let dst_off = (a - span_start) as usize;
+        let dst = (a - span_start) as usize;
+        if ordered {
+            if a > cursor {
+                read_gap(cursor, &mut out[(cursor - span_start) as usize..dst]);
+            }
+            cursor = cursor.max(b);
+        }
         let trim = (a - w.at) as usize;
         let len = (b - a) as usize;
-        let src_off = w.scratch_off as usize + trim;
-        out[dst_off..dst_off + len].copy_from_slice(&scratch[src_off..src_off + len]);
+        out[dst..dst + len].copy_from_slice(&bytes_of(w)[trim..trim + len]);
+    }
+    if cursor < span_end {
+        read_gap(cursor, &mut out[(cursor - span_start) as usize..]);
+    }
+    // Address order back for the next window, even where the only bytes left
+    // for it come from a write straddling this window's end. (`more` implies a
+    // write crossing `span_end` as the chain is built; it is kept as a guard.)
+    if !ordered && (more || cursor > span_end) {
+        group.sort_unstable_by_key(|w| w.at);
     }
 }
 
@@ -794,6 +844,8 @@ impl Feed {
     fn queue(&mut self, start: usize, from: usize, to: usize, made: &mut Option<Made>) -> Result<(), Want> {
         let byte_len = to - from;
         debug_assert!(byte_len > 0);
+        // Only writes of at most `SMALL_MAX` bytes are buffered: `assemble_block`
+        // finds a window's writes by that bound.
         if coalesce_on() && byte_len <= SMALL_MAX {
             if pending_over_cap(self.pending_small.len(), self.scratch.len(), byte_len) {
                 self.flush_pending(made)?;
@@ -2666,6 +2718,393 @@ mod coalesce_tests {
             gpu[b.start as usize..b.end as usize].copy_from_slice(&out);
         }
         assert_eq!(gpu, expected);
+    }
+
+    /// The assembly as it was before the windowed one, kept as the reference
+    /// for [`windowed_assemble_matches_replay_and_the_old_assembly`] and the
+    /// benchmark below: every window scans and sorts the whole shared group.
+    fn old_assemble_block(
+        span_start: u64,
+        span_end: u64,
+        group: &mut [SmallWrite],
+        scratch: &[u8],
+        out: &mut Vec<u8>,
+        mut read_gap: impl FnMut(u64, &mut [u8]),
+    ) {
+        let block_len = (span_end - span_start) as usize;
+        out.resize(block_len, 0);
+        if group.len() > 1 && !group.is_sorted_by_key(|w| w.at) {
+            group.sort_unstable_by_key(|w| w.at);
+        }
+        let mut cursor = span_start;
+        for w in group.iter() {
+            let a = w.at.max(span_start);
+            let b = (w.at + u64::from(w.len)).min(span_end);
+            if a >= b {
+                continue;
+            }
+            if a > cursor {
+                let gap_len = (a - cursor) as usize;
+                let dst_off = (cursor - span_start) as usize;
+                read_gap(cursor, &mut out[dst_off..dst_off + gap_len]);
+            }
+            if b > cursor {
+                cursor = b;
+            }
+        }
+        if cursor < span_end {
+            let gap_len = (span_end - cursor) as usize;
+            let dst_off = (cursor - span_start) as usize;
+            read_gap(cursor, &mut out[dst_off..dst_off + gap_len]);
+        }
+        if group.len() > 1 {
+            group.sort_unstable_by_key(|w| w.scratch_off);
+        }
+        for w in group.iter() {
+            let a = w.at.max(span_start);
+            let b = (w.at + u64::from(w.len)).min(span_end);
+            if a >= b {
+                continue;
+            }
+            let dst_off = (a - span_start) as usize;
+            let trim = (a - w.at) as usize;
+            let len = (b - a) as usize;
+            let src_off = w.scratch_off as usize + trim;
+            out[dst_off..dst_off + len].copy_from_slice(&scratch[src_off..src_off + len]);
+        }
+    }
+
+    /// Deterministic xorshift, so a failure names a reproducible round.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    /// `count` snapshots of title memory taken in capture order (their
+    /// `scratch_off` order), at addresses inside `space` bytes; `title` is
+    /// written after each snapshot is taken, so a gap read over an announced
+    /// byte would return something no snapshot holds.
+    fn captured(
+        rng: &mut Rng,
+        count: usize,
+        space: u64,
+        max_len: u64,
+        title: &mut [u8],
+    ) -> (Vec<SmallWrite>, Vec<u8>) {
+        let mut writes = Vec::with_capacity(count);
+        let mut scratch = Vec::new();
+        for i in 0..count {
+            let len = 1 + rng.below(max_len);
+            let at = rng.below(space - len + 1);
+            let value = (i % 127) as u8 + 1;
+            let off = scratch.len() as u32;
+            scratch.extend(std::iter::repeat_n(value, len as usize));
+            writes.push(SmallWrite {
+                at,
+                scratch_off: off,
+                len: len as u32,
+            });
+            title[at as usize..(at + len) as usize].fill(value + 128);
+        }
+        (writes, scratch)
+    }
+
+    #[test]
+    fn windowed_assemble_matches_replay_and_the_old_assembly() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for round in 0..300 {
+            let space = [256u64, 4096, 3 * SMALL_MAX as u64, 64 << 10][round % 4];
+            let max_len = [16u64, 300, SMALL_MAX as u64][round % 3].min(space);
+            let count = 1 + rng.below(120) as usize;
+            let mut title: Vec<u8> = (0..space).map(|i| (i % 97) as u8).collect();
+            let (mut writes, scratch) = captured(&mut rng, count, space, max_len, &mut title);
+            // Capture order shuffled against address order in half the rounds.
+            if round % 2 == 1 {
+                for i in (1..writes.len()).rev() {
+                    let j = rng.below(i as u64 + 1) as usize;
+                    writes.swap(i, j);
+                }
+            }
+            // What the card must hold: title memory where nothing was
+            // announced, each announced byte as its newest snapshot had it.
+            let mut expected = title.clone();
+            let mut covered = vec![false; space as usize];
+            let mut by_capture = writes.clone();
+            by_capture.sort_unstable_by_key(|w| w.scratch_off);
+            for w in &by_capture {
+                let (a, b) = (w.at as usize, (w.at + u64::from(w.len)) as usize);
+                expected[a..b]
+                    .copy_from_slice(&scratch[w.scratch_off as usize..][..w.len as usize]);
+                covered[a..b].fill(true);
+            }
+            let max_gap = [0u64, 16, COALESCE_GAP][round % 3];
+            let max_span = [64u64, 512, 4096, MAX_SPAN_BYTES][(round / 3) % 4];
+            let mut blocks = Vec::new();
+            coalesce_spans_into(
+                &mut writes,
+                0,
+                &[],
+                max_gap,
+                max_span,
+                MAX_BRIDGED_GAP_BYTES,
+                &mut blocks,
+            );
+            let mut old_writes = writes.clone();
+            let (mut out, mut old_out) = (Vec::new(), Vec::new());
+            for b in &blocks {
+                let (start, end) = (b.start as usize, b.end as usize);
+                let mut gaps = Vec::new();
+                let group = &mut writes[b.first..b.first + b.count];
+                assemble_block(b.start, b.end, group, &scratch, &mut out, |at, dst| {
+                    gaps.push((at as usize, dst.len()));
+                    dst.copy_from_slice(&title[at as usize..at as usize + dst.len()]);
+                });
+                assert_eq!(
+                    out,
+                    expected[start..end],
+                    "round {round}: window [{start}, {end})"
+                );
+                // A gap read covers only bytes no snapshot covers.
+                for &(at, len) in &gaps {
+                    assert!(
+                        covered[at..at + len].iter().all(|&c| !c),
+                        "round {round}: gap [{at}, +{len}) read over an announced byte"
+                    );
+                }
+                let old_group = &mut old_writes[b.first..b.first + b.count];
+                old_assemble_block(
+                    b.start,
+                    b.end,
+                    old_group,
+                    &scratch,
+                    &mut old_out,
+                    |at, dst| {
+                        dst.copy_from_slice(&title[at as usize..at as usize + dst.len()]);
+                    },
+                );
+                assert_eq!(
+                    out, old_out,
+                    "round {round}: old and windowed assembly differ on [{start}, {end})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn split_window_leaves_the_shared_group_in_address_order_for_the_next() {
+        // Capture order against address order, so the first window sorts by
+        // capture order; writes straddle its end and start past it, so the
+        // next windows must find the group in address order again.
+        let mut scratch = Vec::new();
+        let mut push = |at: u64, len: u32, value: u8| {
+            let off = scratch.len() as u32;
+            scratch.extend(std::iter::repeat_n(value, len as usize));
+            SmallWrite {
+                at,
+                scratch_off: off,
+                len,
+            }
+        };
+        let oldest_middle = push(96, 128, 2);
+        let tail = push(200, 64, 3);
+        let newest_head = push(0, 160, 1);
+        let mut writes = vec![tail, newest_head, oldest_middle];
+        let mut blocks = Vec::new();
+        coalesce_spans_into(
+            &mut writes,
+            0,
+            &[],
+            0,
+            128,
+            MAX_BRIDGED_GAP_BYTES,
+            &mut blocks,
+        );
+        assert_eq!(
+            blocks.iter().map(|b| (b.start, b.end)).collect::<Vec<_>>(),
+            vec![(0, 128), (128, 256), (256, 264)]
+        );
+        assert!(
+            blocks.iter().all(|b| (b.first, b.count) == (0, 3)),
+            "one group shared by the windows"
+        );
+        let mut out = Vec::new();
+        assemble_block(
+            0,
+            128,
+            &mut writes,
+            &scratch,
+            &mut out,
+            |_, _| unreachable!(),
+        );
+        assert!(
+            writes.is_sorted_by_key(|w| w.at),
+            "the next window searches the group by address"
+        );
+        assert_eq!(out, vec![1u8; 128]);
+        assemble_block(
+            128,
+            256,
+            &mut writes,
+            &scratch,
+            &mut out,
+            |_, _| unreachable!(),
+        );
+        assert!(
+            writes.is_sorted_by_key(|w| w.at),
+            "a write straddles this window's end"
+        );
+        let mut expected = vec![1u8; 32];
+        expected.extend([2u8; 40]);
+        expected.extend([3u8; 56]);
+        assert_eq!(out, expected);
+        assemble_block(
+            256,
+            264,
+            &mut writes,
+            &scratch,
+            &mut out,
+            |_, _| unreachable!(),
+        );
+        assert_eq!(out, vec![3u8; 8]);
+    }
+
+    /// One scenario of the benchmark: the writes as pending holds them, and
+    /// the blocks `coalesce_spans_into` makes of them.
+    struct Scenario {
+        name: &'static str,
+        writes: Vec<SmallWrite>,
+        scratch: Vec<u8>,
+        blocks: Vec<CoalescedBlock>,
+    }
+
+    fn scenario(name: &'static str, mut writes: Vec<SmallWrite>, scratch: Vec<u8>) -> Scenario {
+        let mut blocks = Vec::new();
+        coalesce_spans_into(
+            &mut writes,
+            0,
+            &[],
+            COALESCE_GAP,
+            MAX_SPAN_BYTES,
+            MAX_BRIDGED_GAP_BYTES,
+            &mut blocks,
+        );
+        Scenario {
+            name,
+            writes,
+            scratch,
+            blocks,
+        }
+    }
+
+    /// Microseconds to assemble every overlapping block of `s`, from a fresh
+    /// copy of its address-sorted writes made outside the timing.
+    fn time_assembly(s: &Scenario, old: bool, out: &mut Vec<u8>) -> f64 {
+        let mut writes = s.writes.clone();
+        let mut sink = 0u64;
+        let t = std::time::Instant::now();
+        for b in s.blocks.iter().filter(|b| b.has_overlap) {
+            let group = &mut writes[b.first..b.first + b.count];
+            let gap = |_: u64, dst: &mut [u8]| dst.fill(0x5A);
+            if old {
+                old_assemble_block(b.start, b.end, group, &s.scratch, out, gap);
+            } else {
+                assemble_block(b.start, b.end, group, &s.scratch, out, gap);
+            }
+            sink = sink.wrapping_add(u64::from(out[out.len() / 2]));
+        }
+        let us = t.elapsed().as_secs_f64() * 1e6;
+        std::hint::black_box(sink);
+        us
+    }
+
+    #[test]
+    #[ignore = "manual release benchmark: cargo test --release -p larp-gpu --lib benchmark_assemble_block -- --ignored --nocapture"]
+    fn benchmark_assemble_block() {
+        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        let mut scenarios = Vec::new();
+        // The pending cap's worth (`MAX_PENDING_WRITES`) of 512-byte snapshots,
+        // each overlapping the next: one 2 MiB chain split into eight 256 KiB
+        // windows. Captured in address order, and shuffled against it as
+        // several title threads announcing at once would capture them.
+        for shuffled in [false, true] {
+            let mut order: Vec<u64> = (0..MAX_PENDING_WRITES as u64).collect();
+            if shuffled {
+                for i in (1..order.len()).rev() {
+                    order.swap(i, rng.below(i as u64 + 1) as usize);
+                }
+            }
+            let mut writes = Vec::new();
+            let mut scratch = Vec::new();
+            for &i in &order {
+                writes.push(SmallWrite {
+                    at: i * 256,
+                    scratch_off: scratch.len() as u32,
+                    len: 512,
+                });
+                scratch.extend(std::iter::repeat_n(i as u8, 512));
+            }
+            let name = if shuffled {
+                "split chain, capture shuffled"
+            } else {
+                "split chain, capture in address order"
+            };
+            scenarios.push(scenario(name, writes, scratch));
+        }
+        // 4,000 ranges of 64-256 bytes, 4 KiB apart, each announced twice
+        // (rewritten in the frame): small overlapping blocks, none split.
+        let mut writes = Vec::new();
+        let mut scratch = Vec::new();
+        for pass in 0..2u8 {
+            for i in 0..4000u64 {
+                let len = 64 + (i % 4) * 64;
+                writes.push(SmallWrite {
+                    at: i * 4096,
+                    scratch_off: scratch.len() as u32,
+                    len: len as u32,
+                });
+                scratch.extend(std::iter::repeat_n(pass, len as usize));
+            }
+        }
+        scenarios.push(scenario("4000 ranges rewritten once", writes, scratch));
+        const RUNS: usize = 15;
+        let mut out = Vec::new();
+        for s in &scenarios {
+            let overlapping = s.blocks.iter().filter(|b| b.has_overlap).count();
+            // Warm both up, then alternate base (old) and head (windowed).
+            time_assembly(s, true, &mut out);
+            time_assembly(s, false, &mut out);
+            let (mut base, mut head) = (Vec::new(), Vec::new());
+            for _ in 0..RUNS {
+                base.push(time_assembly(s, true, &mut out));
+                head.push(time_assembly(s, false, &mut out));
+            }
+            base.sort_by(f64::total_cmp);
+            head.sort_by(f64::total_cmp);
+            println!(
+                "{}: {} writes, {} overlapping blocks; base median {:.0} us (min {:.0}, max {:.0}), head median {:.0} us \
+                 (min {:.0}, max {:.0}), {:.1}x",
+                s.name,
+                s.writes.len(),
+                overlapping,
+                base[RUNS / 2],
+                base[0],
+                base[RUNS - 1],
+                head[RUNS / 2],
+                head[0],
+                head[RUNS - 1],
+                base[RUNS / 2] / head[RUNS / 2],
+            );
+        }
     }
 }
 

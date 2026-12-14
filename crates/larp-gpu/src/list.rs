@@ -262,14 +262,19 @@ pub(crate) fn with_recording<R>(
     f: impl FnOnce(&crate::host::HostList, &mut crate::draw::State) -> R,
 ) -> Option<R> {
     // A title list written down (its table is not one of the two below): the list of ours.
-    let this = if this.is_null() { this } else { thin::for_external(this) };
+    let this = if this.is_null() {
+        this
+    } else {
+        thin::for_external(this)
+    };
     if this.is_null() {
         return None;
     }
     // SAFETY: the title passes a command list, ours or not: an object whose first field is
     // its function table.
     let table = unsafe { this.cast::<*const ()>().read() };
-    if table != LIST_FUNCTIONS.0.as_ptr().cast() && table != NEWER_LIST_FUNCTIONS.0.as_ptr().cast() {
+    if table != LIST_FUNCTIONS.0.as_ptr().cast() && table != NEWER_LIST_FUNCTIONS.0.as_ptr().cast()
+    {
         return None;
     }
     // SAFETY: one of our lists, by its table.
@@ -925,7 +930,13 @@ fn new_list(
         list.thin.begin(kind, pipeline);
         return object::hand_out(LIST, list, iid, &LIST_IIDS, out);
     }
-    object::hand_out(LIST, boxed(kind, pipeline, Made::Title), iid, &LIST_IIDS, out)
+    object::hand_out(
+        LIST,
+        boxed(kind, pipeline, Made::Title),
+        iid,
+        &LIST_IIDS,
+        out,
+    )
 }
 
 /// How a list is made ([`boxed`]).
@@ -3167,7 +3178,11 @@ pub(crate) fn table_writing(i: u32) {
 /// written down, the list of ours they are translated into; for what is
 /// keyed by the list until its submission, `crate::dlssfg`).
 pub(crate) fn submitted_as(this: This) -> This {
-    if thin::on() { thin::submitted_as(this) } else { this }
+    if thin::on() {
+        thin::submitted_as(this)
+    } else {
+        this
+    }
 }
 
 #[cfg(test)]

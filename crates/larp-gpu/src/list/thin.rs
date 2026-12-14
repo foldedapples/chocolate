@@ -72,7 +72,9 @@ const MOST_THREADS: usize = 32;
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let asked = std::env::var("LARP_DEFER_LISTS").ok().map(|v| v.trim().to_ascii_lowercase());
+        let asked = std::env::var("LARP_DEFER_LISTS")
+            .ok()
+            .map(|v| v.trim().to_ascii_lowercase());
         let auto = asked.as_deref() == Some("auto");
         if !(auto || asked.as_deref() == Some("1")) {
             return false;
@@ -80,7 +82,10 @@ pub(crate) fn on() -> bool {
         // Asked for but no host device yet: said, so a tester does not take a run without it
         // for one with it (jfm1894 on #3863; every caller today comes after the device).
         if crate::host::host().is_none() {
-            tracing::warn!(asked = asked.as_deref(), "LARP_DEFER_LISTS asked for before the host device was made: off for this run");
+            tracing::warn!(
+                asked = asked.as_deref(),
+                "LARP_DEFER_LISTS asked for before the host device was made: off for this run"
+            );
             return false;
         }
         let _ = AUTO.set(auto);
@@ -233,7 +238,11 @@ impl Front {
             self.words.resize(from + blob.len().div_ceil(8), 0);
             // SAFETY: the words just made hold the bytes; plain data.
             unsafe {
-                std::ptr::copy_nonoverlapping(blob.as_ptr(), self.words.as_mut_ptr().add(from).cast(), blob.len())
+                std::ptr::copy_nonoverlapping(
+                    blob.as_ptr(),
+                    self.words.as_mut_ptr().add(from).cast(),
+                    blob.len(),
+                )
             };
         }
         let len = (self.words.len() - at - 1) as u64;
@@ -244,11 +253,15 @@ impl Front {
     }
 
     fn hand_over(&mut self) {
-        let Some(recording) = &self.recording else { return };
+        let Some(recording) = &self.recording else {
+            return;
+        };
         if self.words.is_empty() {
             return;
         }
-        let fresh = held(&WORDS).take().unwrap_or_else(|| Vec::with_capacity(chunk() + 256));
+        let fresh = held(&WORDS)
+            .take()
+            .unwrap_or_else(|| Vec::with_capacity(chunk() + 256));
         let words = std::mem::replace(&mut self.words, fresh);
         let refs = std::mem::take(&mut self.refs);
         recording.handed.fetch_add(1, Release);
@@ -301,7 +314,10 @@ struct Pool {
 
 impl Pool {
     const fn new() -> Self {
-        Pool { streams: Vec::new(), bytes: 0 }
+        Pool {
+            streams: Vec::new(),
+            bytes: 0,
+        }
     }
 
     fn take(&mut self) -> Option<Vec<u64>> {
@@ -313,7 +329,10 @@ impl Pool {
     /// Keeps `s` if it fits; else it is freed.
     fn keep(&mut self, mut s: Vec<u64>) {
         let bytes = s.capacity() * 8;
-        if self.streams.len() < 1024 && s.capacity() <= 16 * CHUNK && self.bytes + bytes <= POOL_BYTES {
+        if self.streams.len() < 1024
+            && s.capacity() <= 16 * CHUNK
+            && self.bytes + bytes <= POOL_BYTES
+        {
             s.clear();
             self.bytes += bytes;
             self.streams.push(s);
@@ -331,7 +350,6 @@ fn give_back(streams: Vec<Vec<u64>>) {
 /// Recordings with words to translate, waiting for a thread.
 static READY: Mutex<VecDeque<Arc<Recording>>> = Mutex::new(VecDeque::new());
 static WORK: Condvar = Condvar::new();
-
 
 /// Lists of ours no recording uses.
 static BACKS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -409,7 +427,11 @@ impl Recording {
     fn wait(self: &Arc<Self>, whole: bool) {
         let target = self.handed.load(Acquire);
         loop {
-            let finished = if whole { self.done() } else { self.translated.load(Acquire) >= target };
+            let finished = if whole {
+                self.done()
+            } else {
+                self.translated.load(Acquire) >= target
+            };
             if finished {
                 return;
             }
@@ -418,13 +440,20 @@ impl Recording {
                 continue;
             }
             let inner = held(&self.inner);
-            let finished = if whole { self.done() } else { self.translated.load(Acquire) >= target };
+            let finished = if whole {
+                self.done()
+            } else {
+                self.translated.load(Acquire) >= target
+            };
             if finished {
                 return;
             }
             // (Timed: a chunk handed after the check is told too, but a
             // claim of ours races the thread that takes it.)
-            drop(self.moved.wait_timeout(inner, std::time::Duration::from_millis(2)));
+            drop(
+                self.moved
+                    .wait_timeout(inner, std::time::Duration::from_millis(2)),
+            );
         }
     }
 
@@ -471,7 +500,13 @@ impl Recording {
 impl Drop for Recording {
     fn drop(&mut self) {
         let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
-        give_back(inner.chunks.drain(..).chain(std::mem::take(&mut inner.kept)).collect());
+        give_back(
+            inner
+                .chunks
+                .drain(..)
+                .chain(std::mem::take(&mut inner.kept))
+                .collect(),
+        );
         if inner.back != 0 {
             if !inner.closed {
                 // Left in the middle.
@@ -480,7 +515,9 @@ impl Drop for Recording {
             const BACKS_MOST: usize = 256;
             let keep = {
                 let mut backs = held(&BACKS);
-                (backs.len() < BACKS_MOST).then(|| backs.push(inner.back)).is_some()
+                (backs.len() < BACKS_MOST)
+                    .then(|| backs.push(inner.back))
+                    .is_some()
             };
             if !keep {
                 // SAFETY: `back_list` made it with `Box::into_raw`; nobody uses it.
@@ -505,7 +542,8 @@ const RELEASE: usize = 2;
 unsafe fn com(object: This, slot: usize) {
     // SAFETY: every object of ours begins with its table, whose first slots
     // are `IUnknown`'s.
-    let method: extern "system" fn(This) -> u32 = unsafe { std::mem::transmute(*(*object).table().add(slot)) };
+    let method: extern "system" fn(This) -> u32 =
+        unsafe { std::mem::transmute(*(*object).table().add(slot)) };
     method(object);
 }
 
@@ -523,7 +561,9 @@ fn back_list(kind: u32) -> This {
         unsafe { (*(back as *mut List)).kind = kind };
         return back as This;
     }
-    Box::into_raw(super::back_list_boxed(kind)).cast_const().cast()
+    Box::into_raw(super::back_list_boxed(kind))
+        .cast_const()
+        .cast()
 }
 
 thread_local! {
@@ -560,11 +600,17 @@ fn start() {
                 recording.run_guarded();
             }
         };
-        if let Err(e) = std::thread::Builder::new().name(format!("larp-list-{i}")).spawn(worker) {
+        if let Err(e) = std::thread::Builder::new()
+            .name(format!("larp-list-{i}"))
+            .spawn(worker)
+        {
             tracing::warn!(error = %e, "deferred lists: a thread less to translate them");
         }
     }
-    tracing::info!(threads = n, "deferred lists: list calls are written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried)");
+    tracing::info!(
+        threads = n,
+        "deferred lists: list calls are written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried)"
+    );
 }
 
 /// The front of a title list whose calls are written down.
@@ -581,7 +627,8 @@ pub(crate) fn is_front(this: This) -> bool {
     }
     // SAFETY: an object whose first field is its function table.
     let table = unsafe { this.cast::<*const ()>().read() };
-    table == super::THIN_FUNCTIONS.0.as_ptr().cast() || table == super::NEWER_THIN_FUNCTIONS.0.as_ptr().cast()
+    table == super::THIN_FUNCTIONS.0.as_ptr().cast()
+        || table == super::NEWER_THIN_FUNCTIONS.0.as_ptr().cast()
 }
 
 /// The list of ours to use for `this` now, for a call made outside the
@@ -626,7 +673,9 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
         let front = front(l);
         front.close();
         front.submitted = true;
-        let Some(recording) = front.recording.clone() else { continue };
+        let Some(recording) = front.recording.clone() else {
+            continue;
+        };
         if !recording.done() {
             recording.wait(true);
         }
@@ -663,7 +712,8 @@ const TABLES: usize = 128;
 #[repr(align(64))]
 struct Shard(std::sync::RwLock<()>);
 const SHARDS: usize = MOST_THREADS + 1;
-static LOCKS: [[Shard; SHARDS]; TABLES] = [const { [const { Shard(std::sync::RwLock::new(())) }; SHARDS] }; TABLES];
+static LOCKS: [[Shard; SHARDS]; TABLES] =
+    [const { [const { Shard(std::sync::RwLock::new(())) }; SHARDS] }; TABLES];
 
 /// The locks a table has in use: one for each translating thread and one for
 /// the others.
@@ -714,14 +764,24 @@ pub(crate) fn table_writing(i: u32) {
     if i as usize >= TABLES {
         // Tables past the locks' count share them (more waiting, no lock missed): said once.
         static SAID: std::sync::Once = std::sync::Once::new();
-        SAID.call_once(|| tracing::info!(table = i, locks = TABLES, "deferred lists: a table past the lock count; it shares a lock"));
+        SAID.call_once(|| {
+            tracing::info!(
+                table = i,
+                locks = TABLES,
+                "deferred lists: a table past the lock count; it shares a lock"
+            )
+        });
     }
     let table = i as usize % TABLES;
     if !REWRITING.get() || LOCKED.get() >> table & 1 != 0 {
         return;
     }
     HELD.with_borrow_mut(|held| {
-        held.extend(LOCKS[table][..lanes()].iter().map(|s| s.0.write().unwrap_or_else(|e| e.into_inner())));
+        held.extend(
+            LOCKS[table][..lanes()]
+                .iter()
+                .map(|s| s.0.write().unwrap_or_else(|e| e.into_inner())),
+        );
     });
     LOCKED.set(LOCKED.get() | 1 << table);
 }
@@ -733,7 +793,12 @@ pub(crate) fn reading(i: u32) -> Option<std::sync::RwLockReadGuard<'static, ()>>
         return None;
     }
     let lane = SHARD.get().min(lanes() - 1);
-    Some(LOCKS[i as usize % TABLES][lane].0.read().unwrap_or_else(|e| e.into_inner()))
+    Some(
+        LOCKS[i as usize % TABLES][lane]
+            .0
+            .read()
+            .unwrap_or_else(|e| e.into_inner()),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -879,7 +944,11 @@ fn bytes_of<'a, T>(items: *const T, count: usize) -> &'a [u8] {
 
 /// Where the things are in a stream (null for none).
 fn at<T>(w: &[u64], from: usize, count: usize) -> *const T {
-    if count == 0 || from >= w.len() { std::ptr::null() } else { w[from..].as_ptr().cast() }
+    if count == 0 || from >= w.len() {
+        std::ptr::null()
+    } else {
+        w[from..].as_ptr().cast()
+    }
 }
 
 /// [`at`] where an empty array is not null.
@@ -922,7 +991,12 @@ extern "system" fn list_reset(this: This, allocator: This, pipeline: This) -> HR
     front(this).begin(kind, pipeline);
     S_OK
 }
-extern "system" fn list_reset_x(this: This, allocator: This, pipeline: This, _flags: u32) -> HRESULT {
+extern "system" fn list_reset_x(
+    this: This,
+    allocator: This,
+    pipeline: This,
+    _flags: u32,
+) -> HRESULT {
     list_reset(this, allocator, pipeline)
 }
 
@@ -935,7 +1009,10 @@ struct Upload(Vec<u8>, u64, u64);
 /// in order.
 extern "system" fn allocate_upload(this: This, size: u32, alignment: u32) -> *mut u8 {
     let (size, align) = (u64::from(size), (alignment as usize).max(16));
-    let Some(len) = usize::try_from(size).ok().and_then(|s| s.checked_add(align)) else {
+    let Some(len) = usize::try_from(size)
+        .ok()
+        .and_then(|s| s.checked_add(align))
+    else {
         return std::ptr::null_mut();
     };
     if this.is_null() || !align.is_power_of_two() {
@@ -972,7 +1049,11 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
                 f.retain(b.second as This);
             }
         }
-        f.put_with(BARRIER, &[u64::from(count)], &[bytes_of(barriers, count as usize)]);
+        f.put_with(
+            BARRIER,
+            &[u64::from(count)],
+            &[bytes_of(barriers, count as usize)],
+        );
     }
     0
 }
@@ -996,11 +1077,14 @@ fn group_record_size(kind: u32) -> Option<usize> {
 /// The resources a group's records name (none for global barriers).
 fn group_resources(kind: u32, records: &[u8]) -> impl Iterator<Item = This> + '_ {
     let (size, at) = crate::barriers::group_record_resource(kind).unwrap_or((usize::MAX, 0));
-    records.chunks_exact(size.min(records.len().max(1))).filter(move |r| r.len() == size).map(move |r| {
-        let mut word = [0u8; size_of::<usize>()];
-        word.copy_from_slice(&r[at..at + size_of::<usize>()]);
-        usize::from_ne_bytes(word) as This
-    })
+    records
+        .chunks_exact(size.min(records.len().max(1)))
+        .filter(move |r| r.len() == size)
+        .map(move |r| {
+            let mut word = [0u8; size_of::<usize>()];
+            word.copy_from_slice(&r[at..at + size_of::<usize>()]);
+            usize::from_ne_bytes(word) as This
+        })
 }
 
 /// The most groups and records a call has (as `crate::barriers` reads them).
@@ -1016,7 +1100,8 @@ extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
         // SAFETY: the title passes `count` groups.
         let gs = unsafe { std::slice::from_raw_parts(groups.cast::<Group>(), count as usize) };
         gs.iter().all(|g| {
-            group_record_size(g.kind).is_some() && (g.count == 0 || (!g.records.is_null() && g.count <= MOST_RECORDS))
+            group_record_size(g.kind).is_some()
+                && (g.count == 0 || (!g.records.is_null() && g.count <= MOST_RECORDS))
         })
     };
     if !carried {
@@ -1044,15 +1129,27 @@ extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
 
 extern "system" fn viewports(this: This, count: u32, items: *const D3D12_VIEWPORT) {
     let count = if items.is_null() { 0 } else { count };
-    front(this).put_with(VIEWPORTS, &[u64::from(count)], &[bytes_of(items, count as usize)]);
+    front(this).put_with(
+        VIEWPORTS,
+        &[u64::from(count)],
+        &[bytes_of(items, count as usize)],
+    );
 }
 extern "system" fn scissors(this: This, count: u32, items: *const RECT) {
     let count = if items.is_null() { 0 } else { count };
-    front(this).put_with(SCISSORS, &[u64::from(count)], &[bytes_of(items, count as usize)]);
+    front(this).put_with(
+        SCISSORS,
+        &[u64::from(count)],
+        &[bytes_of(items, count as usize)],
+    );
 }
 extern "system" fn blend_factor(this: This, factor: *const [f32; 4]) {
     let given = !factor.is_null();
-    front(this).put_with(BLEND_FACTOR, &[u64::from(given)], &[bytes_of(factor, usize::from(given))]);
+    front(this).put_with(
+        BLEND_FACTOR,
+        &[u64::from(given)],
+        &[bytes_of(factor, usize::from(given))],
+    );
 }
 extern "system" fn heaps(this: This, count: u32, items: *const This) {
     let count = if items.is_null() { 0 } else { count };
@@ -1063,7 +1160,11 @@ extern "system" fn heaps(this: This, count: u32, items: *const This) {
             f.retain(heap);
         }
     }
-    f.put_with(HEAPS, &[u64::from(count)], &[bytes_of(items, count as usize)]);
+    f.put_with(
+        HEAPS,
+        &[u64::from(count)],
+        &[bytes_of(items, count as usize)],
+    );
 }
 fn constants(this: This, op: u64, slot: u32, count: u32, values: *const u32, offset: u32) {
     let count = if values.is_null() { 0 } else { count };
@@ -1073,10 +1174,22 @@ fn constants(this: This, op: u64, slot: u32, count: u32, values: *const u32, off
         &[bytes_of(values, count as usize)],
     );
 }
-extern "system" fn compute_constants(this: This, slot: u32, count: u32, values: *const u32, offset: u32) {
+extern "system" fn compute_constants(
+    this: This,
+    slot: u32,
+    count: u32,
+    values: *const u32,
+    offset: u32,
+) {
     constants(this, COMPUTE_CONSTANTS, slot, count, values, offset);
 }
-extern "system" fn graphics_constants(this: This, slot: u32, count: u32, values: *const u32, offset: u32) {
+extern "system" fn graphics_constants(
+    this: This,
+    slot: u32,
+    count: u32,
+    values: *const u32,
+    offset: u32,
+) {
     constants(this, GRAPHICS_CONSTANTS, slot, count, values, offset);
 }
 
@@ -1086,7 +1199,11 @@ fn bind_table(this: This, compute: bool, slot: u32, handle: u64) {
     let noted = crate::tablefill::noted(handle);
     front(this).put(
         TABLE,
-        &[u64::from(compute) | u64::from(noted.is_some()) << 1 | u64::from(slot) << 32, handle, noted.unwrap_or(0)],
+        &[
+            u64::from(compute) | u64::from(noted.is_some()) << 1 | u64::from(slot) << 32,
+            handle,
+            noted.unwrap_or(0),
+        ],
     );
 }
 extern "system" fn compute_table(this: This, slot: u32, handle: u64) {
@@ -1100,7 +1217,10 @@ extern "system" fn graphics_table(this: This, slot: u32, handle: u64) {
 /// engine's setter stored on this thread (`crate::rootsize`, taken now).
 fn root_view(this: This, compute: bool, uav: bool, slot: u32, address: u64) {
     let size = state::root_size(compute, uav, slot, address);
-    front(this).put(ROOT_VIEW, &[u64::from(compute) | u64::from(slot) << 32, address, size]);
+    front(this).put(
+        ROOT_VIEW,
+        &[u64::from(compute) | u64::from(slot) << 32, address, size],
+    );
 }
 extern "system" fn compute_srv(this: This, slot: u32, address: u64) {
     root_view(this, true, false, slot, address);
@@ -1117,7 +1237,11 @@ extern "system" fn graphics_uav(this: This, slot: u32, address: u64) {
 
 extern "system" fn index_buffer(this: This, view: *const IndexView) {
     let given = !view.is_null();
-    front(this).put_with(INDEX_BUFFER, &[u64::from(given)], &[bytes_of(view, usize::from(given))]);
+    front(this).put_with(
+        INDEX_BUFFER,
+        &[u64::from(given)],
+        &[bytes_of(view, usize::from(given))],
+    );
 }
 extern "system" fn vertex_buffers(this: This, start: u32, count: u32, views: *const VertexView) {
     let given = !views.is_null();
@@ -1127,8 +1251,18 @@ extern "system" fn vertex_buffers(this: This, start: u32, count: u32, views: *co
         &[bytes_of(views, if given { count as usize } else { 0 })],
     );
 }
-extern "system" fn targets(this: This, count: u32, handles: *const u64, one_range: i32, depth: *const u64) {
-    let count = if handles.is_null() { 0 } else { (count as usize).min(8) };
+extern "system" fn targets(
+    this: This,
+    count: u32,
+    handles: *const u64,
+    one_range: i32,
+    depth: *const u64,
+) {
+    let count = if handles.is_null() {
+        0
+    } else {
+        (count as usize).min(8)
+    };
     // SAFETY: the title passes a handle or null.
     let depth = unsafe { depth.as_ref() }.copied().unwrap_or(0);
     let mut records = [0u64; RECORD * 9];
@@ -1136,7 +1270,13 @@ extern "system" fn targets(this: This, count: u32, handles: *const u64, one_rang
     for i in 0..count {
         // SAFETY: the title passes `count` handles, or the first of a range
         // of views 128 bytes apart.
-        let handle = unsafe { if one_range != 0 { *handles + 128 * i as u64 } else { *handles.add(i) } };
+        let handle = unsafe {
+            if one_range != 0 {
+                *handles + 128 * i as u64
+            } else {
+                *handles.add(i)
+            }
+        };
         present |= u64::from(handle != 0) << i;
         records[i * RECORD..(i + 1) * RECORD].copy_from_slice(&record(handle));
     }
@@ -1148,7 +1288,13 @@ extern "system" fn targets(this: This, count: u32, handles: *const u64, one_rang
         &[bytes_of(records.as_ptr(), records.len())],
     );
 }
-extern "system" fn clear_rtv(this: This, handle: u64, color: *const [f32; 4], count: u32, rects: *const Rect) {
+extern "system" fn clear_rtv(
+    this: This,
+    handle: u64,
+    color: *const [f32; 4],
+    count: u32,
+    rects: *const Rect,
+) {
     if handle == 0 || color.is_null() {
         return;
     }
@@ -1157,7 +1303,11 @@ extern "system" fn clear_rtv(this: This, handle: u64, color: *const [f32; 4], co
     front(this).put_with(
         CLEAR_RTV,
         &[u64::from(count)],
-        &[bytes_of(view.as_ptr(), RECORD), bytes_of(color, 1), bytes_of(rects, count as usize)],
+        &[
+            bytes_of(view.as_ptr(), RECORD),
+            bytes_of(color, 1),
+            bytes_of(rects, count as usize),
+        ],
     );
 }
 extern "system" fn clear_dsv(
@@ -1176,8 +1326,15 @@ extern "system" fn clear_dsv(
     let view = record(handle);
     front(this).put_with(
         CLEAR_DSV,
-        &[u64::from(count), u64::from(flags) | u64::from(stencil) << 32, Word::word(depth)],
-        &[bytes_of(view.as_ptr(), RECORD), bytes_of(rects, count as usize)],
+        &[
+            u64::from(count),
+            u64::from(flags) | u64::from(stencil) << 32,
+            Word::word(depth),
+        ],
+        &[
+            bytes_of(view.as_ptr(), RECORD),
+            bytes_of(rects, count as usize),
+        ],
     );
 }
 extern "system" fn copy_texture_region(
@@ -1201,8 +1358,15 @@ extern "system" fn copy_texture_region(
     let boxed = !source_box.is_null();
     f.put_with(
         COPY_TEXTURE,
-        &[u64::from(x) | u64::from(y) << 32, u64::from(z) | u64::from(boxed) << 32],
-        &[bytes_of(dst, 1), bytes_of(src, 1), bytes_of(source_box, usize::from(boxed))],
+        &[
+            u64::from(x) | u64::from(y) << 32,
+            u64::from(z) | u64::from(boxed) << 32,
+        ],
+        &[
+            bytes_of(dst, 1),
+            bytes_of(src, 1),
+            bytes_of(source_box, usize::from(boxed)),
+        ],
     );
 }
 #[allow(clippy::too_many_arguments)] // the method's own arguments
@@ -1241,9 +1405,15 @@ fn translate(list: This, stream: &[u64], abandoned: &AtomicBool) -> (u64, bool) 
             let Upload(block, place, size) = *unsafe { Box::from_raw(w[0] as *mut Upload) };
             // SAFETY: a list of ours, which this thread translates.
             let back = unsafe { &mut *list.cast_mut().cast::<List>() };
-            back.uploads.lock().unwrap_or_else(|e| e.into_inner()).push(block);
+            back.uploads
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(block);
             if back.host.is_some() && !skip {
-                back.state.lock().unwrap_or_else(|e| e.into_inner()).upload_block(place, size);
+                back.state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .upload_block(place, size);
             }
             continue;
         }
@@ -1257,7 +1427,10 @@ fn translate(list: This, stream: &[u64], abandoned: &AtomicBool) -> (u64, bool) 
         match op {
             RESET => {
                 // (Only whether there is an allocator is looked at.)
-                let allocator: This = std::ptr::NonNull::<u64>::dangling().as_ptr().cast_const().cast();
+                let allocator: This = std::ptr::NonNull::<u64>::dangling()
+                    .as_ptr()
+                    .cast_const()
+                    .cast();
                 super::reset(list, allocator, w[0] as This);
             }
             CLOSE => {
@@ -1279,7 +1452,11 @@ fn translate(list: This, stream: &[u64], abandoned: &AtomicBool) -> (u64, bool) 
                     let head = w[2 + k];
                     let (kind, count) = (head as u32, (head >> 32) as u32);
                     let bytes = group_record_size(kind).unwrap_or(0) * count as usize;
-                    groups.push(Group { kind, count, records: at(w, from, bytes) });
+                    groups.push(Group {
+                        kind,
+                        count,
+                        records: at(w, from, bytes),
+                    });
                     from += bytes.div_ceil(8);
                 }
                 super::barrier_groups(list, n as u32, groups.as_ptr().cast());
@@ -1288,16 +1465,26 @@ fn translate(list: This, stream: &[u64], abandoned: &AtomicBool) -> (u64, bool) 
             SCISSORS => state::scissors(list, n as u32, at(w, 1, n)),
             BLEND_FACTOR => state::blend_factor(list, at(w, 1, n)),
             HEAPS => state::heaps(list, n as u32, at(w, 1, n)),
-            COMPUTE_CONSTANTS => {
-                state::compute_constants(list, w[0] as u32, w[1] as u32, at(w, 2, w[1] as usize), (w[0] >> 32) as u32)
-            }
-            GRAPHICS_CONSTANTS => {
-                state::graphics_constants(list, w[0] as u32, w[1] as u32, at(w, 2, w[1] as usize), (w[0] >> 32) as u32)
-            }
+            COMPUTE_CONSTANTS => state::compute_constants(
+                list,
+                w[0] as u32,
+                w[1] as u32,
+                at(w, 2, w[1] as usize),
+                (w[0] >> 32) as u32,
+            ),
+            GRAPHICS_CONSTANTS => state::graphics_constants(
+                list,
+                w[0] as u32,
+                w[1] as u32,
+                at(w, 2, w[1] as usize),
+                (w[0] >> 32) as u32,
+            ),
             TABLE => {
                 let (compute, noted, slot) = (w[0] & 1 != 0, w[0] & 2 != 0, (w[0] >> 32) as u32);
                 let (handle, layout) = (w[1], noted.then_some(w[2]));
-                with_state(list, |_, s| s.set_table_noted(compute, slot, handle, layout));
+                with_state(list, |_, s| {
+                    s.set_table_noted(compute, slot, handle, layout)
+                });
             }
             ROOT_VIEW => {
                 let (compute, slot) = (w[0] & 1 != 0, (w[0] >> 32) as u32);
@@ -1306,7 +1493,11 @@ fn translate(list: This, stream: &[u64], abandoned: &AtomicBool) -> (u64, bool) 
             }
             INDEX_BUFFER => state::index_buffer(list, at(w, 1, n)),
             VERTEX_BUFFERS => {
-                let views = if w[1] != 0 { at_or(w, 2) } else { std::ptr::null() };
+                let views = if w[1] != 0 {
+                    at_or(w, 2)
+                } else {
+                    std::ptr::null()
+                };
                 state::vertex_buffers(list, w[0] as u32, (w[0] >> 32) as u32, views);
             }
             TARGETS => {
@@ -1321,7 +1512,13 @@ fn translate(list: This, stream: &[u64], abandoned: &AtomicBool) -> (u64, bool) 
                 state::targets(list, n as u32, handles.as_ptr(), 0, &depth);
             }
             CLEAR_RTV => {
-                super::clear_rtv(list, w[1..].as_ptr() as u64, at_or(w, 1 + RECORD), n as u32, at(w, 1 + RECORD + 2, n));
+                super::clear_rtv(
+                    list,
+                    w[1..].as_ptr() as u64,
+                    at_or(w, 1 + RECORD),
+                    n as u32,
+                    at(w, 1 + RECORD + 2, n),
+                );
             }
             CLEAR_DSV => {
                 super::clear_dsv(
@@ -1445,7 +1642,10 @@ mod pool_tests {
             pool.keep(Vec::with_capacity(16 * CHUNK));
         }
         assert!(pool.bytes <= POOL_BYTES, "{} bytes kept", pool.bytes);
-        assert_eq!(pool.bytes, pool.streams.iter().map(|s| s.capacity() * 8).sum::<usize>());
+        assert_eq!(
+            pool.bytes,
+            pool.streams.iter().map(|s| s.capacity() * 8).sum::<usize>()
+        );
         // Bigger than a stream is kept at: freed.
         let before = pool.streams.len();
         let mut pool2 = Pool::new();
@@ -1455,7 +1655,10 @@ mod pool_tests {
         let s = pool.take().expect("a stream kept");
         assert!(s.is_empty());
         assert_eq!(pool.streams.len(), before - 1);
-        assert_eq!(pool.bytes, pool.streams.iter().map(|s| s.capacity() * 8).sum::<usize>());
+        assert_eq!(
+            pool.bytes,
+            pool.streams.iter().map(|s| s.capacity() * 8).sum::<usize>()
+        );
         pool.keep(s);
         assert_eq!(pool.streams.len(), before);
         assert!(pool.bytes <= POOL_BYTES);
@@ -1511,7 +1714,10 @@ mod table_tests {
             let thin = table(newer);
             for slot in 0..160 {
                 if plain[slot] == missing[slot] {
-                    assert_eq!(thin[slot], missing[slot], "slot {slot} (newer {newer}) is new in the thin table only");
+                    assert_eq!(
+                        thin[slot], missing[slot],
+                        "slot {slot} (newer {newer}) is new in the thin table only"
+                    );
                     continue;
                 }
                 if kept.contains(&plain[slot]) {
@@ -1595,7 +1801,10 @@ mod upload_tests {
         // SAFETY: 100 bytes were handed out.
         unsafe { std::ptr::write_bytes(place, 0xab, 100) };
         assert_eq!(list.thin.unrecorded.len(), 1);
-        assert!(list.thin.words.is_empty(), "nothing is written down on a closed list");
+        assert!(
+            list.thin.words.is_empty(),
+            "nothing is written down on a closed list"
+        );
     }
 }
 
@@ -1615,7 +1824,10 @@ mod pin_tests {
     }
     extern "system" fn counted_add_ref(this: This) -> u32 {
         // SAFETY: a `Counted` (its first field is the object).
-        unsafe { &*this.cast::<Counted>() }.live.fetch_add(1, Ordering::SeqCst) + 1
+        unsafe { &*this.cast::<Counted>() }
+            .live
+            .fetch_add(1, Ordering::SeqCst)
+            + 1
     }
     extern "system" fn counted_release(this: This) -> u32 {
         // SAFETY: as above.
@@ -1634,7 +1846,11 @@ mod pin_tests {
     };
     fn counted() -> Box<Counted> {
         // The title's own reference.
-        Box::new(Counted { object: Object::new(&COUNTED), live: AtomicU32::new(1), freed: AtomicU32::new(0) })
+        Box::new(Counted {
+            object: Object::new(&COUNTED),
+            live: AtomicU32::new(1),
+            freed: AtomicU32::new(0),
+        })
     }
     fn this_of(c: &Counted) -> This {
         (c as *const Counted).cast()
@@ -1683,7 +1899,10 @@ mod pin_tests {
         // The title lets go of both.
         counted_release(this_of(&pipeline));
         counted_release(this_of(&heap));
-        assert_eq!(pipeline.freed.load(Ordering::SeqCst) + heap.freed.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            pipeline.freed.load(Ordering::SeqCst) + heap.freed.load(Ordering::SeqCst),
+            0
+        );
         // The next reset leaves the recording: freed then, once each.
         list.thin.leave();
         assert_eq!(pipeline.freed.load(Ordering::SeqCst), 1);
@@ -1698,7 +1917,12 @@ mod pin_tests {
         let resource = counted();
         let recording = Recording::new(0);
         counted_add_ref(this_of(&resource));
-        recording.inner.lock().unwrap().refs.push(this_of(&resource) as usize);
+        recording
+            .inner
+            .lock()
+            .unwrap()
+            .refs
+            .push(this_of(&resource) as usize);
         counted_release(this_of(&resource));
         assert_eq!(resource.freed.load(Ordering::SeqCst), 0);
         drop(recording);
@@ -1726,7 +1950,8 @@ mod pin_tests {
         assert_eq!((tex_size, tex_at, buf_size, buf_at), (64, 24, 40, 16));
         let mut records = vec![0u8; 2 * tex_size];
         records[tex_at..tex_at + 8].copy_from_slice(&0x1111usize.to_ne_bytes());
-        records[tex_size + tex_at..tex_size + tex_at + 8].copy_from_slice(&0x2222usize.to_ne_bytes());
+        records[tex_size + tex_at..tex_size + tex_at + 8]
+            .copy_from_slice(&0x2222usize.to_ne_bytes());
         let found: Vec<usize> = group_resources(1, &records).map(|r| r as usize).collect();
         assert_eq!(found, [0x1111, 0x2222]);
         assert_eq!(group_resources(0, &records[..16]).count(), 0);

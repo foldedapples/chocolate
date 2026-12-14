@@ -299,11 +299,7 @@ pub(crate) fn writes(i: u32) -> u64 {
 }
 
 fn write_end(dst: u64, len: u64) -> Option<u64> {
-    if len == 0 {
-        None
-    } else {
-        dst.checked_add(len)
-    }
+    if len == 0 { None } else { dst.checked_add(len) }
 }
 
 /// The device is about to write the view descriptors `[dst, dst + len)`

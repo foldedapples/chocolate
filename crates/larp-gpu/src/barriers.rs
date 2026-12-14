@@ -192,8 +192,14 @@ const _: () = assert!(size_of::<TextureRecord>() == 64);
 /// (`crate::list` `thin`).
 pub(crate) fn group_record_resource(kind: u32) -> Option<(usize, usize)> {
     match kind {
-        GROUP_TEXTURE => Some((size_of::<TextureRecord>(), std::mem::offset_of!(TextureRecord, resource))),
-        GROUP_BUFFER => Some((size_of::<BufferRecord>(), std::mem::offset_of!(BufferRecord, resource))),
+        GROUP_TEXTURE => Some((
+            size_of::<TextureRecord>(),
+            std::mem::offset_of!(TextureRecord, resource),
+        )),
+        GROUP_BUFFER => Some((
+            size_of::<BufferRecord>(),
+            std::mem::offset_of!(BufferRecord, resource),
+        )),
         _ => None,
     }
 }

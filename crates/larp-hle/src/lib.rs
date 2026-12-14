@@ -55,7 +55,6 @@ pub use larp_gpu::dlss;
 pub use larp_gpu::dlssfg;
 pub use larp_gpu::mfg;
 pub use larp_gpu::ffx;
-pub use larp_gpu::list::thin_drain;
 pub use larp_gpu::fsr;
 pub use larp_gpu::sharpen;
 pub use larp_gpu::slfg;
@@ -84,6 +83,10 @@ pub use larp_gpu::wcheap;
 
 use larp_loader::{ImportResolver, Provenance, Resolution};
 use larp_pe::ImportSymbol;
+
+// Kept from the draws being translated while a global table is rewritten
+// (`LARP_DEFER_LISTS`, `apps/chocolate` `hooks`).
+pub use larp_gpu::list::thin_drain;
 
 /// Resolves a title's imports against our runtime and the host.
 #[derive(Debug, Default)]

@@ -134,40 +134,23 @@ impl AtClose {
         #[cfg(not(feature = "diagnostics"))]
         {
             let _ = closed;
-            // Batch the global lock checks (OWNED, COMMITTED, SPANS, VIEWS) once
-            // across the bounding source span instead of acquiring 5 global locks
-            // per 256 B–4 KB fill across all recording threads.
+            // The region checks (taken buffers, committed heaps, the runtime's
+            // remaps, its views) asked once of the span of all the sources,
+            // instead of once per 256 B–4 KB fill: up to three global locks
+            // per fill (COMMITTED, SPANS, VIEWS; OWNED only while a buffer is
+            // taken). Unmeasured in game so far. A span they refuse pays them
+            // once more per close, then every fill goes the per-fill way.
             let mut failed: Vec<usize> = Vec::new();
             let batched = if let Some((min_src, span)) = source_bounds(&self.fills) {
                 if !crate::regions::touches_taken(min_src, span) {
                     if crate::regions::in_committed_heap(min_src, span) {
-                        for (i, &(dst, src, len)) in self.fills.iter().enumerate() {
-                            if len > 0
-                                && !crate::safecopy::copy_known(
-                                    src as *const u8,
-                                    dst as *mut u8,
-                                    len,
-                                )
-                            {
-                                failed.push(i);
-                            }
-                        }
+                        copy_in_place(&self.fills, &mut failed);
                         true
                     } else if let Some(_held) =
                         crate::watch::title_memory_reading_now(min_src, span)
                     {
                         if crate::titleviews::shown(min_src, span) {
-                            for (i, &(dst, src, len)) in self.fills.iter().enumerate() {
-                                if len > 0
-                                    && !crate::safecopy::copy_known(
-                                        src as *const u8,
-                                        dst as *mut u8,
-                                        len,
-                                    )
-                                {
-                                    failed.push(i);
-                                }
-                            }
+                            copy_in_place(&self.fills, &mut failed);
                             true
                         } else {
                             false
@@ -280,6 +263,19 @@ pub(crate) fn line(frames: f64) {
     );
 }
 
+/// The fills `(dst, src, len)` copied in place
+/// (`crate::safecopy::copy_known`), empty ones left out, once the batched
+/// checks passed for the span of their sources; the indices of those whose
+/// read faulted go to `failed`, for the per-fill way.
+#[cfg_attr(feature = "diagnostics", allow(dead_code))]
+fn copy_in_place(fills: &[(usize, usize, usize)], failed: &mut Vec<usize>) {
+    for (i, &(dst, src, len)) in fills.iter().enumerate() {
+        if len > 0 && !crate::safecopy::copy_known(src as *const u8, dst as *mut u8, len) {
+            failed.push(i);
+        }
+    }
+}
+
 /// The span of title memory the sources of `fills` (`(dst, src, len)`)
 /// lie in: its start and length, from the first byte of the lowest to the
 /// end of the highest, empty fills left out. None when every fill is
@@ -323,5 +319,68 @@ mod source_bounds_tests {
             source_bounds(&[(1, usize::MAX - 4, 16)]),
             Some((usize::MAX - 4, 4))
         );
+    }
+}
+
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+mod copy_tests {
+    use super::{AtClose, copy_in_place};
+
+    /// A fill whose read in place faults is left for the per-fill way by
+    /// its index; the others are copied, empty ones untouched.
+    #[test]
+    fn a_faulting_fill_is_left_for_the_per_fill_way() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        // SAFETY: a fresh reservation of one page, never committed, so a
+        // read of it faults; released below.
+        let reserved =
+            unsafe { VirtualAlloc(std::ptr::null(), 0x1000, MEM_RESERVE, PAGE_READWRITE) };
+        assert!(!reserved.is_null());
+        let a: Vec<u8> = (0..64u8).collect();
+        let b: Vec<u8> = (100..132u8).collect();
+        let mut da = vec![0u8; 64];
+        let mut dfault = vec![0u8; 16];
+        let mut dempty = vec![7u8; 4];
+        let mut db = vec![0u8; 32];
+        let fills = [
+            (da.as_mut_ptr() as usize, a.as_ptr() as usize, 64),
+            (dfault.as_mut_ptr() as usize, reserved as usize, 16),
+            (dempty.as_mut_ptr() as usize, reserved as usize, 0),
+            (db.as_mut_ptr() as usize, b.as_ptr() as usize, 32),
+        ];
+        let mut failed = Vec::new();
+        copy_in_place(&fills, &mut failed);
+        // SAFETY: the reservation above, no longer read.
+        unsafe { VirtualFree(reserved, 0, MEM_RELEASE) };
+        assert_eq!(failed, [1]);
+        assert_eq!(da, a);
+        assert_eq!(db, b);
+        assert_eq!(dempty, [7u8; 4]);
+    }
+
+    /// Sources the batched checks refuse (ours, in no committed heap and
+    /// no view of the runtime's): every fill is copied the per-fill way.
+    #[test]
+    fn a_span_the_checks_refuse_copies_each_fill_the_per_fill_way() {
+        let a: Vec<u8> = (0..48u8).collect();
+        let b: Vec<u8> = (200..=255u8).collect();
+        let mut da = vec![0u8; a.len()];
+        let mut db = vec![0u8; b.len()];
+        let mut dempty = vec![9u8; 4];
+        let mut at_close = AtClose {
+            fills: vec![
+                (da.as_mut_ptr() as usize, a.as_ptr() as usize, a.len()),
+                (dempty.as_mut_ptr() as usize, a.as_ptr() as usize, 0),
+                (db.as_mut_ptr() as usize, b.as_ptr() as usize, b.len()),
+            ],
+            ..Default::default()
+        };
+        at_close.run(true);
+        assert!(at_close.is_empty());
+        assert_eq!(da, a);
+        assert_eq!(db, b);
+        assert_eq!(dempty, [9u8; 4]);
     }
 }

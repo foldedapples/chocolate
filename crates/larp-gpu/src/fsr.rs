@@ -383,6 +383,17 @@ fn legacy_state(state: u32) -> u32 {
     MAP.iter().filter(|(bit, _)| state & bit != 0).fold(0, |s, (_, legacy)| s | legacy)
 }
 
+/// A resource state of the runtime's (`ffx::STATE_*`) as a compute list
+/// (`crate::queues::async_compute`) may name it in the barriers the
+/// runtime records from it: without the pixel read, the render target and
+/// the depth attachment, which no compute list names. A state the
+/// dispatch keeps (not moved, [`dispatch`]) holds the compute read or
+/// unordered access the runtime needs, so the use is still stated.
+fn compute_stated(state: u32) -> u32 {
+    const GRAPHICS: u32 = (1 << 3) | (1 << 8) | (1 << 9);
+    state & !GRAPHICS
+}
+
 fn once_failed(what: &str, result: u32) {
     FAILED.fetch_add(1, Relaxed);
     static SAID: AtomicBool = AtomicBool::new(false);
@@ -456,12 +467,23 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             d.command_list = list.list.as_raw();
             for (i, resource) in d.resources.iter_mut().enumerate() {
                 let stated = if moved.iter().any(|m| m.0 == i) { needs(i) } else { title.resources[i].state };
+                let stated = if list.compute_typed() {
+                    compute_stated(stated)
+                } else {
+                    stated
+                };
                 *resource = match host[i] {
                     Some(h) => ffx::resource(h, stated),
                     None => ffx::Resource::NONE,
                 };
             }
             crate::cardzones::own(list, card_name(runtime.library));
+            if list.compute_typed() {
+                crate::queues::illegal_on_compute(
+                    crate::queues::ILLEGAL_FOREIGN,
+                    format_args!("a FidelityFX upscaler dispatch"),
+                );
+            }
             let sharpness = crate::sharpen::strength();
             d.sharpen = u8::from(sharpness > 0.0);
             d.sharpness = sharpness;
@@ -548,6 +570,30 @@ pub(crate) fn report(frames: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{missing_slots, parse_pre_exposure, parse_without_auto_exposure, REQUIRED, RESOURCE_COUNT};
+
+    /// `LARP_ASYNC_COMPUTE`: on a compute list the runtime is not handed
+    /// the pixel read (nor a target's or depth attachment's state), whose
+    /// barriers no compute list may record; the compute read stays.
+    #[test]
+    fn a_compute_list_states_no_pixel_read_to_the_runtime() {
+        use crate::ffx::{STATE_COMPUTE_READ, STATE_PIXEL_COMPUTE_READ, STATE_UNORDERED_ACCESS};
+        assert_eq!(
+            super::compute_stated(STATE_PIXEL_COMPUTE_READ),
+            STATE_COMPUTE_READ
+        );
+        assert_eq!(
+            super::compute_stated(STATE_UNORDERED_ACCESS),
+            STATE_UNORDERED_ACCESS
+        );
+        assert_eq!(
+            super::legacy_state(super::compute_stated(STATE_PIXEL_COMPUTE_READ)),
+            0x40
+        );
+        assert_eq!(
+            super::compute_stated(STATE_COMPUTE_READ | (1 << 8) | (1 << 9)),
+            STATE_COMPUTE_READ
+        );
+    }
 
     #[test]
     fn missing_slots_report_only_absent_required_resources_in_dispatch_order() {

@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 
 use crate::{Console, Unimplemented};
 
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     exe: &Path,
     unimplemented: Unimplemented,
@@ -12,6 +13,7 @@ pub fn run(
     console: Option<Console>,
     stream_budget: Option<u64>,
     card_budget: Option<u64>,
+    menu: Option<bool>,
     title_args: &[String],
 ) -> Result<()> {
     use std::sync::Arc;
@@ -271,8 +273,17 @@ pub fn run(
         larp_hle::modules::d3d12x::set_default_present_cap(1920, 1080);
     }
     drop(original);
-    // Chocolate Menu's settings and cheat file, beside it.
-    if let Some(dir) = larp_hle::runtime::title().settings_file().parent() {
+    // Chocolate Menu's settings and cheat file, beside it; nothing of it at
+    // all when it is off for this session (`larp_hle::trainer::wanted`).
+    let settings_file = larp_hle::runtime::title().settings_file();
+    let (menu_on, by) = larp_hle::trainer::wanted(menu, larp_hle::settings::start_switch(&settings_file, larp_hle::trainer::SETTING));
+    if !menu_on {
+        let by = match by {
+            larp_hle::trainer::WantedBy::CommandLine => "--menu off".to_owned(),
+            _ => format!("{} = 0 in {}", larp_hle::trainer::SETTING, settings_file.with_file_name("menu_style.ini").display()),
+        };
+        println!("menu           Chocolate Menu off for this session ({by}): its key and pad shortcut do nothing");
+    } else if let Some(dir) = settings_file.parent() {
         larp_hle::trainer::load(dir);
     }
     larp_loader::report_crashes();

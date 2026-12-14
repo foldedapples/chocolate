@@ -138,6 +138,36 @@ pub fn load(dir: &Path) {
     *state() = Some(s);
 }
 
+/// The menu-file key of the switch for the menu at every start, which the
+/// F10 menu's start rows and the window before the game set.
+pub const SETTING: &str = "chocolate_menu";
+
+/// Where this start's answer to "Chocolate Menu on?" came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WantedBy {
+    /// `chocolate.exe run ... --menu on|off`.
+    CommandLine,
+    /// `chocolate_menu` in the menu's file (or this session's choice in the
+    /// window before the game).
+    Setting,
+    /// Neither: on, as it always was.
+    Default,
+}
+
+/// Whether Chocolate Menu runs this session: the command line's
+/// `--menu on|off` first, then the saved [`SETTING`], else on. When off,
+/// the run does not [`load`] it: its input poll then finds no state and
+/// gives the title everything (the shortcut does nothing), the engine's
+/// hooks and threads (which start with the menu's first opening) never
+/// start, and nothing is painted at the side.
+pub fn wanted(command_line: Option<bool>, setting: Option<bool>) -> (bool, WantedBy) {
+    match (command_line, setting) {
+        (Some(on), _) => (on, WantedBy::CommandLine),
+        (None, Some(on)) => (on, WantedBy::Setting),
+        (None, None) => (true, WantedBy::Default),
+    }
+}
+
 /// The community packs' folder: `%LOCALAPPDATA%\chocolate\packs`, the
 /// same whether the game was started from the zip or from a launcher
 /// (which give the layer different data folders), and not under the
@@ -271,6 +301,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn the_command_line_then_the_setting_decide_and_the_menu_is_on_by_default() {
+        use WantedBy::*;
+        assert_eq!(wanted(None, None), (true, Default));
+        assert_eq!(wanted(None, Some(false)), (false, Setting));
+        assert_eq!(wanted(None, Some(true)), (true, Setting));
+        // `--menu` wins over the saved setting, either way.
+        assert_eq!(wanted(Some(true), Some(false)), (true, CommandLine));
+        assert_eq!(wanted(Some(false), Some(true)), (false, CommandLine));
+        assert_eq!(wanted(Some(false), None), (false, CommandLine));
+    }
+
+    /// Off, the run never loads the menu: a poll of the input then takes
+    /// nothing (the shortcut key reaches no menu) and it stays shut. (No
+    /// test of this crate loads the menu: the process's state stays empty.)
+    #[test]
+    fn a_menu_that_was_not_loaded_takes_no_input() {
+        let mut pads: [Option<Pad>; PADS] = [None; PADS];
+        let f11 = 0x7A;
+        let taken = input(&[f11], &mut pads, Prompts::Keyboard);
+        assert_eq!(taken, Taken::default());
+        assert!(!is_open());
     }
 
     #[test]

@@ -575,6 +575,29 @@ pub fn menu_value(settings: &Path, key: &str) -> Option<String> {
     menu_values(settings).remove(key)
 }
 
+/// An on/off start option of the menu's own file beside `settings`
+/// (`chocolate_menu`, `prelaunch`; kept as `1` or `0`, the way the F10
+/// menu's start rows write them): none when not kept, so that the reader's
+/// default holds. A value that is no switch word is said and taken as not
+/// kept.
+pub fn start_switch(settings: &Path, key: &str) -> Option<bool> {
+    let value = menu_value(settings, key)?;
+    let on = switch_word(&value);
+    if on.is_none() {
+        tracing::warn!(
+            "settings: {} `{key} = {value}` is not 1 or 0, its default is used",
+            menu_path(settings).display()
+        );
+    }
+    on
+}
+
+/// A start option's switch word as kept in the menu's file: `1` or `0`,
+/// or the words [`switch_value`] takes.
+fn switch_word(value: &str) -> Option<bool> {
+    switch_value(value).map(|v| v != 0.0)
+}
+
 /// The settings file's keys that are the layer's own and no option of the
 /// menu: `larp run` reads them before the title starts ([`layer_value`]).
 pub const LAYER_KEYS: &[&str] = &["pipeline_cache_dir", "keep_graphics_pipelines"];
@@ -661,6 +684,29 @@ mod layer_tests {
         assert_eq!(beside_a_code_page_comment.as_deref(), Some(r"D:\cache"));
         assert_eq!(a_code_page_path, None);
         assert_eq!(menu.as_deref(), Some("series-s"));
+    }
+
+    /// `chocolate_menu` and `prelaunch` as the F10 start rows keep them:
+    /// `1` or `0`; not kept, or a word that is no switch, leaves the
+    /// reader's default.
+    #[test]
+    fn a_start_switch_is_read_from_the_menu_file() {
+        let dir = std::env::temp_dir().join(format!("larp-start-switch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let settings = dir.join("settings.ini");
+        let read = |text: &str| {
+            std::fs::write(dir.join("menu_style.ini"), text).unwrap();
+            super::start_switch(&settings, "chocolate_menu")
+        };
+        let said = [
+            read("chocolate_menu = 0\n"),
+            read("chocolate_menu = 1\n"),
+            read("chocolate_menu = off\nstyle = new\n"),
+            read("style = new\n"),
+            read("chocolate_menu = maybe\n"),
+        ];
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(said, [Some(false), Some(true), Some(false), None, None]);
     }
 
     #[test]

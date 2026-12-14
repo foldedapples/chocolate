@@ -129,6 +129,8 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("LARP_PERF_OVERLAY"),
     },
     Start { key: "advisor", store: Store::Menu, values: ON_OFF, first: Some("LARP_NO_ADVISOR") },
+    // Chocolate Menu at the next start (`crate::trainer::wanted`); `--menu on|off` goes first.
+    Start { key: "chocolate_menu", store: Store::Menu, values: ON_OFF, first: Some("--menu") },
     Start {
         key: "panel_shown",
         store: Store::Menu,

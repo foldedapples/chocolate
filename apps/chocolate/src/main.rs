@@ -170,6 +170,11 @@ enum Command {
         /// programs share, or to run as a smaller card.
         #[arg(long, value_name = "MB", value_parser = parse_budget_mb)]
         card_budget: Option<u64>,
+        /// Chocolate Menu (F11 or the pad shortcut) on or off for this
+        /// start, over `chocolate_menu` in the menu's file (on when neither
+        /// says). Off, none of its hooks, workers or panel start.
+        #[arg(long, value_enum, value_name = "on|off")]
+        menu: Option<Switch>,
         /// Arguments for the title, after `--` (it reads the whole command
         /// line; a title that relaunches itself passes some).
         #[arg(last = true)]
@@ -279,6 +284,19 @@ enum Unimplemented {
     Zero,
 }
 
+/// An on/off choice of the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum Switch {
+    On,
+    Off,
+}
+
+impl Switch {
+    fn on(self) -> bool {
+        self == Switch::On
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Console {
     SeriesX,
@@ -346,10 +364,11 @@ fn main() -> Result<()> {
             console,
             stream_budget,
             card_budget,
+            menu,
             title_args,
         } => {
             // The log's first lines: which larp this is and what it runs on.
-            header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, title_args.len()));
+            header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, menu, title_args.len()));
             // Save the real executable path, then apply the mod alias before
             // querying the driver. Loading `nvapi64.dll` can pull in a
             // `winmm.dll` proxy beside chocolate.exe as its own dependency.
@@ -390,6 +409,7 @@ fn main() -> Result<()> {
                 console,
                 stream_budget,
                 card_budget,
+                menu.map(Switch::on),
                 &title_args,
             )
         }
@@ -531,6 +551,7 @@ mod tests {
 
 /// `larp run`'s options in words, for the log's `launch` line: the ones
 /// given, without the title's path or its arguments' text.
+#[allow(clippy::too_many_arguments)]
 fn run_options(
     unimplemented: Unimplemented,
     strict: bool,
@@ -538,6 +559,7 @@ fn run_options(
     console: Option<Console>,
     stream_budget: Option<u64>,
     card_budget: Option<u64>,
+    menu: Option<Switch>,
     title_args: usize,
 ) -> String {
     let mut options = Vec::new();
@@ -561,6 +583,11 @@ fn run_options(
     if let Some(mb) = card_budget {
         options.push(format!("--card-budget {mb}"));
     }
+    match menu {
+        Some(Switch::On) => options.push("--menu on".to_owned()),
+        Some(Switch::Off) => options.push("--menu off".to_owned()),
+        None => {}
+    }
     if title_args > 0 {
         options.push(format!("{title_args} arguments for the title"));
     }
@@ -571,11 +598,15 @@ fn run_options(
 #[test]
 fn run_options_are_said_without_the_titles_path() {
     assert_eq!(
-        run_options(Unimplemented::Trap, false, true, Some(Console::SeriesS), None, Some(6144), 0),
+        run_options(Unimplemented::Trap, false, true, Some(Console::SeriesS), None, Some(6144), None, 0),
         "--console series-s --execute --card-budget 6144"
     );
     assert_eq!(
-        run_options(Unimplemented::Zero, true, false, None, Some(2500), None, 2),
+        run_options(Unimplemented::Trap, false, true, None, None, None, Some(Switch::Off), 0),
+        "no --console (the settings menu's choice, else Series X) --execute --menu off"
+    );
+    assert_eq!(
+        run_options(Unimplemented::Zero, true, false, None, Some(2500), None, None, 2),
         "no --console (the settings menu's choice, else Series X) --strict --unimplemented zero --stream-budget 2500 2 arguments for the title"
     );
 }

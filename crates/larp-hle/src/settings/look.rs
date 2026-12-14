@@ -91,6 +91,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
             ("look.section.weather", &["weather_fix"]),
             ("look.section.output", &["+stretch"]),
             ("look.section.menu", &["*style", "*see", "*text", "*export", "*import", "*recommend", "*restart"]),
+            ("look.section.start", &["+chocolate_menu"]),
         ],
     ),
     (

@@ -55,6 +55,24 @@ The key can be changed on the **Settings** page: F11, F12, F6 to F1, Insert, Hom
 Delete. F7 to F10 are never offered: the layer uses them (F9 the performance panel, F10 the
 settings menu, F7/F8 in diagnostics builds). The menu's key is never passed to the game.
 
+### Turning it off
+
+Chocolate Menu is on unless you turn it off, either for every start or for one:
+
+- **Every start:** F10 -> Display -> *Starting the game* -> **Chocolate Menu** (or the window
+  before the game), kept as `chocolate_menu = 0` (off) or `1` (on) in `menu_style.ini` beside the
+  title's `settings.ini`. It takes effect at the next start.
+- **One start:** `chocolate.exe run "<game exe>" --execute --menu off` (or `--menu on`), which goes
+  first. The log says `menu           Chocolate Menu off for this session (...)`.
+
+Off, the run never loads the menu: F11 and the pad shortcut reach the game like any other input,
+the trainer engine's hooks and its threads (which only start at the menu's first opening) never
+start, its settings, banner and community packs are not read, and nothing is drawn at the side.
+What still runs either way: the game's clock imports are answered by the menu's game-speed
+module (`trainer::clock`), which at speed 1x is the host's clock behind one load of a flag, and
+the controller poll asks the menu for its share and is told "nothing" (one lock, no work).
+`LARP_NO_MENU_ENGINE=1` is narrower: the menu shows, without its live engine.
+
 ### The pad shortcut
 
 Two buttons pressed together, in either order, within 0.06 s of each other, open and close the
@@ -615,7 +633,8 @@ capture before you open the menu or turn effects on).
 
 | State | How | Label |
 |---|---|---|
-| A. Engine off | `-Env @{ LARP_NO_MENU_ENGINE = '1' }`, open and close the menu once (the switch for the engine; the menu's input reading has no switch) | `menu-off` |
+| A. Engine off | `-Env @{ LARP_NO_MENU_ENGINE = '1' }`, open and close the menu once (the switch for the engine alone) | `menu-off` |
+| A2. Menu off | `-ExtraArgs '--menu','off'` (nothing of the menu is loaded; its input poll finds no menu) | `menu-none` |
 | B. Engine never started | no variable, never open the menu | `menu-unopened` |
 | C. Engine on, menu closed | open the menu once (engine started, `Attached` in the log), close it | `menu-closed` |
 | D. Menu open | the menu open on the Main Menu for the whole capture | `menu-open` |

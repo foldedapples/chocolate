@@ -1,7 +1,8 @@
 # Changelog
 
-What changed for players, newest first. Each published release is a tag `v0.1.0-alpha.N` with a
-Windows FULL zip on the [Releases page](https://github.com/foldedapples/chocolate/releases). The
+What changed for players, newest first. Each published version is a tag with a Windows FULL zip
+on the [Releases page](https://github.com/foldedapples/chocolate/releases): `vX.Y.Z` is a release
+that has been played (GitHub's "Latest"), `vX.Y.Z-alpha.N` a prerelease that has not yet. The
 section for a version is that release's notes; `docs/agents/releasing.md` says how one is made.
 Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
 

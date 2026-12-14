@@ -31,9 +31,10 @@ All commands run in PowerShell from a short-path checkout (for example `C:\src\c
    git push github main v0.1.0-alpha.12
    ```
 
-4. Publish a prerelease with the GitHub CLI (`winget install GitHub.cli`, then `gh auth login`),
-   with the version's section of `CHANGELOG.md` as its notes. GitHub does not make a prerelease
-   the "latest" release, so link the Releases page or the tag, not `/releases/latest`.
+4. Publish with the GitHub CLI (`winget install GitHub.cli`, then `gh auth login`), with the
+   version's section of `CHANGELOG.md` as its notes: `--prerelease --latest=false` for an
+   `-alpha.N`/`-beta.N`/`-rc.N` version, `--latest` (and no `--prerelease`) for a plain `X.Y.Z`
+   that has been played. GitHub's `/releases/latest` is then the newest release.
 
    ```powershell
    gh release create v0.1.0-alpha.12 --prerelease --title "Chocolate v0.1.0-alpha.12 (experimental)" `

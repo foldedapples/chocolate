@@ -76,12 +76,14 @@ character packs (a look and abilities; data only, made by players) from
 %LOCALAPPDATA%\chocolate\packs: put a pack's folder in packs\import and
 choose Import Packs. "chocolate.exe pack-check <folder>" checks one. The
 format is at github.com/foldedapples/chocolate, docs/packs. The pages are Player & Movement,
-Money & Banking, Wardrobe, Vehicles, Weapons & Ammo, Teleport, World &
-Weather, Glitches & Fun, Favorites and Settings. It is built in: there is
+Health & Consumables, Money & Banking, Wardrobe (with Body & Physique),
+Vehicles (with Customize), Weapons & Ammo, Teleport, World & Weather,
+Glitches & Fun, Favorites and Settings. It is built in: there is
 no trainer DLL, cheat file or address to set up. It works with game build
 1.0.2.1; on another build, or while the game loads, a row says
 "unavailable" and nothing is changed. The footer says QUEUED, APPLIED (the
-game's own state confirmed it) or UNAVAILABLE. The menu has nothing for
+game's own state confirmed it), SENT (sent; the game gives nothing to read
+back), FAILED or UNAVAILABLE. The menu has nothing for
 online play and never connects to anything. More: docs/CHOCOLATE-MENU.md in the source repository.
 
 Where your files are

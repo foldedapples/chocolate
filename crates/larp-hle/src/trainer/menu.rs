@@ -397,7 +397,11 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
             act_on(s, act);
             changed = true;
         }
-        if s.menu.open && s.menu.probed.is_none_or(|at| now.saturating_duration_since(at) >= engine::PROBE) {
+        if s.menu.open
+            && s.menu
+                .probed
+                .is_none_or(|at| now.saturating_duration_since(at) >= engine::PROBE)
+        {
             probe(s, now);
         }
         if s.menu.open {
@@ -486,7 +490,11 @@ pub(super) fn packs_found(s: &State) -> (usize, usize) {
 fn probe(s: &mut State, now: Instant) {
     s.menu.probed = Some(now);
     if s.menu.world.facts().session == Session::Ready {
-        s.menu.world.send(m0_trainer_engine::MainThreadCmd::ProbeRefreshDiag { check_weapon_hash: 0 });
+        s.menu
+            .world
+            .send(m0_trainer_engine::MainThreadCmd::ProbeRefreshDiag {
+                check_weapon_hash: 0,
+            });
     }
 }
 
@@ -637,8 +645,15 @@ fn live_items(s: &State, f: &Facts, page: Live) -> Vec<Item> {
                 engine::Shown::Info(t) => Show::Text(t, Tone::Value),
             };
             // The row pressed shows at once that it was taken.
-            let show = if pressed == Some((page, e.key)) { Show::Text(Mark::Working.word().into(), Tone::Rgb(GOLD)) } else { show };
-            Item { fav: e.fav, ..item(e.label, show, Id::Live(page, i, e.key), e.about) }
+            let show = if pressed == Some((page, e.key)) {
+                Show::Text(Mark::Working.word().into(), Tone::Rgb(GOLD))
+            } else {
+                show
+            };
+            Item {
+                fav: e.fav,
+                ..item(e.label, show, Id::Live(page, i, e.key), e.about)
+            }
         })
         .collect()
 }
@@ -830,8 +845,21 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
                 .say(&row.label, Mark::Working, "Checking the files again.");
         }
         Id::Live(page, index, key) => {
-            let done = engine::run(*page, *index, *key, dir, confirm, &mut engine::Ctx { g: s.menu.world.as_mut(), l: &mut s.menu.local, p: &mut s.prefs, a: &mut s.menu.actions });
-            let waits = matches!(&done, engine::Done::Said(o) if o.mark == Mark::Working) && s.menu.actions.working();
+            let done = engine::run(
+                *page,
+                *index,
+                *key,
+                dir,
+                confirm,
+                &mut engine::Ctx {
+                    g: s.menu.world.as_mut(),
+                    l: &mut s.menu.local,
+                    p: &mut s.prefs,
+                    a: &mut s.menu.actions,
+                },
+            );
+            let waits = matches!(&done, engine::Done::Said(o) if o.mark == Mark::Working)
+                && s.menu.actions.working();
             took(s, &row.label, done);
             s.menu.pressed = waits.then_some((*page, *key));
         }
@@ -1271,7 +1299,12 @@ mod tests {
         let t = Instant::now();
         let ms = Duration::from_millis;
         let reads = |g: &Shared| {
-            g.stage().game.sent.iter().filter(|c| matches!(c, Cmd::ProbeRefreshDiag { .. } | Cmd::RefreshCashBalances)).count()
+            g.stage()
+                .game
+                .sent
+                .iter()
+                .filter(|c| matches!(c, Cmd::ProbeRefreshDiag { .. } | Cmd::RefreshCashBalances))
+                .count()
         };
         let mut none: [Option<Pad>; PADS] = [None; PADS];
         let mut at = 0u64;
@@ -1287,7 +1320,10 @@ mod tests {
         assert_eq!(reads(&game), 0);
         // Closed, playing as a dog (watched for the game putting the lead
         // back): the menu looks, and still asks the game's thread nothing.
-        let dog = s.menu.actions.play_as(s.menu.world.as_mut(), 0xD06, "Boxer Dog", true, false);
+        let dog = s
+            .menu
+            .actions
+            .play_as(s.menu.world.as_mut(), 0xD06, "Boxer Dog", true, false);
         assert_eq!(dog.mark, Mark::Working);
         run(&mut s, 50);
         assert!(!s.menu.actions.working() && s.menu.actions.watching());

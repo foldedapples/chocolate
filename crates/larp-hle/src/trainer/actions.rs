@@ -372,9 +372,13 @@ impl Pending {
     /// these on a timer of its own.
     fn probe(&self) -> Option<Cmd> {
         match self {
-            Pending::Deposit { before: Some(_), .. } => Some(Cmd::RefreshCashBalances),
+            Pending::Deposit {
+                before: Some(_), ..
+            } => Some(Cmd::RefreshCashBalances),
             Pending::Wanted { .. } | Pending::Outfit { .. } | Pending::Restore { .. } => {
-                Some(Cmd::ProbeRefreshDiag { check_weapon_hash: 0 })
+                Some(Cmd::ProbeRefreshDiag {
+                    check_weapon_hash: 0,
+                })
             }
             _ => None,
         }
@@ -526,7 +530,11 @@ pub(super) fn dollars(n: i64) -> String {
 
 /// The refill of every weapon's ammo, or of the one in the hands.
 fn refill(all: bool) -> Cmd {
-    if all { Cmd::RefillAllAmmo } else { Cmd::InstantRefillWeaponAmmo }
+    if all {
+        Cmd::RefillAllAmmo
+    } else {
+        Cmd::InstantRefillWeaponAmmo
+    }
 }
 
 fn stars(n: i32) -> String {
@@ -548,7 +556,11 @@ impl Actions {
     }
 
     fn wait(&mut self, p: Pending) {
-        self.pending.push(Waiting { p, seen: None, probed: 0 });
+        self.pending.push(Waiting {
+            p,
+            seen: None,
+            probed: 0,
+        });
     }
 
     /// Whether anything awaits the game's answer.
@@ -840,7 +852,10 @@ impl Actions {
             Cmd::RemoveVehicleLscItem {
                 cat_hash: cat,
                 // What is being fitted, if a part is: the read is of before.
-                item_hash: self.fitting(cat, f.vehicle).filter(|&p| p != 0).unwrap_or(slot.fitted),
+                item_hash: self
+                    .fitting(cat, f.vehicle)
+                    .filter(|&p| p != 0)
+                    .unwrap_or(slot.fitted),
             }
         } else {
             Cmd::ApplyVehicleLscItem {
@@ -932,7 +947,10 @@ impl Actions {
         };
         let hashes: Vec<u32> = gives.iter().map(|w| w.0).filter(|&h| h != 0).collect();
         if hashes.is_empty() {
-            return outcome(Mark::Unavailable, format!("{name}: not a weapon of this game build."));
+            return outcome(
+                Mark::Unavailable,
+                format!("{name}: not a weapon of this game build."),
+            );
         }
         // The same again while it is under way is not given twice.
         if self.busy(|p| matches!(p, Pending::Weapons { hashes: h, .. } if *h == hashes)) {
@@ -952,7 +970,10 @@ impl Actions {
             if let Err(o) = Self::sent(g, refill(refill_all)) {
                 return o;
             }
-            return outcome(Mark::Sent, format!("{name}: given, with a refill of its ammo: sent, unverified."));
+            return outcome(
+                Mark::Sent,
+                format!("{name}: given, with a refill of its ammo: sent, unverified."),
+            );
         }
         self.wait(Pending::Weapons {
             hashes,
@@ -968,7 +989,12 @@ impl Actions {
     /// The part being fitted in category `cat` of `vehicle`, if one is.
     pub(super) fn fitting(&self, cat: u32, vehicle: u64) -> Option<u32> {
         self.pending.iter().find_map(|w| match &w.p {
-            Pending::Part { cat: c, part, vehicle: v, .. } if *c == cat && *v == vehicle => Some(*part),
+            Pending::Part {
+                cat: c,
+                part,
+                vehicle: v,
+                ..
+            } if *c == cat && *v == vehicle => Some(*part),
             _ => None,
         })
     }
@@ -1377,7 +1403,9 @@ impl Actions {
                         *hits = f.weapon_hits;
                         *round = Some(f.ticks);
                         for &h in hashes.iter() {
-                            g.send(Cmd::ProbeRefreshDiag { check_weapon_hash: h });
+                            g.send(Cmd::ProbeRefreshDiag {
+                                check_weapon_hash: h,
+                            });
                         }
                     }
                     return None;
@@ -1398,13 +1426,20 @@ impl Actions {
                     } else {
                         "a refill of the weapon in your hands"
                     };
-                    return Some(outcome(Mark::Confirmed, format!("{what}; {refill} was sent.")));
+                    return Some(outcome(
+                        Mark::Confirmed,
+                        format!("{what}; {refill} was sent."),
+                    ));
                 }
                 if late(*since) {
                     let text = if n == 1 {
-                        format!("{name}: the game did not give it (the inventory does not read it).")
+                        format!(
+                            "{name}: the game did not give it (the inventory does not read it)."
+                        )
                     } else {
-                        format!("{name}: the game reads {has} of the {n} weapons in your inventory.")
+                        format!(
+                            "{name}: the game reads {has} of the {n} weapons in your inventory."
+                        )
                     };
                     return Some(outcome(Mark::Failed, text));
                 }
@@ -1412,7 +1447,9 @@ impl Actions {
                 *hits = f.weapon_hits;
                 *round = Some(f.ticks);
                 for &h in hashes.iter() {
-                    g.send(Cmd::ProbeRefreshDiag { check_weapon_hash: h });
+                    g.send(Cmd::ProbeRefreshDiag {
+                        check_weapon_hash: h,
+                    });
                 }
                 None
             }
@@ -2172,7 +2209,17 @@ pub(super) mod tests {
     fn gives(hashes: &[u32]) -> Vec<(u32, Cmd)> {
         hashes
             .iter()
-            .map(|&h| (h, Cmd::GiveWeapon { hash32: h, award_hash32: 0, ammo_award_hash32: 0, equip: true }))
+            .map(|&h| {
+                (
+                    h,
+                    Cmd::GiveWeapon {
+                        hash32: h,
+                        award_hash32: 0,
+                        ammo_award_hash32: 0,
+                        equip: true,
+                    },
+                )
+            })
             .collect()
     }
 
@@ -2180,13 +2227,22 @@ pub(super) mod tests {
     fn a_weapon_is_confirmed_by_the_games_check_of_the_inventory_and_refilled_after() {
         let (mut a, mut g) = (Actions::default(), Fake::ready());
         let o = a.give_weapons(&mut g, &gives(&[PISTOL]), "Pistol", false, true);
-        assert_eq!((o.mark, o.text.as_str()), (Mark::Working, "Pistol: giving..."));
+        assert_eq!(
+            (o.mark, o.text.as_str()),
+            (Mark::Working, "Pistol: giving...")
+        );
         // The refill waits for the weapon: sent with the give, it would fill
         // the one in the hands before.
-        assert!(matches!(g.sent[..], [Cmd::GiveWeapon { hash32: PISTOL, .. }]));
+        assert!(matches!(
+            g.sent[..],
+            [Cmd::GiveWeapon { hash32: PISTOL, .. }]
+        ));
         // Pressed again while it is under way: not given twice.
         let again = a.give_weapons(&mut g, &gives(&[PISTOL]), "Pistol", false, true);
-        assert_eq!((again.mark, again.text.as_str()), (Mark::Working, "Pistol: still being given."));
+        assert_eq!(
+            (again.mark, again.text.as_str()),
+            (Mark::Working, "Pistol: still being given.")
+        );
         assert_eq!(g.sent.len(), 1);
         let done = settle(&mut a, &mut g);
         assert_eq!(
@@ -2196,9 +2252,28 @@ pub(super) mod tests {
                 "Pistol: given (the game reads it in your inventory); a refill of the weapon in your hands was sent."
             )]
         );
-        let at_give = g.sent.iter().position(|c| matches!(c, Cmd::GiveWeapon { .. })).unwrap();
-        let at_check = g.sent.iter().position(|c| matches!(c, Cmd::ProbeRefreshDiag { check_weapon_hash: PISTOL })).unwrap();
-        let at_refill = g.sent.iter().position(|c| matches!(c, Cmd::InstantRefillWeaponAmmo)).unwrap();
+        let at_give = g
+            .sent
+            .iter()
+            .position(|c| matches!(c, Cmd::GiveWeapon { .. }))
+            .unwrap();
+        let at_check = g
+            .sent
+            .iter()
+            .position(|c| {
+                matches!(
+                    c,
+                    Cmd::ProbeRefreshDiag {
+                        check_weapon_hash: PISTOL
+                    }
+                )
+            })
+            .unwrap();
+        let at_refill = g
+            .sent
+            .iter()
+            .position(|c| matches!(c, Cmd::InstantRefillWeaponAmmo))
+            .unwrap();
         assert!(at_give < at_check && at_check < at_refill);
     }
 
@@ -2206,17 +2281,32 @@ pub(super) mod tests {
     fn a_weapon_the_game_does_not_give_fails_and_an_unchecked_one_is_said_as_sent() {
         let (mut a, mut g) = (Actions::default(), Fake::ready());
         g.refuses_weapon = Some(CARBINE);
-        a.give_weapons(&mut g, &gives(&[PISTOL, CARBINE]), "Loadout of 2", true, true);
+        a.give_weapons(
+            &mut g,
+            &gives(&[PISTOL, CARBINE]),
+            "Loadout of 2",
+            true,
+            true,
+        );
         let done = settle(&mut a, &mut g);
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].mark, Mark::Failed);
-        assert_eq!(done[0].text, "Loadout of 2: the game reads 1 of the 2 weapons in your inventory.");
-        assert!(!g.sent.iter().any(|c| matches!(c, Cmd::RefillAllAmmo)), "no refill for a give not confirmed");
+        assert_eq!(
+            done[0].text,
+            "Loadout of 2: the game reads 1 of the 2 weapons in your inventory."
+        );
+        assert!(
+            !g.sent.iter().any(|c| matches!(c, Cmd::RefillAllAmmo)),
+            "no refill for a give not confirmed"
+        );
         // No check of a weapon in the address table: sent, and said so.
         let (mut a, mut g) = (Actions::default(), Fake::ready());
         let o = a.give_weapons(&mut g, &gives(&[PISTOL]), "Pistol", false, false);
         assert_eq!(o.mark, Mark::Sent);
-        assert!(matches!(g.sent[..], [Cmd::GiveWeapon { .. }, Cmd::InstantRefillWeaponAmmo]));
+        assert!(matches!(
+            g.sent[..],
+            [Cmd::GiveWeapon { .. }, Cmd::InstantRefillWeaponAmmo]
+        ));
         assert!(!a.working());
     }
 
@@ -2225,7 +2315,12 @@ pub(super) mod tests {
         let (mut a, mut g) = (Actions::default(), Fake::ready());
         g.refuses_outfit = Some(33);
         a.outfit(&mut g, 33, "Uniform");
-        let probes = |g: &Fake| g.sent.iter().filter(|c| matches!(c, Cmd::ProbeRefreshDiag { .. })).count();
+        let probes = |g: &Fake| {
+            g.sent
+                .iter()
+                .filter(|c| matches!(c, Cmd::ProbeRefreshDiag { .. }))
+                .count()
+        };
         assert_eq!(probes(&g), 1, "one read with the change");
         for _ in 0..3 {
             g.tick();
@@ -2251,8 +2346,17 @@ pub(super) mod tests {
         let (mut a, mut g) = (Actions::default(), Fake::ready());
         a.outfit(&mut g, 21, "Beach");
         let o = a.outfit(&mut g, 21, "Beach");
-        assert_eq!((o.mark, o.text.as_str()), (Mark::Working, "Beach: still putting it on..."));
-        assert_eq!(g.sent.iter().filter(|c| matches!(c, Cmd::ApplyPedOutfitHandle(21))).count(), 1);
+        assert_eq!(
+            (o.mark, o.text.as_str()),
+            (Mark::Working, "Beach: still putting it on...")
+        );
+        assert_eq!(
+            g.sent
+                .iter()
+                .filter(|c| matches!(c, Cmd::ApplyPedOutfitHandle(21)))
+                .count(),
+            1
+        );
         assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Confirmed);
     }
 
@@ -2263,9 +2367,21 @@ pub(super) mod tests {
         assert_eq!(a.fitting(HOOD, CAR), Some(0xA2));
         let o = a.part(&mut g, HOOD, 0xA2, "Carbon Hood");
         assert_eq!(o.mark, Mark::Working);
-        assert_eq!(g.sent.iter().filter(|c| matches!(c, Cmd::ApplyVehicleLscItem { .. })).count(), 1);
+        assert_eq!(
+            g.sent
+                .iter()
+                .filter(|c| matches!(c, Cmd::ApplyVehicleLscItem { .. }))
+                .count(),
+            1
+        );
         // Taken off before the read: the part asked for is the one removed.
         a.part(&mut g, HOOD, 0, "None");
-        assert!(g.sent.iter().any(|c| matches!(c, Cmd::RemoveVehicleLscItem { cat_hash: HOOD, item_hash: 0xA2 })));
+        assert!(g.sent.iter().any(|c| matches!(
+            c,
+            Cmd::RemoveVehicleLscItem {
+                cat_hash: HOOD,
+                item_hash: 0xA2
+            }
+        )));
     }
 }

@@ -47,7 +47,7 @@ From the source, for a player whose cache did carry over:
 | The NVIDIA driver | Every blob (the blob folder is per adapter and driver, PR #376) |
 
 Next step for the first row: measure the re-description on a warm cache (log timestamps from
-`pipeline warm manifest: made under another build` to the last `listed` pipeline), then decide
+`pipeline warm manifest: none for this build` to the last `listed` pipeline), then decide
 whether the manifest's identity can hash the pieces a blob's name follows from instead of the
 whole executable. The second row is the cost of a translator fix; batch them (AGENTS.md
 `Cache: FULL` milestone).

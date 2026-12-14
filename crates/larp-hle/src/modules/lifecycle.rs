@@ -407,6 +407,49 @@ pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
     });
 }
 
+/// Chocolate Menu as the window before the game chose it for this start
+/// (`chocolate.exe run`), which a new run of this session keeps.
+static MENU_THIS_START: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Says that the window before the game chose Chocolate Menu on or off for
+/// this start: a restart (F10) or the title's relaunch keeps that choice
+/// ([`args_for_a_new_run`]).
+pub fn menu_chosen_for_this_start(on: bool) {
+    let _ = MENU_THIS_START.set(on);
+}
+
+/// Our own arguments for a new run of this session (F10's Restart, the
+/// title's `XLaunchNewGame`): `--no-prelaunch` (instead of any
+/// `--prelaunch`, which conflicts with it), so the window before the game
+/// does not come back partway through a session (it was shown, or skipped,
+/// at the session's start), and `--menu` with this start's choice of
+/// Chocolate Menu when the window made one. Before any `--` (the title's
+/// arguments, which are left as they are).
+pub fn args_for_a_new_run(ours: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    again(ours, MENU_THIS_START.get().copied())
+}
+
+/// [`args_for_a_new_run`] with this start's choice of the menu given.
+fn again(ours: Vec<std::ffi::OsString>, menu: Option<bool>) -> Vec<std::ffi::OsString> {
+    let split = ours.iter().position(|a| a == "--").unwrap_or(ours.len());
+    let mut rest = ours;
+    let title = rest.split_off(split);
+    let mut out: Vec<std::ffi::OsString> = rest
+        .into_iter()
+        .filter(|a| a != "--prelaunch" && a != "--no-prelaunch")
+        .collect();
+    out.push("--no-prelaunch".into());
+    let menu_given = out
+        .iter()
+        .any(|a| a == "--menu" || a.to_str().is_some_and(|a| a.starts_with("--menu=")));
+    if let (Some(on), false) = (menu, menu_given) {
+        out.push("--menu".into());
+        out.push(if on { "on" } else { "off" }.into());
+    }
+    out.extend(title);
+    out
+}
+
 /// Set in the environment of a relaunched `larp`: an inherited handle
 /// of the process it replaces.
 const RELAUNCHED_FROM: &str = "LARP_RELAUNCHED_FROM";
@@ -495,6 +538,64 @@ pub(crate) fn module() -> HleModule {
             hle_export!(CreateWindowExW),
             hle_export!(CreateWindowExA),
         ],
+    }
+}
+
+#[cfg(test)]
+mod new_run_tests {
+    use super::again;
+    use std::ffi::OsString;
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    /// A restart or relaunch never shows the window before the game again,
+    /// keeps this start's choice of the menu, and leaves the title's
+    /// arguments after `--` alone.
+    #[test]
+    fn a_new_run_skips_the_window_and_keeps_this_starts_menu() {
+        assert_eq!(
+            again(args(&["run", "g.exe", "--execute"]), None),
+            args(&["run", "g.exe", "--execute", "--no-prelaunch"])
+        );
+        assert_eq!(
+            again(
+                args(&[
+                    "run",
+                    "g.exe",
+                    "--prelaunch",
+                    "--execute",
+                    "--",
+                    "-x",
+                    "--prelaunch"
+                ]),
+                Some(false)
+            ),
+            args(&[
+                "run",
+                "g.exe",
+                "--execute",
+                "--no-prelaunch",
+                "--menu",
+                "off",
+                "--",
+                "-x",
+                "--prelaunch"
+            ])
+        );
+        // Given once, it is not given twice; a `--menu` already there stays.
+        assert_eq!(
+            again(
+                args(&["run", "g.exe", "--no-prelaunch", "--menu=on"]),
+                Some(false)
+            ),
+            args(&["run", "g.exe", "--menu=on", "--no-prelaunch"])
+        );
+        assert_eq!(
+            again(args(&["run", "g.exe", "--menu", "off"]), Some(true)),
+            args(&["run", "g.exe", "--menu", "off", "--no-prelaunch"])
+        );
     }
 }
 

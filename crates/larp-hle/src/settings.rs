@@ -561,7 +561,11 @@ fn read_text(path: &Path) -> std::io::Result<String> {
 
 /// The menu's own file as key and value.
 fn menu_values(settings: &Path) -> std::collections::BTreeMap<String, String> {
-    let text = read_text(&menu_path(settings)).unwrap_or_default();
+    menu_values_in(&read_text(&menu_path(settings)).unwrap_or_default())
+}
+
+/// The menu file's text as key and value.
+fn menu_values_in(text: &str) -> std::collections::BTreeMap<String, String> {
     text.lines()
         .filter_map(|l| {
             let (k, v) = l.split_once('=')?;
@@ -569,6 +573,20 @@ fn menu_values(settings: &Path) -> std::collections::BTreeMap<String, String> {
         })
         .filter(|(k, v)| !k.is_empty() && !v.is_empty())
         .collect()
+}
+
+/// The menu's own file as key and value, to change and write again: none
+/// yet is empty, but a file that is there and cannot be read is an error
+/// (written from nothing, it would lose every other key), as
+/// [`text_for_writing`] is for the settings file.
+fn menu_values_for_writing(
+    settings: &Path,
+) -> std::io::Result<std::collections::BTreeMap<String, String>> {
+    match read_text(&menu_path(settings)) {
+        Ok(text) => Ok(menu_values_in(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Writes the menu's own file beside `settings` from its keys and values,
@@ -596,10 +614,23 @@ fn text_for_writing(settings: &Path) -> std::io::Result<String> {
 /// the window before the game chose one for this start only
 /// ([`prelaunch::Choices::use_for_this_session`]).
 pub fn menu_value(settings: &Path, key: &str) -> Option<String> {
-    if let Some(value) = session_menu(key) {
-        return value;
+    let session = session_menu(key);
+    menu_value_in(session, settings, key)
+}
+
+/// [`menu_value`] with this session's value of the key given (`None`: no
+/// choice for this start), so that a test need not set the process's.
+fn menu_value_in(session: Option<Option<String>>, settings: &Path, key: &str) -> Option<String> {
+    match session {
+        Some(value) => value,
+        None => menu_values(settings).remove(key),
     }
-    menu_values(settings).remove(key)
+}
+
+/// Whether the window before the game chose the menu file's `key` for
+/// this start only (so the files do not say what the start uses).
+pub fn chosen_for_this_start(key: &str) -> bool {
+    session_menu(key).is_some()
 }
 
 /// What the window before the game chose for this start only, over what
@@ -617,24 +648,29 @@ fn session() -> std::sync::MutexGuard<'static, Option<Session>> {
     SESSION.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+impl Session {
+    /// Its value of a key of the menu's file, if it has one.
+    fn menu(&self, key: &str) -> Option<Option<String>> {
+        self.menu
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+    }
+
+    /// Its choice of an option of the settings file, if it has one.
+    fn pick(&self, key: &str) -> Option<Pick> {
+        self.picks.iter().find(|(k, _)| *k == key).map(|(_, p)| *p)
+    }
+}
+
 /// This session's value of a key of the menu's file, if it has one.
 fn session_menu(key: &str) -> Option<Option<String>> {
-    session()
-        .as_ref()?
-        .menu
-        .iter()
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| v.clone())
+    session().as_ref()?.menu(key)
 }
 
 /// This session's choice of an option of the settings file, if it has one.
 fn session_pick(key: &str) -> Option<Pick> {
-    session()
-        .as_ref()?
-        .picks
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, p)| *p)
+    session().as_ref()?.pick(key)
 }
 
 /// An on/off start option of the menu's own file beside `settings`
@@ -643,7 +679,13 @@ fn session_pick(key: &str) -> Option<Pick> {
 /// default holds. A value that is no switch word is said and taken as not
 /// kept.
 pub fn start_switch(settings: &Path, key: &str) -> Option<bool> {
-    let value = menu_value(settings, key)?;
+    start_switch_in(session_menu(key), settings, key)
+}
+
+/// [`start_switch`] with this session's value of the key given, as
+/// [`menu_value_in`].
+fn start_switch_in(session: Option<Option<String>>, settings: &Path, key: &str) -> Option<bool> {
+    let value = menu_value_in(session, settings, key)?;
     let on = switch_word(&value);
     if on.is_none() {
         tracing::warn!(
@@ -655,8 +697,10 @@ pub fn start_switch(settings: &Path, key: &str) -> Option<bool> {
 }
 
 /// A start option's switch word as kept in the menu's file: `1` or `0`,
-/// or the words [`switch_value`] takes.
-fn switch_word(value: &str) -> Option<bool> {
+/// or the words [`switch_value`] takes. Every reader of `chocolate_menu`
+/// and `prelaunch` goes through it ([`start_switch`], the window before
+/// the game), so they cannot disagree.
+pub fn switch_word(value: &str) -> Option<bool> {
     switch_value(value).map(|v| v != 0.0)
 }
 

@@ -96,9 +96,14 @@ console (automatic, Series X, Series S), Chocolate Menu for this start and at ev
 frame-rate cap, the upscaler and its mode, frame generation, the window itself, and Restore
 defaults. **Launch** saves your changes to the title's `settings.ini` and `menu_style.ini` (the
 files F10 writes) and starts the game; **Launch without saving** uses them for this start only;
-**Quit** or Esc closes it and starts nothing. Arrows choose and change, Enter selects; the mouse
-works too (a right click steps a value back). A controller does not work in it yet. The window is
-closed and freed before the game starts, so nothing of it runs during play.
+**Quit** or Esc closes it and starts nothing. Arrows choose and change, Enter selects; the
+mouse works too once it moves (a right click steps a value back). An Xbox-style (XInput) controller
+works: the D-pad chooses and changes, A selects, B quits. The window is closed and freed before
+the game starts, so nothing of it runs during play.
+
+On a game's first start on a graphics card, auto-optimize writes its recommended settings before
+the window opens, so the window shows what the start will use; quitting the window keeps them (the
+next start would have written the same).
 
 What a command-line option or variable fixes is shown greyed with its source: the packaged
 `series-x.cmd` / `series-s.cmd` pass `--console`, and `options.ini`'s `frame_rate` arrives as
@@ -112,6 +117,12 @@ script). AmericasLauncher's custom runner passes no `--console`, so every row is
   `prelaunch = 0` in `menu_style.ini`).
 - It is not shown without `--execute`, or where the process has no desktop to show it on (a
   service).
+- It is not shown again when the running game starts a new run of itself: F10's Restart, or the
+  title's own relaunch. Those pass `--no-prelaunch`, and `--menu` when the window chose Chocolate
+  Menu for this start. *Launch without saving*'s other choices last until the process ends: the
+  new run reads the files.
+- Under Wine/Proton (Linux, Steam Deck) it is off unless `prelaunch = 1` is kept or `--prelaunch`
+  is given: it has not been tried there yet.
 
 The window is English only for now (its lettering has Latin capitals only).
 

@@ -64,17 +64,28 @@ pub fn stop_playstation_rumble() -> bool {
 /// an empty slot can take up to ~67 ms to answer.
 #[cfg(windows)]
 pub fn xinput_pad_present() -> bool {
-    use windows_sys::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
-    (0..4u32).any(|slot| {
-        let mut state = XINPUT_STATE::default();
-        // SAFETY: room for the state.
-        unsafe { XInputGetState(slot, &mut state) == 0 }
-    })
+    (0..4u32).any(|slot| xinput_buttons(slot).is_some())
 }
 
 #[cfg(not(windows))]
 pub fn xinput_pad_present() -> bool {
     false
+}
+
+/// The buttons held on the XInput pad in `slot` (0 to 3), as
+/// `XINPUT_GAMEPAD.wButtons` has them; none if the slot has no pad. An
+/// empty slot can take up to ~67 ms to answer.
+#[cfg(windows)]
+pub fn xinput_buttons(slot: u32) -> Option<u16> {
+    use windows_sys::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+    let mut state = XINPUT_STATE::default();
+    // SAFETY: room for the state.
+    (unsafe { XInputGetState(slot, &mut state) } == 0).then_some(state.Gamepad.wButtons)
+}
+
+#[cfg(not(windows))]
+pub fn xinput_buttons(_slot: u32) -> Option<u16> {
+    None
 }
 
 /// Installs the DualSense adaptive-trigger, R2 vehicle notch, PS5 rumble curve,

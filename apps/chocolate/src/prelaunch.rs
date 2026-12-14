@@ -14,8 +14,12 @@
 //! (F10 -> Display -> Starting the game, or the window's own row);
 //! `--prelaunch` shows it whatever that says. Painted by Chocolate's own
 //! painter (`larp_gpu::overlay::prelaunch`) and shown with GDI ([`window`]);
-//! the keyboard (arrows, Enter, Esc, Tab) and the mouse work; a pad does not
-//! (yet).
+//! the keyboard (arrows, Enter, Esc, Tab), the mouse and an XInput pad
+//! (D-pad, A, B) work. Under Wine/Proton it is off unless `prelaunch = 1`
+//! or `--prelaunch` says otherwise
+//! ([`larp_hle::settings::prelaunch::shown_by_default`]). A restart (F10)
+//! or the title's relaunch never shows it again
+//! (`larp_hle::modules::lifecycle::args_for_a_new_run`).
 
 #[cfg(windows)]
 mod window;
@@ -36,9 +40,17 @@ const RED: [u8; 3] = [226, 88, 80];
 
 /// Whether the window shows this start: only for a start that runs the
 /// title, on a desktop that can show it; `--no-prelaunch` skips it,
-/// `--prelaunch` shows it, else the saved choice (on when not kept).
-pub fn wanted(execute: bool, skip: bool, show: bool, saved: Option<bool>, desktop: bool) -> bool {
-    execute && desktop && !skip && (show || saved.unwrap_or(true))
+/// `--prelaunch` shows it, else the saved choice (`default` when not kept:
+/// [`start::shown_by_default`]).
+pub fn wanted(
+    execute: bool,
+    skip: bool,
+    show: bool,
+    saved: Option<bool>,
+    desktop: bool,
+    default: bool,
+) -> bool {
+    execute && desktop && !skip && (show || saved.unwrap_or(default))
 }
 
 /// What the start does after the window.
@@ -73,13 +85,24 @@ pub fn before_the_game(exe: &Path, given: &Given) -> Next {
         return go;
     };
     let saved = larp_hle::settings::start_switch(&settings, PRELAUNCH);
-    if !wanted(given.execute, given.skip, given.show, saved, desktop()) {
+    let default = start::shown_by_default();
+    let desktop = desktop();
+    if !wanted(
+        given.execute,
+        given.skip,
+        given.show,
+        saved,
+        desktop,
+        default,
+    ) {
         let why = if given.skip {
-            "--no-prelaunch"
+            "--no-prelaunch (a restart or the title's relaunch gives it too)"
+        } else if !desktop {
+            "no desktop to show it on"
         } else if saved == Some(false) {
             "prelaunch = 0 in menu_style.ini"
         } else {
-            "no desktop to show it on"
+            "off by default under Wine/Proton; prelaunch = 1 or --prelaunch shows it"
         };
         println!("prelaunch      not shown ({why})");
         return go;
@@ -176,6 +199,28 @@ pub enum Key {
     Tab,
 }
 
+/// XInput's buttons (`XINPUT_GAMEPAD.wButtons`) the window takes, and the
+/// key each stands for.
+const PAD: [(u16, Key); 6] = [
+    (0x0001, Key::Up),
+    (0x0002, Key::Down),
+    (0x0004, Key::Left),
+    (0x0008, Key::Right),
+    (0x1000, Key::Enter),  // A
+    (0x2000, Key::Escape), // B
+];
+
+/// The keys a pad's buttons give from one reading (`before`) to the next
+/// (`now`): only a new press, so a button held when the window came (the
+/// A that started the game) does nothing until it is let go and pressed.
+pub fn pad_keys(before: u16, now: u16) -> Vec<Key> {
+    let pressed = now & !before;
+    PAD.iter()
+        .filter(|(bit, _)| pressed & bit != 0)
+        .map(|&(_, key)| key)
+        .collect()
+}
+
 /// The window's state: the choices, the focus, and what the last action
 /// came to.
 pub struct Prelaunch {
@@ -188,6 +233,8 @@ pub struct Prelaunch {
     /// the row for every start).
     menu_now: Option<bool>,
     focus: Target,
+    /// Where the mouse was last said to be, in the window (none yet).
+    pointer: Option<(i32, i32)>,
     note: Option<(String, [u8; 3])>,
     /// What the start's log says of the window.
     said: String,
@@ -211,20 +258,29 @@ impl Prelaunch {
             menu_given,
             menu_now: None,
             focus: Target::Button(LAUNCH),
+            pointer: None,
             note: None,
             said: String::new(),
         }
     }
 
-    /// Chocolate Menu at every start, as the row shows it.
+    /// Chocolate Menu at every start, as the row shows it: read as the
+    /// start reads it (`larp_hle::settings::switch_word`).
     fn menu_default(&self) -> bool {
-        larp_hle::trainer::wanted(
-            None,
-            self.choices
-                .menu(larp_hle::trainer::SETTING)
-                .map(|v| v == "1"),
-        )
-        .0
+        larp_hle::trainer::wanted(None, self.switch(larp_hle::trainer::SETTING)).0
+    }
+
+    /// The window at every start, as the row shows it and the start reads it.
+    fn window_default(&self) -> bool {
+        self.switch(PRELAUNCH)
+            .unwrap_or_else(start::shown_by_default)
+    }
+
+    /// An on/off value of the menu's file, read by the start's own reader.
+    fn switch(&self, key: &str) -> Option<bool> {
+        self.choices
+            .menu(key)
+            .and_then(larp_hle::settings::switch_word)
     }
 
     /// Chocolate Menu for this start.
@@ -298,7 +354,7 @@ impl Prelaunch {
                     .set_menu(larp_hle::trainer::SETTING, Some(if to { "1" } else { "0" }))
             }
             Item::Window => {
-                let on = self.choices.menu(PRELAUNCH) != Some("0");
+                let on = self.window_default();
                 self.choices
                     .set_menu(PRELAUNCH, Some(if on { "0" } else { "1" }))
             }
@@ -386,9 +442,16 @@ impl Prelaunch {
         None
     }
 
-    /// The mouse over a row or a button: it takes the focus.
-    pub fn hover(&mut self, at: Option<Target>) {
-        if let Some(t) = at {
+    /// The mouse at `point`, over a row or a button: it takes the focus,
+    /// once the mouse has moved. The system also says where the mouse is
+    /// when the window comes under it, or is moved or painted under it; a
+    /// mouse resting where the window opens (the screen's middle, over the
+    /// upscaler's rows) would otherwise take the focus from Launch, and
+    /// Enter change a row instead of starting the game.
+    pub fn hover(&mut self, at: Option<Target>, point: (i32, i32)) {
+        let moved = self.pointer.is_some_and(|was| was != point);
+        self.pointer = Some(point);
+        if let (true, Some(t)) = (moved, at) {
             self.focus = t;
         }
     }
@@ -462,7 +525,7 @@ impl Prelaunch {
             focus: self.focus,
             about,
             notes,
-            hints: "Up/Down Choose  Left/Right Change  Enter Select  Esc Quit".into(),
+            hints: "Up/Down Choose  Left/Right Change  Enter/A Select  Esc/B Quit".into(),
             status: if changed {
                 ("Unsaved changes".into(), AMBER)
             } else {
@@ -539,7 +602,7 @@ impl Prelaunch {
             ),
             Item::Window => switch(
                 "This window before the game",
-                self.choices.menu(PRELAUNCH) != Some("0"),
+                self.window_default(),
                 true,
                 Icon::Window,
             ),
@@ -558,6 +621,18 @@ impl Prelaunch {
     /// The card's heading and text for the focus, and its notes.
     fn about(&self) -> ((String, String), Vec<(String, [u8; 3])>) {
         let mut notes = Vec::new();
+        if let Some(why) = self.choices.menu_unreadable() {
+            notes.push((
+                format!(
+                    "{} could not be read ({why}): its choices are not saved.",
+                    self.choices
+                        .settings_file()
+                        .with_file_name("menu_style.ini")
+                        .display()
+                ),
+                RED,
+            ));
+        }
         if let Some(why) = self.choices.unreadable() {
             notes.push((
                 format!(
@@ -600,7 +675,7 @@ impl Prelaunch {
             ),
             (Some(Item::Restore), _) => (
                 "Restore defaults".into(),
-                "Every choice here back at its default: the game's own frame-rate cap, the layer's upscaler, the console by the card, Chocolate Menu and this window on.".into(),
+                "Every choice here back at its default: the game's own frame-rate cap, the layer's upscaler, the console by the card, Chocolate Menu on, and this window on (off under Wine/Proton).".into(),
             ),
             (None, Target::Button(LAUNCH)) => ("Launch".into(), "Saves what you changed to settings.ini and menu_style.ini, then starts the game.".into()),
             (None, Target::Button(LAUNCH_ONLY)) => {
@@ -636,27 +711,31 @@ mod tests {
 
     #[test]
     fn it_shows_for_a_start_on_a_desktop_unless_skipped_or_turned_off() {
-        // execute, skip, show, saved, desktop
-        assert!(wanted(true, false, false, None, true));
-        assert!(wanted(true, false, false, Some(true), true));
-        assert!(!wanted(true, false, false, Some(false), true));
+        // execute, skip, show, saved, desktop, default
+        assert!(wanted(true, false, false, None, true, true));
+        assert!(wanted(true, false, false, Some(true), true, true));
+        assert!(!wanted(true, false, false, Some(false), true, true));
         assert!(
-            wanted(true, false, true, Some(false), true),
+            wanted(true, false, true, Some(false), true, true),
             "--prelaunch shows it once"
         );
         assert!(
-            !wanted(true, true, false, Some(true), true),
+            !wanted(true, true, false, Some(true), true, true),
             "--no-prelaunch skips it"
         );
-        assert!(!wanted(true, true, true, None, true), "and wins");
+        assert!(!wanted(true, true, true, None, true, true), "and wins");
         assert!(
-            !wanted(false, false, true, None, true),
+            !wanted(false, false, true, None, true, true),
             "no window without --execute"
         );
         assert!(
-            !wanted(true, false, true, None, false),
+            !wanted(true, false, true, None, false, true),
             "nor without a desktop"
         );
+        // Off by default (under Wine/Proton): shown only when asked for.
+        assert!(!wanted(true, false, false, None, true, false));
+        assert!(wanted(true, false, false, Some(true), true, false));
+        assert!(wanted(true, false, true, None, true, false));
     }
 
     fn state(
@@ -760,7 +839,8 @@ mod tests {
     fn restore_defaults_and_the_mouse() {
         let (mut p, d) = state("restore", "upscaler = fsr\n", None, None);
         let restore = items().iter().position(|i| *i == Item::Restore).unwrap();
-        p.hover(Some(Target::Row(restore)));
+        p.hover(Some(Target::Row(restore)), (10, 10));
+        p.hover(Some(Target::Row(restore)), (11, 10));
         assert_eq!(p.focus, Target::Row(restore));
         assert_eq!(p.click(Some(Target::Row(restore)), false), None);
         assert_eq!(p.choices.text("upscaler"), "default");
@@ -774,6 +854,66 @@ mod tests {
         assert_eq!(p.click(None, false), None);
         assert_eq!(p.click(Some(Target::Button(QUIT)), false), Some(Next::Quit));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The mouse resting where the window opened (the system says where it
+    /// is when the window comes, and again on a repaint) leaves the focus
+    /// on Launch, so Enter starts the game; a real move takes it.
+    #[test]
+    fn a_mouse_that_has_not_moved_does_not_take_the_focus() {
+        let (mut p, d) = state("hover", "", None, None);
+        let mode = items()
+            .iter()
+            .position(|i| *i == Item::Option("upscaler_mode"))
+            .unwrap();
+        p.hover(Some(Target::Row(mode)), (640, 400));
+        p.hover(Some(Target::Row(mode)), (640, 400));
+        assert_eq!(p.focus, Target::Button(LAUNCH));
+        assert_eq!(p.key(Key::Enter), Some(Next::Start { menu: None }));
+        p.hover(Some(Target::Row(mode)), (642, 401));
+        assert_eq!(p.focus, Target::Row(mode));
+        // Off every row and button, the focus stays where it was.
+        p.hover(None, (5, 5));
+        assert_eq!(p.focus, Target::Row(mode));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A pad's new presses only: D-pad, A (Enter) and B (Esc); a button
+    /// already held does nothing again.
+    #[test]
+    fn a_pad_gives_keys_on_new_presses_only() {
+        assert_eq!(pad_keys(0, 0x1000), vec![Key::Enter]);
+        assert_eq!(pad_keys(0x1000, 0x1000), Vec::<Key>::new());
+        assert_eq!(pad_keys(0x1000, 0x1002), vec![Key::Down]);
+        assert_eq!(pad_keys(0, 0x2000 | 0x0001), vec![Key::Up, Key::Escape]);
+        // X, Y, Start: nothing here.
+        assert_eq!(pad_keys(0, 0x4000 | 0x8000 | 0x0010), Vec::<Key>::new());
+    }
+
+    /// The switches of the menu's file are read as the start reads them
+    /// (`larp_hle::settings::switch_word`): `on`, `no` and the rest too.
+    #[test]
+    fn switch_words_are_read_as_the_start_reads_them() {
+        let d = folder("switch-words", "");
+        std::fs::write(
+            d.join("menu_style.ini"),
+            "chocolate_menu = on\nprelaunch = no\n",
+        )
+        .unwrap();
+        let p = Prelaunch::new(
+            Choices::read_from(&d.join("settings.ini"), |_| None),
+            Path::new("game.exe"),
+            None,
+            None,
+        );
+        let start = (
+            larp_hle::settings::start_switch(&d.join("settings.ini"), larp_hle::trainer::SETTING),
+            larp_hle::settings::start_switch(&d.join("settings.ini"), PRELAUNCH),
+        );
+        let shown = (p.menu_default(), p.menu_this_start(), p.window_default());
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(start, (Some(true), Some(false)));
+        assert_eq!(shown, (true, true, false));
     }
 
     /// The window's pictures for the docs: `docs/images/prelaunch/*.rgba`

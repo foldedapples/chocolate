@@ -400,7 +400,13 @@ fn main() -> Result<()> {
             };
             let menu = match prelaunch::before_the_game(&exe, &given) {
                 prelaunch::Next::Quit => return Ok(()),
-                prelaunch::Next::Start { menu: chosen } => chosen.or(given.menu),
+                prelaunch::Next::Start { menu: chosen } => {
+                    // Kept by a restart (F10) or the title's relaunch.
+                    if let Some(on) = chosen {
+                        larp_hle::modules::lifecycle::menu_chosen_for_this_start(on);
+                    }
+                    chosen.or(given.menu)
+                }
             };
             // Save the real executable path, then apply the mod alias before
             // querying the driver. Loading `nvapi64.dll` can pull in a
@@ -510,6 +516,39 @@ fn pack_check(folder: Option<PathBuf>) -> Result<()> {
 mod tests {
     use super::{describe_game_dir, parse_budget_mb, title_profile_paths, Cli};
     use clap::Parser;
+
+    /// A restart (F10) or the title's relaunch gives our own arguments
+    /// back with `--no-prelaunch`: they still parse (a `--prelaunch` given
+    /// at the start would conflict) and skip the window before the game.
+    #[test]
+    fn a_new_runs_arguments_parse_and_skip_the_window() {
+        let ours = [
+            "run",
+            "game.exe",
+            "--execute",
+            "--prelaunch",
+            "--",
+            "-title",
+        ]
+        .map(std::ffi::OsString::from)
+        .to_vec();
+        let again = larp_hle::modules::lifecycle::args_for_a_new_run(ours);
+        let cli = Cli::try_parse_from(std::iter::once("chocolate".into()).chain(again))
+            .expect("a new run's arguments parse");
+        match cli.command {
+            super::Command::Run {
+                no_prelaunch,
+                show_prelaunch,
+                execute,
+                title_args,
+                ..
+            } => {
+                assert!(no_prelaunch && !show_prelaunch && execute);
+                assert_eq!(title_args, ["-title"]);
+            }
+            _ => panic!("not `run`"),
+        }
+    }
 
     #[test]
     fn budget_parser_accepts_positive_values_without_shift_overflow() {

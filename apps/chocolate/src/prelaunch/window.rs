@@ -27,11 +27,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetClientRect, GetMessageW, IDC_ARROW, IDI_APPLICATION, IsIconic, IsWindowVisible, LoadCursorW,
-    LoadIconW, MSG, PostQuitMessage, RegisterClassExW, SPI_GETWORKAREA, SW_SHOW, SW_SHOWNORMAL,
-    SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT, WM_PRINTCLIENT,
-    WM_RBUTTONDOWN, WM_SIZE, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    LoadIconW, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SPI_GETWORKAREA, SW_SHOW,
+    SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_PAINT,
+    WM_PRINTCLIENT, WM_RBUTTONDOWN, WM_SIZE, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX,
+    WS_OVERLAPPED, WS_SYSMENU,
 };
 
 use super::{Key, Next, Prelaunch};
@@ -175,12 +176,14 @@ pub fn show(state: &mut Prelaunch) -> Result<Option<Next>, String> {
                 ShowWindow(hwnd, SW_SHOWNORMAL);
             }
             SetForegroundWindow(hwnd);
+            let pads = Pads::start(hwnd);
             let mut msg: MSG = std::mem::zeroed();
             // Until WM_QUIT, which the window's end posts.
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            pads.stop();
             Ok(SHOWN.with(|s| s.borrow().as_ref().and_then(|s| s.next)))
         };
         SHOWN.with(|s| *s.borrow_mut() = None);
@@ -189,6 +192,67 @@ pub fn show(state: &mut Prelaunch) -> Result<Option<Next>, String> {
             SetThreadDpiAwarenessContext(was);
         }
         result
+    }
+}
+
+/// A pad's press, posted to the window: `wparam` is its button's place in
+/// [`super::PAD`].
+const PAD_KEY: u32 = WM_APP + 1;
+
+/// The thread that reads the XInput pads while the window shows and posts
+/// their new presses to it: off the window's thread, as a slot with no pad
+/// can take ~67 ms to answer. A slot with a pad is read every 30 ms, an
+/// empty one about once a second (a pad plugged in while the window shows).
+struct Pads {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Pads {
+    fn start(hwnd: HWND) -> Pads {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        // The window's handle, as a number to cross to the thread; posting to
+        // it after the window is gone fails and does nothing.
+        let window = hwnd as usize;
+        let thread = std::thread::Builder::new()
+            .name("prelaunch pads".into())
+            .spawn(move || {
+                // Each slot's buttons last read; none: no pad there (yet).
+                let mut held: [Option<u16>; 4] = [None; 4];
+                let mut tick = 0u32;
+                while !stopped.load(Ordering::Relaxed) {
+                    for (slot, was) in held.iter_mut().enumerate() {
+                        if was.is_none() && tick % 32 != slot as u32 * 8 {
+                            continue;
+                        }
+                        let now = larp_hle::modules::gameinput::xinput_buttons(slot as u32);
+                        // A pad's first reading only says what is held.
+                        if let (Some(before), Some(now)) = (*was, now) {
+                            for key in super::pad_keys(before, now) {
+                                let at = super::PAD.iter().position(|(_, k)| *k == key);
+                                if let Some(at) = at {
+                                    // SAFETY: posts a message with plain numbers.
+                                    unsafe { PostMessageW(window as HWND, PAD_KEY, at, 0) };
+                                }
+                            }
+                        }
+                        *was = now;
+                    }
+                    tick = tick.wrapping_add(1);
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                }
+            })
+            .ok();
+        Pads { stop, thread }
+    }
+
+    fn stop(self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(t) = self.thread {
+            let _ = t.join();
+        }
     }
 }
 
@@ -284,11 +348,22 @@ unsafe extern "system" fn procedure(
             let (x, y) = point();
             let before = with_state_focus();
             with_state(|p, layout| {
-                p.hover(layout.and_then(|l| l.hit(x, y)));
+                p.hover(layout.and_then(|l| l.hit(x, y)), (x as i32, y as i32));
                 None
             });
             if with_state_focus() != before {
                 redraw();
+            }
+            0
+        }
+        // A pad's press, from the thread that reads the pads.
+        PAD_KEY => {
+            if let Some(&(_, key)) = super::PAD.get(wparam) {
+                let next = with_state(|p, _| p.key(key));
+                redraw();
+                if next.is_some() {
+                    close();
+                }
             }
             0
         }

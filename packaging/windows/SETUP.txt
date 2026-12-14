@@ -19,7 +19,7 @@ First setup
 4. A window shows before the game: Chocolate Menu on or off, the frame-rate
    cap, the upscaler and frame generation. Enter launches (Launch saves your
    changes; Launch without saving keeps them for this start only); Esc
-   quits. The console comes from the script, and options.ini's frame_rate
+   quits. A controller's D-pad, A and B work too. The console comes from the script, and options.ini's frame_rate
    wins over the window's. Turn the window off with its own row or in F10
    (Display, Starting the game).
 

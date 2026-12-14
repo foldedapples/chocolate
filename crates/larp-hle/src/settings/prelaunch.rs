@@ -29,6 +29,14 @@ pub const CONSOLE: &str = "console";
 /// The menu's file: whether the window shows before the game (`1`, `0`;
 /// not kept, on).
 pub const PRELAUNCH: &str = "prelaunch";
+/// Whether the window shows before the game where `prelaunch` is not kept:
+/// on, but off under Wine/Proton, where it was never run and a pad is often
+/// the only input (a Steam Deck in Game Mode); `prelaunch = 1` or
+/// `--prelaunch` shows it there.
+pub fn shown_by_default() -> bool {
+    !larp_gpu::hwinfo::on_wine()
+}
+
 /// The menu's file keys the window offers (with `crate::trainer::SETTING`).
 const MENU_KEYS: [&str; 3] = [CONSOLE, crate::trainer::SETTING, PRELAUNCH];
 
@@ -74,6 +82,8 @@ pub struct Choices {
     saved_menu: BTreeMap<&'static str, Option<String>>,
     /// Why the settings file is not read (it is there, and could not be).
     unreadable: Option<String>,
+    /// Why the menu's file is not read (it is there, and could not be).
+    menu_unreadable: Option<String>,
 }
 
 impl Choices {
@@ -116,7 +126,10 @@ impl Choices {
                 }
             }
         }
-        let kept = super::menu_values(settings);
+        let (kept, menu_unreadable) = match super::menu_values_for_writing(settings) {
+            Ok(kept) => (kept, None),
+            Err(e) => (BTreeMap::new(), Some(e.to_string())),
+        };
         let menu: BTreeMap<&'static str, Option<String>> = MENU_KEYS
             .iter()
             .map(|&k| (k, kept.get(k).cloned()))
@@ -130,6 +143,7 @@ impl Choices {
             saved_menu: menu.clone(),
             menu,
             unreadable,
+            menu_unreadable,
         }
     }
 
@@ -141,6 +155,11 @@ impl Choices {
     /// Why the settings file cannot be read (and so is not written).
     pub fn unreadable(&self) -> Option<&str> {
         self.unreadable.as_deref()
+    }
+
+    /// Why the menu's file cannot be read (and so is not written).
+    pub fn menu_unreadable(&self) -> Option<&str> {
+        self.menu_unreadable.as_deref()
     }
 
     /// Where the option `key` stands in [`values`]: 0 for `default`.
@@ -283,7 +302,14 @@ impl Choices {
                 std::fs::create_dir_all(dir)
                     .map_err(|e| format!("{} not made ({e})", dir.display()))?;
             }
-            let mut kept = super::menu_values(&self.settings);
+            // Its other keys are kept: a file that is there and cannot be
+            // read is not written, rather than written from nothing.
+            let mut kept = super::menu_values_for_writing(&self.settings).map_err(|e| {
+                format!(
+                    "{} could not be read ({e}), so it is not written",
+                    super::menu_path(&self.settings).display()
+                )
+            })?;
             for (key, value) in &self.menu {
                 if self.saved_menu.get(key) == Some(value) {
                     continue;
@@ -307,6 +333,11 @@ impl Choices {
     /// What changed, for this start only: the files stay as they are, and
     /// the start reads these over them (`super::load`, `super::menu_value`).
     pub fn use_for_this_session(&self) {
+        *super::session() = Some(self.for_this_session());
+    }
+
+    /// What [`Choices::use_for_this_session`] keeps: what changed.
+    fn for_this_session(&self) -> Session {
         let picks = self
             .picks
             .iter()
@@ -319,7 +350,7 @@ impl Choices {
             .filter(|(k, v)| self.saved_menu.get(*k) != Some(*v))
             .map(|(k, v)| ((*k).to_owned(), v.clone()))
             .collect();
-        *super::session() = Some(Session { picks, menu });
+        Session { picks, menu }
     }
 }
 
@@ -483,10 +514,11 @@ upscaler = dlss
     }
 
     /// For this start only: the start reads the window's choices over the
-    /// files, which are not written.
+    /// files, which are not written. The session is given to the readers,
+    /// not set in the process: tests that read the menu's file in parallel
+    /// (`start_switch`, `menu_value`) never see it.
     #[test]
     fn choices_for_this_session_are_read_over_the_files_and_not_written() {
-        let _held = super::super::test_globals();
         let d = folder("session");
         let settings = d.join("settings.ini");
         std::fs::write(&settings, "frame_rate = 60\n").unwrap();
@@ -495,16 +527,20 @@ upscaler = dlss
         c.set("frame_rate", "30").unwrap();
         c.set_menu(CONSOLE, None).unwrap();
         c.set_menu(crate::trainer::SETTING, Some("0")).unwrap();
-        c.use_for_this_session();
+        let session = c.for_this_session();
         let seen = (
-            super::super::session_pick("frame_rate"),
-            super::super::session_pick("upscaler"),
-            super::super::menu_value(&settings, CONSOLE),
-            super::super::chosen_console(&settings),
-            super::super::start_switch(&settings, crate::trainer::SETTING),
-            super::super::menu_value(&settings, "style"),
+            session.pick("frame_rate"),
+            session.pick("upscaler"),
+            super::super::menu_value_in(session.menu(CONSOLE), &settings, CONSOLE),
+            super::super::start_switch_in(
+                session.menu(crate::trainer::SETTING),
+                &settings,
+                crate::trainer::SETTING,
+            ),
+            super::super::menu_value_in(session.menu("style"), &settings, "style"),
+            // Without a choice for this start, the file's value.
+            super::super::menu_value_in(None, &settings, CONSOLE),
         );
-        *super::super::session() = None;
         let frame_rate = setting("frame_rate")
             .unwrap()
             .choices
@@ -512,7 +548,14 @@ upscaler = dlss
             .position(|c| c.text == "30");
         assert_eq!(
             seen,
-            (Some(frame_rate), None, None, None, Some(false), None)
+            (
+                Some(frame_rate),
+                None,
+                None,
+                Some(false),
+                None,
+                Some("series-x".to_owned())
+            )
         );
         assert_eq!(
             std::fs::read_to_string(&settings).unwrap(),
@@ -523,5 +566,27 @@ upscaler = dlss
             "console = series-x\n"
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A menu file that is there but cannot be read (here a folder of that
+    /// name) is not written over from nothing: its other keys would go.
+    #[test]
+    fn a_menu_file_that_cannot_be_read_is_not_written() {
+        let d = folder("menu-unreadable");
+        let settings = d.join("settings.ini");
+        std::fs::write(&settings, "frame_rate = 60\n").unwrap();
+        std::fs::create_dir_all(d.join("menu_style.ini").join("kept")).unwrap();
+        let mut c = Choices::read_from(&settings, |_| None);
+        assert!(c.menu_unreadable().is_some());
+        c.set_menu(PRELAUNCH, Some("0")).unwrap();
+        let saved = c.save();
+        let still = d.join("menu_style.ini").join("kept").is_dir();
+        // Refused before anything is written: no new file with only the
+        // window's keys was made to be put in its place.
+        let started = d.join("menu_style.ini.new").exists();
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(saved.is_err(), "{saved:?}");
+        assert!(still);
+        assert!(!started);
     }
 }

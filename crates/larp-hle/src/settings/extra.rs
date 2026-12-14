@@ -412,7 +412,13 @@ fn match_first_value(o: &Start, raw: &str) -> Option<usize> {
 /// The value an option has when the file has none: the first, but for the panels' size, whose
 /// default (100 %) is in the middle so that smaller sizes come before it.
 fn default_of(o: &Start) -> usize {
-    if o.key == "panel_scale" { o.values.iter().position(|(v, _)| *v == "100").unwrap_or(0) } else { 0 }
+    let at = |value: &str| o.values.iter().position(|(v, _)| *v == value).unwrap_or(0);
+    match o.key {
+        "panel_scale" => at("100"),
+        // Off by default under Wine/Proton (`super::prelaunch::shown_by_default`).
+        "prelaunch" if !super::prelaunch::shown_by_default() => at("0"),
+        _ => 0,
+    }
 }
 
 /// Whether what goes first (the environment, the command line) fixes the option.
@@ -637,7 +643,11 @@ pub(super) fn toggle_performance_preset(s: &mut State) {
 pub(super) fn restart() -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(std::env::args_os().skip(1));
+    // Without the window before the game, and with this start's own choice
+    // of Chocolate Menu (`lifecycle::args_for_a_new_run`).
+    cmd.args(crate::modules::lifecycle::args_for_a_new_run(
+        std::env::args_os().skip(1).collect(),
+    ));
     for var in SET_BY_MENU.lock().unwrap_or_else(|e| e.into_inner()).iter() {
         cmd.env_remove(var);
     }

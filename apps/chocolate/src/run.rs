@@ -281,16 +281,11 @@ pub fn run(
         larp_hle::settings::start_switch(&settings_file, larp_hle::trainer::SETTING),
     );
     if !menu_on {
-        let by = match by {
-            larp_hle::trainer::WantedBy::CommandLine => {
-                "--menu off, or this start's choice in the window before the game".to_owned()
-            }
-            _ => format!(
-                "{} = 0 in {}",
-                larp_hle::trainer::SETTING,
-                settings_file.with_file_name("menu_style.ini").display()
-            ),
-        };
+        let by = menu_off_why(
+            by,
+            larp_hle::settings::chosen_for_this_start(larp_hle::trainer::SETTING),
+            &settings_file.with_file_name("menu_style.ini"),
+        );
         println!(
             "menu           Chocolate Menu off for this session ({by}): its key and pad shortcut do nothing"
         );
@@ -1046,6 +1041,43 @@ mod prompt_style_tests {
         );
         assert_eq!(style, Some(Style::KeyCaps));
     }
+}
+
+/// Why Chocolate Menu is off this session, for the log: the command line
+/// (or the window's choice for this start), else the menu's file, or the
+/// window's "Launch without saving" when that chose it (`this_start`), as
+/// the file then does not say it.
+fn menu_off_why(by: larp_hle::trainer::WantedBy, this_start: bool, menu_file: &Path) -> String {
+    match by {
+        larp_hle::trainer::WantedBy::CommandLine => {
+            "--menu off, or this start's choice in the window before the game".to_owned()
+        }
+        _ if this_start => format!(
+            "{} = 0 for this start only, from the window before the game (Launch without saving)",
+            larp_hle::trainer::SETTING
+        ),
+        _ => format!(
+            "{} = 0 in {}",
+            larp_hle::trainer::SETTING,
+            menu_file.display()
+        ),
+    }
+}
+
+#[test]
+fn the_menus_reason_names_where_it_was_turned_off() {
+    use larp_hle::trainer::WantedBy;
+    let file = Path::new("menu_style.ini");
+    assert!(menu_off_why(WantedBy::CommandLine, false, file).starts_with("--menu off"));
+    assert_eq!(
+        menu_off_why(WantedBy::Setting, false, file),
+        "chocolate_menu = 0 in menu_style.ini"
+    );
+    let session = menu_off_why(WantedBy::Setting, true, file);
+    assert!(
+        session.contains("Launch without saving") && !session.contains(" in menu_style.ini"),
+        "{session}"
+    );
 }
 
 /// The title's settings file in the data folder `data`: `<title id>\settings.ini`,

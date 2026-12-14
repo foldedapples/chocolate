@@ -5,8 +5,9 @@ built-in story-mode trainer, **Chocolate Menu**. It is built on [LarpCity](https
 (v1.3.1-rc.4 and its `main`), with speed changes re-ported from [VODKA](https://github.com/skuza-oss/vodka)
 and [Darner](https://github.com/tyr0nsur/Darner).
 
-> **Experimental.** Releases are alpha prereleases. The window title shows `Chocolate` and the
-> build: the release (`v0.1.0-alpha.13`) for a release zip, `dev` for a build of your own.
+> The newest **Release** (GitHub's "Latest") is the build that has been played; **prereleases**
+> (`-alpha.N`) are newer builds not yet played. The window title shows `Chocolate` and the
+> build: the version for a release zip, `dev` for a build of your own.
 
 **This repository contains no game files, code or assets.** You need your own copy of the game.
 Chocolate is not affiliated with or endorsed by the game's developer or publisher, nor by the
@@ -14,10 +15,11 @@ LarpCity, VODKA or Darner projects. Licence: GPL-3.0-or-later ([LICENSE](LICENSE
 
 ## Download
 
-Get the **FULL zip** (`chocolate-v0.1.0-alpha.N-windows-x64-FULL.zip`) and its `.sha256` from
-**[Releases](https://github.com/foldedapples/chocolate/releases)**. Releases are prereleases, so
-GitHub's "Latest" badge does not point at them: take the newest one on that page. What changed
-in each is in [CHANGELOG.md](CHANGELOG.md).
+Get the **FULL zip** (`chocolate-v<version>-windows-x64-FULL.zip`) and its `.sha256` from the
+**[latest release](https://github.com/foldedapples/chocolate/releases/latest)**, or a newer
+prerelease from **[Releases](https://github.com/foldedapples/chocolate/releases)** if you want
+changes that have not been played yet. What changed in each, how to update, what happens to the
+shader cache and the known issues are in its notes and [CHANGELOG.md](CHANGELOG.md).
 
 Needs Windows 10/11 x64, a Direct3D 12 graphics card, and the
 [Visual C++ 2015–2022 x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).

@@ -16,7 +16,11 @@
 //! `present` (swap chain).
 
 mod submitzones;
+pub mod framewaits;
 // `build.rs`'s reading of `Cargo.lock`, compiled here for its tests.
+#[cfg(test)]
+#[path = "../build_support/lock.rs"]
+mod build_lock;
 #[cfg(feature = "aftermath")]
 mod aftermath;
 mod allocators;

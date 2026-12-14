@@ -185,6 +185,24 @@ const ALL_SUBRESOURCES: u32 = u32::MAX;
 const _: () = assert!(size_of::<Group>() == 16);
 const _: () = assert!(size_of::<BufferRecord>() == 40);
 const _: () = assert!(size_of::<TextureRecord>() == 64);
+
+/// Of a barrier group's kind, its records' size and where in a record the
+/// resource it names is (`None`: a global barrier names none, or a kind
+/// unknown). For a caller that keeps the resources alive past the call
+/// (`crate::list` `thin`).
+pub(crate) fn group_record_resource(kind: u32) -> Option<(usize, usize)> {
+    match kind {
+        GROUP_TEXTURE => Some((
+            size_of::<TextureRecord>(),
+            std::mem::offset_of!(TextureRecord, resource),
+        )),
+        GROUP_BUFFER => Some((
+            size_of::<BufferRecord>(),
+            std::mem::offset_of!(BufferRecord, resource),
+        )),
+        _ => None,
+    }
+}
 const _: () = assert!(size_of::<Global>() == size_of::<D3D12_GLOBAL_BARRIER>());
 const _: () = assert!(size_of::<Texture>() == size_of::<D3D12_TEXTURE_BARRIER>());
 const _: () = assert!(size_of::<Texture>() == size_of::<TextureRecord>());

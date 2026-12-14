@@ -26,7 +26,18 @@ clap.workspace = true
 walkdir.workspace = true
 larp-tracy.workspace = true
 tracing.workspace = true
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_Storage_FileSystem",
+    # The window before the game (`src/prelaunch/window.rs`).
+    "Win32_Graphics_Gdi",
+    "Win32_System_StationsAndDesktops",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [features]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,

@@ -162,6 +162,8 @@
     "look.start.panel_small_detail.label": "Время кадра и 1% low",
     "look.start.perf_overlay.about": "Размер панели производительности при запуске. F9 во время игры переключает: малая, средняя, большая, выкл.",
     "look.start.perf_overlay.label": "Оверлей FPS при старте (F9)",
+    "look.start.prelaunch.about": "Окно Chocolate перед игрой при каждом запуске: консоль, ограничение кадров, апскейлер, Chocolate Menu, затем «Запуск». --no-prelaunch пропускает его один раз, --prelaunch показывает один раз.",
+    "look.start.prelaunch.label": "Окно перед игрой",
     "look.start.prompts.about": "Какие иконки кнопок показывать в игре: авто по геймпаду, Xbox, PlayStation или клавиши клавиатуры.",
     "look.start.prompts.label": "Иконки кнопок",
     "look.start.sensitivity.about": "Скорость поворота камеры от движения мыши (1 — значение по умолчанию).",

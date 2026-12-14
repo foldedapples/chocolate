@@ -23,6 +23,7 @@ mod bridge;
 mod file;
 mod look;
 mod menu;
+pub mod prelaunch;
 pub mod recommend;
 mod share;
 
@@ -570,9 +571,70 @@ fn menu_values(settings: &Path) -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
-/// A value of the menu's own file beside `settings`.
+/// Writes the menu's own file beside `settings` from its keys and values,
+/// through a new file put in its place.
+fn save_menu_values(
+    settings: &Path,
+    values: &std::collections::BTreeMap<String, String>,
+) -> std::io::Result<()> {
+    let text: String = values.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+    save(&menu_path(settings), &text)
+}
+
+/// The settings file's text to change and write again: as it is, or the
+/// defaults' text when there is none yet. A file that is there but cannot
+/// be read is an error: written from nothing, it would lose every line.
+fn text_for_writing(settings: &Path) -> std::io::Result<String> {
+    match read_text(settings) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(file::default_text()),
+        Err(e) => Err(e),
+    }
+}
+
+/// A value of the menu's own file beside `settings`; this session's, if
+/// the window before the game chose one for this start only
+/// ([`prelaunch::Choices::use_for_this_session`]).
 pub fn menu_value(settings: &Path, key: &str) -> Option<String> {
+    if let Some(value) = session_menu(key) {
+        return value;
+    }
     menu_values(settings).remove(key)
+}
+
+/// What the window before the game chose for this start only, over what
+/// the files say: options of the settings file, and values of the menu's
+/// file (`None`: not kept, its default).
+#[derive(Default)]
+struct Session {
+    picks: Vec<(&'static str, Pick)>,
+    menu: Vec<(String, Option<String>)>,
+}
+
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+fn session() -> std::sync::MutexGuard<'static, Option<Session>> {
+    SESSION.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// This session's value of a key of the menu's file, if it has one.
+fn session_menu(key: &str) -> Option<Option<String>> {
+    session()
+        .as_ref()?
+        .menu
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.clone())
+}
+
+/// This session's choice of an option of the settings file, if it has one.
+fn session_pick(key: &str) -> Option<Pick> {
+    session()
+        .as_ref()?
+        .picks
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, p)| *p)
 }
 
 /// An on/off start option of the menu's own file beside `settings`
@@ -847,6 +909,21 @@ pub fn load(path: PathBuf) {
                 file::values(o.def)
             ),
         }
+    }
+    // This start's own choices from the window before the game, over the
+    // file's (which keeps its lines).
+    let mut session_set = Vec::new();
+    for o in &mut opts {
+        if let Some(pick) = session_pick(o.def.key) {
+            o.wanted = pick;
+            session_set.push(format!("{}={}", o.def.key, o.text(pick)));
+        }
+    }
+    if !session_set.is_empty() {
+        println!(
+            "settings       for this start only (the window before the game): {}",
+            session_set.join(", ")
+        );
     }
     for o in &mut opts {
         o.running = o.wanted;

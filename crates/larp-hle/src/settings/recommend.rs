@@ -478,12 +478,7 @@ pub fn current_in_files(settings: &Path) -> impl Fn(Place, &str) -> String {
 /// beside it (`larp recommend --apply`), the other lines kept, and notes
 /// that the first start need not ask. The number written.
 pub fn apply_to_files(settings: &Path, changes: &[Change]) -> std::io::Result<usize> {
-    let text = match super::read_text(settings) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => file::default_text(),
-        Err(e) => return Err(e),
-    };
-    let mut file = file::File::parse(&text);
+    let mut file = file::File::parse(&super::text_for_writing(settings)?);
     let mut menu = super::menu_values(settings);
     let mut n = 0;
     for c in changes.iter().filter(|c| c.fixed.is_none()) {
@@ -506,8 +501,7 @@ pub fn apply_to_files(settings: &Path, changes: &[Change]) -> std::io::Result<us
         std::fs::create_dir_all(dir)?;
     }
     super::save(settings, &file.text())?;
-    let text: String = menu.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
-    super::save(&super::menu_path(settings), &text)?;
+    super::save_menu_values(settings, &menu)?;
     Ok(n)
 }
 

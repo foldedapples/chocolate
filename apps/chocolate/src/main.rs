@@ -22,6 +22,7 @@ mod mods;
 mod nvprofile;
 mod pcsetup;
 mod pieces;
+mod prelaunch;
 mod recommend;
 mod record_guard;
 mod run;
@@ -175,6 +176,14 @@ enum Command {
         /// says). Off, none of its hooks, workers or panel start.
         #[arg(long, value_enum, value_name = "on|off")]
         menu: Option<Switch>,
+        /// Start without the window before the game, this once (for
+        /// scripts and benchmarks).
+        #[arg(long, conflicts_with = "show_prelaunch")]
+        no_prelaunch: bool,
+        /// Show the window before the game this once, even where
+        /// `prelaunch = 0` turned it off.
+        #[arg(long = "prelaunch")]
+        show_prelaunch: bool,
         /// Arguments for the title, after `--` (it reads the whole command
         /// line; a title that relaunches itself passes some).
         #[arg(last = true)]
@@ -365,10 +374,34 @@ fn main() -> Result<()> {
             stream_budget,
             card_budget,
             menu,
+            no_prelaunch,
+            show_prelaunch,
             title_args,
         } => {
             // The log's first lines: which larp this is and what it runs on.
-            header::print(&run_options(unimplemented, strict, execute, console, stream_budget, card_budget, menu, title_args.len()));
+            header::print(&run_options(
+                unimplemented,
+                strict,
+                execute,
+                console,
+                stream_budget,
+                card_budget,
+                menu,
+                title_args.len(),
+            ));
+            // The window before the game, before anything of the title is
+            // loaded: what it saves is what the start then reads.
+            let given = prelaunch::Given {
+                execute,
+                skip: no_prelaunch,
+                show: show_prelaunch,
+                console,
+                menu: menu.map(Switch::on),
+            };
+            let menu = match prelaunch::before_the_game(&exe, &given) {
+                prelaunch::Next::Quit => return Ok(()),
+                prelaunch::Next::Start { menu: chosen } => chosen.or(given.menu),
+            };
             // Save the real executable path, then apply the mod alias before
             // querying the driver. Loading `nvapi64.dll` can pull in a
             // `winmm.dll` proxy beside chocolate.exe as its own dependency.
@@ -409,7 +442,7 @@ fn main() -> Result<()> {
                 console,
                 stream_budget,
                 card_budget,
-                menu.map(Switch::on),
+                menu,
                 &title_args,
             )
         }
@@ -598,15 +631,42 @@ fn run_options(
 #[test]
 fn run_options_are_said_without_the_titles_path() {
     assert_eq!(
-        run_options(Unimplemented::Trap, false, true, Some(Console::SeriesS), None, Some(6144), None, 0),
+        run_options(
+            Unimplemented::Trap,
+            false,
+            true,
+            Some(Console::SeriesS),
+            None,
+            Some(6144),
+            None,
+            0
+        ),
         "--console series-s --execute --card-budget 6144"
     );
     assert_eq!(
-        run_options(Unimplemented::Trap, false, true, None, None, None, Some(Switch::Off), 0),
+        run_options(
+            Unimplemented::Trap,
+            false,
+            true,
+            None,
+            None,
+            None,
+            Some(Switch::Off),
+            0
+        ),
         "no --console (the settings menu's choice, else Series X) --execute --menu off"
     );
     assert_eq!(
-        run_options(Unimplemented::Zero, true, false, None, Some(2500), None, None, 2),
+        run_options(
+            Unimplemented::Zero,
+            true,
+            false,
+            None,
+            Some(2500),
+            None,
+            None,
+            2
+        ),
         "no --console (the settings menu's choice, else Series X) --strict --unimplemented zero --stream-budget 2500 2 arguments for the title"
     );
 }

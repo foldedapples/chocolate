@@ -16,6 +16,12 @@ First setup
    settings) on a card with 8 GB or less, or series-x.cmd (Series X) on a
    bigger card. On an 8 GB card Series X runs out of card memory and drops
    to single-digit frame rates.
+4. A window shows before the game: Chocolate Menu on or off, the frame-rate
+   cap, the upscaler and frame generation. Enter launches (Launch saves your
+   changes; Launch without saving keeps them for this start only); Esc
+   quits. The console comes from the script, and options.ini's frame_rate
+   wins over the window's. Turn the window off with its own row or in F10
+   (Display, Starting the game).
 
 Each script window shows the settings it used and where each came from,
 then the runner's own lines. "exit N" at the end is the game's exit code.

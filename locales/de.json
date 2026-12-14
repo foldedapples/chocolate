@@ -168,6 +168,8 @@
         "look.start.panel_small_detail.label": "Frame-Zeit und 1-%-Tiefstwert",
         "look.start.perf_overlay.about": "Die Größe der Leistungsanzeige ab dem Start. F9 wechselt im Spiel zwischen klein, mittel, groß und aus.",
         "look.start.perf_overlay.label": "Leistungsanzeige beim Start (F9)",
+        "look.start.prelaunch.about": "Chocolates Fenster vor dem Spiel bei jedem Start: Konsole, Bildratenlimit, Upscaler, Chocolate Menu, dann Starten. --no-prelaunch überspringt es einmal, --prelaunch zeigt es einmal.",
+        "look.start.prelaunch.label": "Fenster vor dem Spiel",
         "look.start.prompts.about": "Welche Tasten das Spiel zeigt: nach angeschlossenem Controller (auto), Xbox, PlayStation oder Tastatur.",
         "look.start.prompts.label": "Tastensymbole",
         "look.start.sensitivity.about": "Wie weit sich die Kamera pro Mausbewegung dreht (1 ist Standard).",

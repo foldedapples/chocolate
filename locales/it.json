@@ -165,6 +165,8 @@
         "look.start.panel_small_detail.label": "Tempo per frame e 1% peggiore",
         "look.start.perf_overlay.about": "La dimensione con cui il pannello prestazioni compare fin dall'avvio. Durante il gioco F9 passa tra piccolo, medio, grande e spento.",
         "look.start.perf_overlay.label": "Pannello prestazioni all'avvio (F9)",
+        "look.start.prelaunch.about": "La finestra di Chocolate prima del gioco a ogni avvio: console, limite FPS, upscaler, Chocolate Menu, poi Avvia. --no-prelaunch la salta una volta, --prelaunch la mostra una volta.",
+        "look.start.prelaunch.label": "Finestra prima del gioco",
         "look.start.prompts.about": "Quali pulsanti mostra il gioco: scelti in base al controller collegato (auto), Xbox, PlayStation o tasti della tastiera.",
         "look.start.prompts.label": "Icone dei pulsanti",
         "look.start.sensitivity.about": "Di quanto ruota la telecamera per il movimento del mouse (1 è il valore predefinito del layer).",

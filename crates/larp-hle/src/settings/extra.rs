@@ -130,7 +130,20 @@ pub(super) const STARTS: &[Start] = &[
     },
     Start { key: "advisor", store: Store::Menu, values: ON_OFF, first: Some("LARP_NO_ADVISOR") },
     // Chocolate Menu at the next start (`crate::trainer::wanted`); `--menu on|off` goes first.
-    Start { key: "chocolate_menu", store: Store::Menu, values: ON_OFF, first: Some("--menu") },
+    Start {
+        key: "chocolate_menu",
+        store: Store::Menu,
+        values: ON_OFF,
+        first: Some("--menu"),
+    },
+    // The window before the game at every start (`super::prelaunch`); `--no-prelaunch` and
+    // `--prelaunch` choose for one start and leave this as it is.
+    Start {
+        key: "prelaunch",
+        store: Store::Menu,
+        values: ON_OFF,
+        first: None,
+    },
     Start {
         key: "panel_shown",
         store: Store::Menu,

@@ -21,6 +21,7 @@ mod lettering;
 pub mod perf;
 mod painted;
 pub mod panels;
+pub mod prelaunch;
 pub mod side;
 
 use std::sync::Mutex;

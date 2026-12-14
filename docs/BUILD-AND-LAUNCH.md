@@ -87,6 +87,34 @@ Its cache and saves live in `%LOCALAPPDATA%\chocolate\cache` and `%LOCALAPPDATA%
 stock larp and LarpCity use `%LOCALAPPDATA%\larp\…`. Copy saves between them with
 `<data>\<TITLEID>\storage`.
 
+## The window before the game
+
+![The window before the game](images/prelaunch/launch.png)
+
+`chocolate.exe run ... --execute` opens a small window of its own before the game is loaded: the
+console (automatic, Series X, Series S), Chocolate Menu for this start and at every start, the
+frame-rate cap, the upscaler and its mode, frame generation, the window itself, and Restore
+defaults. **Launch** saves your changes to the title's `settings.ini` and `menu_style.ini` (the
+files F10 writes) and starts the game; **Launch without saving** uses them for this start only;
+**Quit** or Esc closes it and starts nothing. Arrows choose and change, Enter selects; the mouse
+works too (a right click steps a value back). A controller does not work in it yet. The window is
+closed and freed before the game starts, so nothing of it runs during play.
+
+What a command-line option or variable fixes is shown greyed with its source: the packaged
+`series-x.cmd` / `series-s.cmd` pass `--console`, and `options.ini`'s `frame_rate` arrives as
+`LARP_FRAME_RATE`, so those rows are fixed there (change them in `options.ini` or start the other
+script). AmericasLauncher's custom runner passes no `--console`, so every row is free.
+
+- `--no-prelaunch` starts without it, this once (scripts, benchmarks: `tools\bench\bench.ps1` and
+  `tools\dev\dev.ps1` pass it).
+- `--prelaunch` shows it this once even where it was turned off.
+- Off for every start: its own row, or F10 -> Display -> *Starting the game* (kept as
+  `prelaunch = 0` in `menu_style.ini`).
+- It is not shown without `--execute`, or where the process has no desktop to show it on (a
+  service).
+
+The window is English only for now (its lettering has Latin capitals only).
+
 ## Launch through AmericasLauncher
 
 See [LAUNCHER.md](LAUNCHER.md).

@@ -214,6 +214,13 @@ $meta = [ordered]@{
 }
 $meta | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $runDir 'meta.json')
 
+# Chocolate's window before the game waits for a key: benchmark runs start without it. A
+# Chocolate built before the window has no --no-prelaunch, so the runner is asked first.
+$NoPrelaunch = @()
+if ($Runner -eq 'chocolate' -and $PSCmdlet.ParameterSetName -eq 'Launch') {
+    if ((Test-Path -LiteralPath $RunnerExe -PathType Leaf) -and ((& $RunnerExe run --help | Out-String) -match '--no-prelaunch')) { $NoPrelaunch = @('--no-prelaunch') }
+}
+
 $results = @()
 for ($i = 1; $i -le $Runs; $i++) {
     Write-Host "== $Runner / $Route : run $i of $Runs" -ForegroundColor Cyan
@@ -226,7 +233,7 @@ for ($i = 1; $i -le $Runs; $i++) {
         }
         $saved = @{}
         foreach ($k in $Env.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, [string]$Env[$k]) }
-        $argList = @('run', "`"$GameExe`"", '--execute') + $ExtraArgs
+        $argList = @('run', "`"$GameExe`"", '--execute') + $NoPrelaunch + $ExtraArgs
         $log = Join-Path $runDir "run$i-runner.log"
         $proc = Start-Process -FilePath $RunnerExe -ArgumentList $argList -WorkingDirectory (Split-Path -LiteralPath $GameExe) `
             -RedirectStandardError $log -RedirectStandardOutput "$log.out" -PassThru

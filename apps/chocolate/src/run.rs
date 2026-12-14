@@ -38,7 +38,7 @@ pub fn run(
     let manifest =
         std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
     let title = larp_hle::runtime::Title::from_manifest(&manifest);
-    let settings = cfg.data_dir.join(format!("{:08X}", title.id)).join("settings.ini");
+    let settings = settings_in(&cfg.data_dir, title.id);
     let keep = larp_hle::settings::layer_value(&settings, "keep_graphics_pipelines");
     let keep_env = std::env::var_os("LARP_KEEP_GRAPHICS_PIPELINES");
     larp_hle::modules::d3d12x::configure_graphics_pipeline_residency(keep_graphics_pipelines(
@@ -276,13 +276,24 @@ pub fn run(
     // Chocolate Menu's settings and cheat file, beside it; nothing of it at
     // all when it is off for this session (`larp_hle::trainer::wanted`).
     let settings_file = larp_hle::runtime::title().settings_file();
-    let (menu_on, by) = larp_hle::trainer::wanted(menu, larp_hle::settings::start_switch(&settings_file, larp_hle::trainer::SETTING));
+    let (menu_on, by) = larp_hle::trainer::wanted(
+        menu,
+        larp_hle::settings::start_switch(&settings_file, larp_hle::trainer::SETTING),
+    );
     if !menu_on {
         let by = match by {
-            larp_hle::trainer::WantedBy::CommandLine => "--menu off".to_owned(),
-            _ => format!("{} = 0 in {}", larp_hle::trainer::SETTING, settings_file.with_file_name("menu_style.ini").display()),
+            larp_hle::trainer::WantedBy::CommandLine => {
+                "--menu off, or this start's choice in the window before the game".to_owned()
+            }
+            _ => format!(
+                "{} = 0 in {}",
+                larp_hle::trainer::SETTING,
+                settings_file.with_file_name("menu_style.ini").display()
+            ),
         };
-        println!("menu           Chocolate Menu off for this session ({by}): its key and pad shortcut do nothing");
+        println!(
+            "menu           Chocolate Menu off for this session ({by}): its key and pad shortcut do nothing"
+        );
     } else if let Some(dir) = settings_file.parent() {
         larp_hle::trainer::load(dir);
     }
@@ -1037,17 +1048,37 @@ mod prompt_style_tests {
     }
 }
 
+/// The title's settings file in the data folder `data`: `<title id>\settings.ini`,
+/// beside its `storage` folder (`larp_hle::runtime::Title::settings_file`).
+fn settings_in(data: &Path, title_id: u32) -> std::path::PathBuf {
+    data.join(format!("{title_id:08X}")).join("settings.ini")
+}
+
+/// The settings file of the title at `exe`, before anything of it is
+/// loaded (by the id in its `MicrosoftGame.config`); none without a data
+/// folder.
+pub fn settings_path(exe: &Path) -> Option<std::path::PathBuf> {
+    let cfg = larp_core::Config::load().ok()?;
+    let manifest =
+        std::fs::read_to_string(title_dir(exe).join("MicrosoftGame.config")).unwrap_or_default();
+    Some(settings_in(
+        &cfg.data_dir,
+        larp_hle::runtime::Title::from_manifest(&manifest).id,
+    ))
+}
+
 /// The start options chosen in the settings menu (its own file beside the
 /// title's settings file, `larp_hle::settings`): each variable the
 /// environment does not set (or sets blank) is set from it, each budget the command line
 /// does not give is taken from it. Run before the advisor, mods and title.
-pub fn menu_choices(exe: &Path, stream: Option<u64>, card: Option<u64>) -> (Option<u64>, Option<u64>) {
-    let Ok(cfg) = larp_core::Config::load() else { return (stream, card) };
-    let title_dir = title_dir(exe);
-    let manifest = std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
-    let title = larp_hle::runtime::Title::from_manifest(&manifest);
-    let Ok(storage) = cfg.data_subdir(&format!("{:08X}/storage", title.id)) else { return (stream, card) };
-    let settings = storage.with_file_name("settings.ini");
+pub fn menu_choices(
+    exe: &Path,
+    stream: Option<u64>,
+    card: Option<u64>,
+) -> (Option<u64>, Option<u64>) {
+    let Some(settings) = settings_path(exe) else {
+        return (stream, card);
+    };
     let value = |key: &str| larp_hle::settings::menu_value(&settings, key);
     let vars: [(&str, &'static str, fn(&str) -> Option<&'static str>); 18] = [
         ("controls", "LARP_CONTROLS", |v| match v {

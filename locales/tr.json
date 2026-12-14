@@ -165,6 +165,8 @@
         "look.start.panel_small_detail.label": "Kare süresi ve %1 düşük",
         "look.start.perf_overlay.about": "Performans panelinin başlangıçtaki boyutu. F9 oyun sırasında küçük, orta, büyük ve kapalı arasında geçer.",
         "look.start.perf_overlay.label": "Başlangıçta performans paneli (F9)",
+        "look.start.prelaunch.about": "Her başlangıçta oyundan önce Chocolate penceresi: konsol, kare hızı sınırı, ölçekleyici, Chocolate Menu, ardından Başlat. --no-prelaunch bir kez atlar, --prelaunch bir kez gösterir.",
+        "look.start.prelaunch.label": "Oyundan önce pencere",
         "look.start.prompts.about": "Oyunun gösterdiği düğmeler: bağlı kumandaya göre (otomatik), Xbox, PlayStation veya klavye tuşları.",
         "look.start.prompts.label": "Düğme simgeleri",
         "look.start.sensitivity.about": "Fare hareketine göre kameranın dönme miktarı (varsayılan 1).",

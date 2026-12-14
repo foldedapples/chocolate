@@ -2482,7 +2482,11 @@ const RESUME_MARGIN_BYTES: u64 = 512 << 20;
 /// ([`short_of`]), and, once short, until both are back to the floor plus
 /// [`RESUME_MARGIN_BYTES`].
 fn still_short(was: bool, free: u64, commit_left: u64, floor: u64) -> bool {
-    let needed = if was { floor.saturating_add(RESUME_MARGIN_BYTES) } else { floor };
+    let needed = if was {
+        floor.saturating_add(RESUME_MARGIN_BYTES)
+    } else {
+        floor
+    };
     short_of(free, commit_left, needed)
 }
 

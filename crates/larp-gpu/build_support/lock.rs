@@ -1,8 +1,11 @@
 //! `Cargo.lock` as the warm manifest's identity reads it (`build.rs`,
-//! `description_sources`): every line but the `version` of the workspace's
-//! own packages. Those are the ones without a `source`; their code is hashed
-//! file by file anyway, and the application's version changes at every
-//! release, which would otherwise make every release drop the manifest.
+//! `description_sources`): every line but the `version` of the path
+//! packages, those without a `source` (the workspace's crates and vendored
+//! ones such as `third_party/m0-trainer-engine`). The application's version
+//! changes at every release, which would otherwise make every release drop
+//! the manifest. Only the workspace crates larp-gpu depends on are hashed
+//! file by file: a vendored path crate added to that closure would need its
+//! files hashed too.
 
 /// `lock` without the `version = ...` line of each `[[package]]` that has no
 /// `source = ...` line (a package of this workspace). Every other line,

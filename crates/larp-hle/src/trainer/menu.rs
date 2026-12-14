@@ -837,19 +837,18 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
             s.menu.stack.push(Page::Runtimes);
         }
         Id::Go(p) if confirm => s.menu.stack.push(*p),
-        Id::Runtime(id) if confirm => s.menu.say(
-            &row.label,
-            Mark::Working,
-            super::rtpage::installer(Some(id)),
-        ),
+        Id::Runtime(id) if confirm => {
+            s.menu
+                .say(&row.label, Mark::Sent, super::rtpage::installer(Some(id)))
+        }
         Id::RuntimesAll if confirm => {
             s.menu
-                .say(&row.label, Mark::Working, super::rtpage::installer(None))
+                .say(&row.label, Mark::Sent, super::rtpage::installer(None))
         }
         Id::RuntimesRefresh if confirm => {
             super::rtpage::refresh();
             s.menu
-                .say(&row.label, Mark::Working, "Checking the files again.");
+                .say(&row.label, Mark::Sent, "Checking the files again.");
         }
         Id::Live(page, index, key) => {
             let done = engine::run(
@@ -905,7 +904,9 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
         Id::KeepSpeed => s.prefs.keep_speed = !s.prefs.keep_speed,
         Id::Layer(key) => {
             let said = crate::settings::step_option(key, by).unwrap_or_else(|| "Not there in this run.".into());
-            s.menu.say(&row.label, Mark::Working, said);
+            // Written to the settings file (or refused): nothing awaits an
+            // answer, so it is not QUEUED.
+            s.menu.say(&row.label, Mark::Sent, said);
         }
         Id::Perf => larp_gpu::overlay::perf::toggle(),
         _ => {}

@@ -2747,13 +2747,13 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             cx.l.outfit = None;
             Done::Said(cx.a.restore_outfit(cx.g))
         }
-        Run::SaveLook if confirm => match {
+        Run::SaveLook if confirm => {
             let (fat, muscle, height, scale) = look_body(cx.a, f);
-            eng::save_current_look(None, fat, muscle, height, scale)
-        } {
-            Ok(name) => said(Mark::Confirmed, format!("Look saved as {name}.")),
-            Err(e) => said(Mark::Failed, format!("Look not saved: {e}.")),
-        },
+            match eng::save_current_look(None, fat, muscle, height, scale) {
+                Ok(name) => said(Mark::Confirmed, format!("Look saved as {name}.")),
+                Err(e) => said(Mark::Failed, format!("Look not saved: {e}.")),
+            }
+        }
         Run::Look(name) if confirm => match eng::load_and_apply_saved_look(&name, false) {
             Ok(_) => said(Mark::Sent, format!("{name}: {UNVERIFIED}.")),
             Err(e) => said(Mark::Unavailable, format!("{name}: {e}.")),
@@ -3523,9 +3523,9 @@ pub(super) mod tests {
     fn a_list_from_the_engine_is_read_once_in_its_time_and_again_after() {
         let t = Instant::now();
         let mut slot: Option<(Instant, Vec<u32>)> = None;
-        let mut reads = 0;
-        let mut read = |v: Vec<u32>| {
-            reads += 1;
+        let reads = std::cell::Cell::new(0);
+        let read = |v: Vec<u32>| {
+            reads.set(reads.get() + 1);
             v
         };
         assert_eq!(kept(&mut slot, t, || read(vec![1])), [1]);
@@ -3539,8 +3539,7 @@ pub(super) mod tests {
             [3],
             "read anew once old"
         );
-        drop(read);
-        assert_eq!(reads, 2);
+        assert_eq!(reads.get(), 2);
         // An engine still scanning gives none: asked again at once.
         let mut empty: Option<(Instant, Vec<u32>)> = None;
         assert!(kept(&mut empty, t, Vec::new).is_empty());

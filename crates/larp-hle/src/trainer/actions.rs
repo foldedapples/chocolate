@@ -278,10 +278,23 @@ impl Custom {
 const SETTLE: u64 = 2;
 /// Ticks after which an effect not seen is given up on.
 const GIVE_UP: u64 = 900;
+/// Ticks between two askings of the game's thread for what confirms an
+/// action under way (a `ProbeRefreshDiag` walks the inventory there): the
+/// first comes as soon as the action has settled, the next no sooner than
+/// this after, so one the game refuses costs a few reads, not one a tick.
+const ASK_EVERY: u64 = 30;
+/// Ticks after which a weapon the game's check does not find is given up
+/// on: the inventory commits a give within 1-3 ticks, and while one is
+/// checked no other is given ([`Actions::give_weapons`]).
+const WEAPON_GIVE_UP: u64 = 4 * ASK_EVERY;
 /// How long, by the menu's clock, an action is waited for: the game's
 /// ticks stand still while it is paused or loading, so they alone never
 /// give up on it.
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// How long, by the menu's clock, an action just sent is looked for at
+/// every poll of the input (so that it settles at the game's next tick);
+/// after that, as often as one only watched.
+const BRISK: Duration = Duration::from_millis(500);
 /// The most a deposit can be.
 pub(super) const MOST_DEPOSIT: i64 = 2_000_000_000;
 
@@ -409,7 +422,21 @@ struct Waiting {
     p: Pending,
     seen: Option<Instant>,
     /// The tick the game was last asked anew for what confirms it.
-    probed: u64,
+    probed: Option<u64>,
+}
+
+/// Whether an action whose step started at tick `since` asks the game
+/// anew at tick `now`, last asked at `probed`: once its step has settled,
+/// and then every [`ASK_EVERY`] ticks.
+fn asks_anew(probed: Option<u64>, since: u64, now: u64) -> bool {
+    if now < since + SETTLE {
+        return false;
+    }
+    match probed {
+        // Asked before this step settled: that read is not this step's.
+        Some(at) if at >= since + SETTLE => now >= at + ASK_EVERY,
+        _ => true,
+    }
 }
 
 /// The actions under way and what the menu knows of the session.
@@ -559,13 +586,23 @@ impl Actions {
         self.pending.push(Waiting {
             p,
             seen: None,
-            probed: 0,
+            probed: None,
         });
     }
 
     /// Whether anything awaits the game's answer.
     pub(super) fn working(&self) -> bool {
         !self.pending.is_empty()
+    }
+
+    /// Whether an action sent less than [`BRISK`] ago at `now` awaits its
+    /// answer: the menu then looks at every poll of the input, not only
+    /// at its slower watch.
+    pub(super) fn brisk(&self, now: Instant) -> bool {
+        self.pending.iter().any(|w| {
+            w.seen
+                .is_none_or(|at| now.saturating_duration_since(at) < BRISK)
+        })
     }
 
     /// Whether the game is to be looked at: an action awaits its answer,
@@ -1160,15 +1197,14 @@ impl Actions {
                     outcome(Mark::Failed, format!("{what}: timed out, no answer from the game in {} s (paused or loading); not confirmed.", TIMEOUT.as_secs())),
                 )),
                 None => {
-                    // Not read back yet: the game is asked anew, once a
-                    // tick has passed since it last was (never on a tick
-                    // that stands still, and never twice in one).
+                    // Not read back yet: the game is asked anew once its
+                    // step has settled, then every [`ASK_EVERY`] ticks
+                    // (never on a tick that stands still).
                     if let Some(cmd) = w.p.probe()
-                        && f.ticks >= w.p.since() + SETTLE
-                        && f.ticks > w.probed
+                        && asks_anew(w.probed, w.p.since(), f.ticks)
                         && g.send(cmd)
                     {
-                        w.probed = f.ticks;
+                        w.probed = Some(f.ticks);
                     }
                     keep.push(w);
                 }
@@ -1431,7 +1467,7 @@ impl Actions {
                         format!("{what}; {refill} was sent."),
                     ));
                 }
-                if late(*since) {
+                if f.ticks >= *since + WEAPON_GIVE_UP {
                     let text = if n == 1 {
                         format!(
                             "{name}: the game did not give it (the inventory does not read it)."
@@ -1443,7 +1479,11 @@ impl Actions {
                     };
                     return Some(outcome(Mark::Failed, text));
                 }
-                // Not all read yet: asked again, a round at a time.
+                // Not all read yet: asked again, a round at a time, no
+                // sooner than [`ASK_EVERY`] ticks after the last.
+                if f.ticks < at + ASK_EVERY {
+                    return None;
+                }
                 *hits = f.weapon_hits;
                 *round = Some(f.ticks);
                 for &h in hashes.iter() {
@@ -1509,6 +1549,8 @@ pub(super) mod tests {
         /// The weapons the character has, and one the game does not give.
         pub owned: Vec<u32>,
         pub refuses_weapon: Option<u32>,
+        /// How many times the game's state was read.
+        pub reads: u32,
     }
 
     /// The model the made-up game's player starts as.
@@ -1619,6 +1661,7 @@ pub(super) mod tests {
 
     impl Game for Fake {
         fn facts(&mut self) -> Facts {
+            self.reads += 1;
             self.facts.clone()
         }
 
@@ -2311,6 +2354,42 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_refused_weapon_frees_the_guard_soon_and_is_asked_after_in_spaced_rounds() {
+        let (mut a, mut g) = (Actions::default(), Fake::ready());
+        g.refuses_weapon = Some(CARBINE);
+        a.give_weapons(&mut g, &gives(&[CARBINE]), "Carbine", false, true);
+        let checks = |g: &Fake| {
+            g.sent
+                .iter()
+                .filter(|c| {
+                    matches!(
+                        c,
+                        Cmd::ProbeRefreshDiag {
+                            check_weapon_hash: CARBINE
+                        }
+                    )
+                })
+                .count() as u64
+        };
+        let start = g.facts.ticks;
+        let done = settle(&mut a, &mut g);
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].mark, Mark::Failed);
+        // Given up on within 120 ticks (about 2 s), not GIVE_UP's 900.
+        assert!(
+            g.facts.ticks - start <= 121,
+            "{} ticks",
+            g.facts.ticks - start
+        );
+        // One round as it settles, then one every 30 ticks.
+        assert!(checks(&g) <= 5, "{} checks", checks(&g));
+        // Another weapon can be given at once after.
+        let o = a.give_weapons(&mut g, &gives(&[PISTOL]), "Pistol", false, true);
+        assert_eq!(o.mark, Mark::Working);
+        assert_eq!(settle(&mut a, &mut g)[0].mark, Mark::Confirmed);
+    }
+
+    #[test]
     fn a_pending_action_asks_the_game_anew_only_as_its_ticks_move() {
         let (mut a, mut g) = (Actions::default(), Fake::ready());
         g.refuses_outfit = Some(33);
@@ -2332,9 +2411,19 @@ pub(super) mod tests {
             a.poll(&mut g, at());
         }
         assert_eq!(probes(&g), 2);
+        // The ticks move: no sooner than 30 ticks after the last asking.
+        for _ in 0..29 {
+            g.tick();
+            a.poll(&mut g, at());
+        }
+        assert_eq!(probes(&g), 2, "not once a tick");
         g.tick();
         a.poll(&mut g, at());
         assert_eq!(probes(&g), 3);
+        // Refused to the end: a few askings in all, not one a tick.
+        assert_eq!(settle(&mut a, &mut g).len(), 1);
+        assert!(!a.working());
+        assert!(probes(&g) <= 2 + 900 / 30, "{} askings", probes(&g));
         // Nothing pending, nothing watched: no poll reads or asks.
         let (mut idle, mut quiet) = (Actions::default(), Fake::ready());
         assert!(idle.poll(&mut quiet, at()).is_empty());

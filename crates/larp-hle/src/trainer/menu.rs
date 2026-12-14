@@ -37,9 +37,10 @@ const REFRESH: Duration = Duration::from_millis(250);
 /// How long the game's state read for the abilities is used.
 const POWER_FACTS: Duration = Duration::from_millis(50);
 /// The game is looked at this often while only watched (playing as
-/// another character, a body the menu changed); an action that awaits its
-/// answer is looked for at every poll of the input, so that it settles at
-/// the game's next tick, not at the next tenth of a second.
+/// another character, a body the menu changed); an action just sent is
+/// looked for at every poll of the input for a moment
+/// (`Actions::brisk`), so that it settles at the game's next tick, not at
+/// the next tenth of a second.
 const POLL: Duration = Duration::from_millis(100);
 
 /// The most rows of a page in view: the list scrolls past that.
@@ -375,7 +376,7 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
     // An action's answer is looked for whether the menu shows or not, so
     // that one sent just before it closed is known when it opens again.
     let mut changed = false;
-    let due = s.menu.actions.working()
+    let due = s.menu.actions.brisk(now)
         || s.menu
             .polled
             .is_none_or(|at| now.saturating_duration_since(at) >= POLL);
@@ -488,6 +489,16 @@ pub(super) fn packs_folder(s: &mut State, dir: Option<std::path::PathBuf>) {
 pub(super) fn packs_found(s: &State) -> (usize, usize) {
     let found = &s.menu.local.packs.found;
     (found.len(), found.iter().filter(|f| f.pack.is_ok()).count())
+}
+
+/// The mark and words for a step of a layer option: sent when the file
+/// was written (the write itself is not read back), unavailable when it
+/// was refused.
+fn layer_said(stepped: Result<String, String>) -> (Mark, String) {
+    match stepped {
+        Ok(said) => (Mark::Sent, said),
+        Err(why) => (Mark::Unavailable, why),
+    }
 }
 
 /// With the menu open, the game is asked to read anew what the pages show
@@ -903,10 +914,11 @@ fn do_row(s: &mut State, row: &Item, dir: i32, confirm: bool) {
         Id::Side => s.prefs.right = !s.prefs.right,
         Id::KeepSpeed => s.prefs.keep_speed = !s.prefs.keep_speed,
         Id::Layer(key) => {
-            let said = crate::settings::step_option(key, by).unwrap_or_else(|| "Not there in this run.".into());
-            // Written to the settings file (or refused): nothing awaits an
-            // answer, so it is not QUEUED.
-            s.menu.say(&row.label, Mark::Sent, said);
+            // Written to the settings file: nothing awaits an answer, so it
+            // is not QUEUED. Refused (not in this run, or fixed by the
+            // environment): nothing was changed.
+            let (mark, said) = layer_said(crate::settings::step_option(key, by));
+            s.menu.say(&row.label, mark, said);
         }
         Id::Perf => larp_gpu::overlay::perf::toggle(),
         _ => {}
@@ -1221,6 +1233,10 @@ mod tests {
             self.stage().wear_pack(folder, outfit)
         }
 
+        fn save_look(&mut self, body: (f32, f32, u16, f32)) -> Result<String, String> {
+            self.stage().save_look(body)
+        }
+
         fn pad(&mut self, pad: &Pad) {
             self.stage().pad(pad);
         }
@@ -1358,6 +1374,51 @@ mod tests {
         run(&mut s, 3);
         assert!(!s.menu.actions.working());
         assert_eq!(s.menu.note.as_ref().map(|n| n.mark), Some(Mark::Confirmed));
+    }
+
+    #[test]
+    fn an_action_not_answered_is_looked_for_at_every_poll_only_at_first() {
+        let (mut s, game) = test_state();
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let mut none: [Option<Pad>; PADS] = [None; PADS];
+        let mut at = 0u64;
+        let mut run = |s: &mut State, polls: u64| {
+            let before = game.stage().game.reads;
+            for _ in 0..polls {
+                game.stage().game.tick();
+                poll(s, &[], &mut none, Prompts::Keyboard, t + ms(8 * at));
+                at += 1;
+            }
+            game.stage().game.reads - before
+        };
+        // Closed, nothing under way: the game's state is not read.
+        assert_eq!(run(&mut s, 125), 0);
+        // An outfit the game refuses: looked for at every poll at first...
+        game.stage().game.refuses_outfit = Some(30);
+        let o = s.menu.actions.outfit(s.menu.world.as_mut(), 30, "Suit");
+        assert_eq!(o.mark, Mark::Working);
+        assert!(run(&mut s, 25) >= 25);
+        // ...then, still unanswered, as often as a watch: about every
+        // tenth of a second, not 125 times a second.
+        run(&mut s, 100);
+        assert!(s.menu.actions.working());
+        let later = run(&mut s, 125);
+        assert!((9..=11).contains(&later), "{later} reads in a second");
+    }
+
+    #[test]
+    fn a_layer_option_refused_is_said_unavailable_and_one_written_sent() {
+        let why = "Fixed by LARP_X in the environment: not changed here.";
+        assert_eq!(
+            layer_said(Err(why.to_owned())),
+            (Mark::Unavailable, why.to_owned())
+        );
+        let done = "Sharpness: 2, saved to the settings file.";
+        assert_eq!(
+            layer_said(Ok(done.to_owned())),
+            (Mark::Sent, done.to_owned())
+        );
     }
 
     #[test]

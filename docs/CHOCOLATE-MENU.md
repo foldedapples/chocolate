@@ -191,9 +191,14 @@ shows `QUEUED` itself at once, until the answer comes. Pressing it again meanwhi
 nothing twice (`still being given`, `still fitting`, `still putting it on`); a part stepped
 twice before the game answers fits the one after the one being fitted. Weapons given are
 confirmed by the game's own check that the character has them, and their ammo refilled only
-then; Add Ammo is confirmed when the inventory takes the ammo. With the menu open the game is
-asked once a second to read what the pages show (outfit, wanted level, cash); closed, it is asked
-only for an action under way. Each outcome is written once to
+then; one the check does not find is given up on after about 2 seconds of game ticks (120),
+and until then another weapon press says `A weapon is still being given.` Add Ammo is confirmed
+when the inventory takes the ammo. With the menu open the game is asked once a second to read
+what the pages show (outfit, wanted level, cash); closed, it is asked only for an action under
+way: once as it settles, then every 30 ticks while it is not read back. An action is looked for
+at every poll of the input for its first half second, then ten times a second. A layer option
+(Settings) says `SENT` when it is written to the settings file and `UNAVAILABLE` when it is not
+there in this run or a variable of the environment fixes it. Each outcome is written once to
 `play.log`, as a `menu` line: `<WORD> <row>: <what was said>`. Menu rows, favorites and the first page all
 go through this one checked path; there are no other shortcuts.
 
@@ -504,7 +509,7 @@ switch was set, not that the game was read (D3); judge by the game.
 |---|---|---|---|---|
 | Next Outfit, Browse Outfits, Outfits Of | step Outfits Of to the other lead; browse; Enter | `APPLIED` and worn | yes | Restore Original Outfit |
 | Restore Original Outfit | after any of the rows above | `APPLIED` "Original outfit restored" | yes | Fails expected after a change on one lead, a switch to the other, then Restore (D7); and "nothing to compare with" after Random Outfit alone (D7) |
-| Save Current Look, Saved Looks | save a look; change outfit; Saved Looks > the look | outfit back, at the character's own height (180 cm, scale 1), with the fat and muscle this menu set (neutral if none) | no | Restore Original Character |
+| Save Current Look, Saved Looks | save a look; change outfit; Saved Looks > the look | outfit back, at the character's own height (180 cm, scale 1), with the fat and muscle this menu set (neutral if none). A look saved while playing a pack character also keeps 180 cm and scale 1: wearing it resets the pack's own height | no | Restore Original Character |
 | Random Outfit, Slot 1..6 | Enter; Left/Right on each slot | pieces change at once (`SENT`) | no | Restore |
 | Remove Item, Remove All Clothing | each piece in turn; then all | those pieces come off; the model's own body layers stay | no | Restore Original Outfit |
 | Clean Clothes | after a fight | clean | no | |

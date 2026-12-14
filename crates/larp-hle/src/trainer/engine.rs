@@ -586,6 +586,9 @@ pub(super) trait World: Game {
     /// Puts look `outfit` of the pack in `folder` on the player, through
     /// the engine's loader and its game-thread applier: what was queued.
     fn wear_pack(&mut self, folder: &Path, outfit: usize) -> Result<String, String>;
+    /// Keeps the outfit worn as a look, with the body it sets when worn
+    /// ([`look_body`]): the look's name, or why it was not kept.
+    fn save_look(&mut self, body: (f32, f32, u16, f32)) -> Result<String, String>;
     /// The pads as the title gets them, for the engine's own reads of the
     /// pad (Car Jump on RB, Horn Boost on L3, Fast Run, an animal's moves):
     /// at rest while the menu is open. Every poll of the input.
@@ -1018,7 +1021,7 @@ fn read_facts(now: Instant) -> Facts {
             health: s.health,
             items_given: given.inv_items_given,
             last_item: given.inv_last_item_hash,
-            weapon_hits: d.has_wep_hits,
+            weapon_hits: d.probe_wep_hits,
         }
     }
 }
@@ -1098,6 +1101,13 @@ impl World for Real {
         let label = spec.label.clone();
         hook::enqueue_custom_character(spec);
         Ok(label)
+    }
+
+    fn save_look(
+        &mut self,
+        (fat, muscle, height, scale): (f32, f32, u16, f32),
+    ) -> Result<String, String> {
+        eng::save_current_look(None, fat, muscle, height, scale)
     }
 
     fn pad(&mut self, pad: &Pad) {
@@ -2747,13 +2757,10 @@ fn do_run(label: &str, run: Run, f: &Facts, by: i32, dir: i32, confirm: bool, cx
             cx.l.outfit = None;
             Done::Said(cx.a.restore_outfit(cx.g))
         }
-        Run::SaveLook if confirm => {
-            let (fat, muscle, height, scale) = look_body(cx.a, f);
-            match eng::save_current_look(None, fat, muscle, height, scale) {
-                Ok(name) => said(Mark::Confirmed, format!("Look saved as {name}.")),
-                Err(e) => said(Mark::Failed, format!("Look not saved: {e}.")),
-            }
-        }
+        Run::SaveLook if confirm => match cx.g.save_look(look_body(cx.a, f)) {
+            Ok(name) => said(Mark::Confirmed, format!("Look saved as {name}.")),
+            Err(e) => said(Mark::Failed, format!("Look not saved: {e}.")),
+        },
         Run::Look(name) if confirm => match eng::load_and_apply_saved_look(&name, false) {
             Ok(_) => said(Mark::Sent, format!("{name}: {UNVERIFIED}.")),
             Err(e) => said(Mark::Unavailable, format!("{name}: {e}.")),
@@ -3376,6 +3383,8 @@ pub(super) mod tests {
         /// What the abilities tuned, and the packs' looks worn.
         pub tuned: Vec<Tune>,
         pub worn: Vec<(PathBuf, usize)>,
+        /// The bodies of the looks saved.
+        pub saved: Vec<(f32, f32, u16, f32)>,
         pub vehicles: Vec<Vehicle>,
         pub outfits: Vec<(u32, String, String)>,
         pub actors: Vec<Actor>,
@@ -3394,6 +3403,7 @@ pub(super) mod tests {
                 flags: Vec::new(),
                 tuned: Vec::new(),
                 worn: Vec::new(),
+                saved: Vec::new(),
                 vehicles: vec![v("Bravado Coupe", "bcoupe", "Sports", 0xC0), v("Vapid Truck", "vtruck", "Trucks", 0xC1), v("Dinka Bike", "dbike", "Bikes", 0xC2)],
                 outfits: vec![(7, "Casual".into(), "F".into()), (21, "Beach".into(), "F".into()), (30, "Suit".into(), "M".into()), (40, "Raincoat".into(), "U".into())],
                 actors: {
@@ -3514,6 +3524,11 @@ pub(super) mod tests {
             Ok(format!("pack look {outfit}"))
         }
 
+        fn save_look(&mut self, body: (f32, f32, u16, f32)) -> Result<String, String> {
+            self.saved.push(body);
+            Ok(format!("look {}", self.saved.len()))
+        }
+
         fn pad(&mut self, pad: &Pad) {
             self.pad = Some(*pad);
         }
@@ -3560,10 +3575,16 @@ pub(super) mod tests {
         f.lead = Some(Lead::Lucia);
         f.animal = true;
         assert_eq!(look_body(&a, &f).0, 0.0);
-        assert!(
-            look_body(&a, &f).2 >= 180,
-            "never the 120 cm the engine made of 0"
+        // The row itself keeps the look with that body: never the 0 cm the
+        // engine kept as 120 cm.
+        let mut b = Bench::new();
+        let mut g = Fake::ready();
+        b.a.change_body(&mut g, "Body Fat", |p| p.fat = 0.5);
+        assert_eq!(
+            said_mark(b.press(Live::Wardrobe, "Save Current Look", 0)),
+            (Mark::Confirmed, "Look saved as look 1.".to_owned())
         );
+        assert_eq!(b.stage.saved, [(0.5, 0.0, 180, 1.0)]);
     }
 
     #[test]

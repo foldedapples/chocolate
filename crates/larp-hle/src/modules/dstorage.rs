@@ -23,7 +23,6 @@
 #![allow(non_snake_case)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{CStr, c_char, c_void};
 use std::os::windows::fs::FileExt;
@@ -35,9 +34,11 @@ use larp_formats::bcpack::{self, Tables};
 use larp_gpu::mips::Destination;
 
 mod destinations;
+mod scratch;
 mod stats;
 mod store;
 
+use scratch::Scratch;
 use stats::{Phase, Served, Stamp};
 
 use super::xasync::{E_INVALIDARG, E_NOTIMPL, E_PENDING};
@@ -1371,15 +1372,34 @@ fn file_id(request: &Request) -> Option<&store::FileId> {
         .as_ref()
 }
 
+/// A request's source bytes: the title's memory, or a worker's buffer
+/// ([`Scratch`]), given back for the next request when this is dropped.
+enum SourceBytes<'a> {
+    Memory(&'a [u8]),
+    Buffered(Scratch),
+}
+
+impl std::ops::Deref for SourceBytes<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Memory(bytes) => bytes,
+            Self::Buffered(bytes) => bytes,
+        }
+    }
+}
+
 /// A compressed request's source as the last stage takes it: read, and
 /// with zlib before BCPack (the console's order) inflated.
-fn unpacked_source(request: &Request, bc: u8) -> Result<Cow<'static, [u8]>, HRESULT> {
+fn unpacked_source(request: &Request, bc: u8) -> Result<SourceBytes<'_>, HRESULT> {
     let source = read_source(request).map_err(|hr| fail(request, hr, "reading the source"))?;
     if bc != 0 && request.options & ZLIB != 0 {
-        let mut packed = vec![0; request.intermediate_size as usize];
+        let mut packed = Scratch::intermediate(request.intermediate_size as usize)
+            .map_err(|_| fail(request, E_OUTOFMEMORY, "allocating the zlib output"))?;
         let n = inflate(&source, &mut packed).map_err(|hr| fail(request, hr, "zlib"))?;
         packed.truncate(n);
-        return Ok(Cow::Owned(packed));
+        return Ok(SourceBytes::Buffered(packed));
     }
     Ok(source)
 }
@@ -1475,10 +1495,10 @@ fn load_bcpack_tables() -> Result<Tables, String> {
 /// The range is checked against the file's length first: a request past the
 /// end fails with [`END_OF_FILE`] instead of allocating the size it asked for
 /// (a title ask can be `u32::MAX`, 4 GiB) on the way to failing.
-fn read_file_bytes(request: &Request) -> Result<Vec<u8>, HRESULT> {
+fn read_file_bytes(request: &Request) -> Result<Scratch, HRESULT> {
     let size = request.source_size as usize;
     if size == 0 {
-        return Ok(Vec::new());
+        return Scratch::read(0).map_err(|_| E_OUTOFMEMORY);
     }
     // SAFETY: a file object we created; the title keeps it open.
     let state = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
@@ -1490,22 +1510,22 @@ fn read_file_bytes(request: &Request) -> Result<Vec<u8>, HRESULT> {
     {
         return Err(END_OF_FILE);
     }
-    let mut bytes = vec![0; size];
+    let mut bytes = Scratch::read(size).map_err(|_| E_OUTOFMEMORY)?;
     read_into(request, &mut bytes)?;
     Ok(bytes)
 }
 
 /// A compressed request's source: borrowed from memory, or read from the
 /// file.
-fn read_source(request: &Request) -> Result<Cow<'static, [u8]>, HRESULT> {
+fn read_source(request: &Request) -> Result<SourceBytes<'_>, HRESULT> {
     let _zone = larp_tracy::zone!("dstorage: read the source");
     let size = request.source_size as usize;
     if request.options & MEMORY_SOURCE != 0 {
         // SAFETY: the title's source holds `size` bytes until completion.
         let bytes = unsafe { std::slice::from_raw_parts(request.source.cast(), size) };
-        return Ok(Cow::Borrowed(bytes));
+        return Ok(SourceBytes::Memory(bytes));
     }
-    Ok(Cow::Owned(read_file_bytes(request)?))
+    Ok(SourceBytes::Buffered(read_file_bytes(request)?))
 }
 
 /// Fills `out` (the source size) from the request's file or memory.
@@ -2488,12 +2508,168 @@ mod queue_tests {
             tag: 0,
             name: std::ptr::null(),
         };
-        assert_eq!(read_file_bytes(&request), Err(END_OF_FILE));
-        assert_eq!(read_source(&request).unwrap_err(), END_OF_FILE);
+        assert_eq!(read_file_bytes(&request).err(), Some(END_OF_FILE));
+        assert_eq!(read_source(&request).err(), Some(END_OF_FILE));
         // A range that fits is still read, and its bytes still come back.
         let in_range = Request { offset: 1, source_size: 4, ..request };
-        assert_eq!(read_file_bytes(&in_range).unwrap(), b"ello");
+        assert_eq!(&*read_file_bytes(&in_range).unwrap(), b"ello");
         release::<File>(file.cast());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    fn file_for_test(name: &str, bytes: &[u8]) -> (std::path::PathBuf, *mut Instance<File>) {
+        let path =
+            std::env::temp_dir().join(format!("larp-dstorage-{name}-{}.bin", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let state = File::new(std::fs::File::open(&path).unwrap(), None, None);
+        (
+            path,
+            Instance::create(Object::new("dstorage file", &FILE_VTABLE), state).cast(),
+        )
+    }
+
+    fn file_request(
+        file: *mut Instance<File>,
+        offset: u64,
+        source_size: u32,
+        options: u64,
+    ) -> Request {
+        Request {
+            options,
+            destination: std::ptr::null_mut(),
+            _page_offset: 0,
+            destination_size: source_size,
+            source: file.cast_const().cast(),
+            offset,
+            source_size,
+            intermediate_size: 0,
+            tag: 0,
+            name: std::ptr::null(),
+        }
+    }
+
+    fn zlib(data: &[u8]) -> Vec<u8> {
+        let mut out = vec![0; zlib_rs::compress_bound(data.len())];
+        let (packed, rc) =
+            zlib_rs::compress_slice(&mut out, data, zlib_rs::DeflateConfig::default());
+        assert_eq!(rc, zlib_rs::ReturnCode::Ok);
+        packed.to_vec()
+    }
+
+    /// A file read larger than a worker keeps idle still comes back whole,
+    /// is not kept, and the reads after it see their own bytes only: a
+    /// reused buffer's earlier contents never show, after a failed read
+    /// either.
+    #[test]
+    fn reads_past_the_retained_size_complete_and_reused_buffers_show_only_their_own_bytes() {
+        scratch::clear_idle();
+        let len = scratch::RETAIN_CAP + 4097;
+        let data: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+        let (path, file) = file_for_test("scratch-big", &data);
+
+        let whole = read_file_bytes(&file_request(file, 0, len as u32, 0)).unwrap();
+        assert_eq!(&*whole, &data[..]);
+        drop(whole);
+        assert!(scratch::idle_bytes() <= scratch::RETAIN_CAP);
+
+        let warm = read_file_bytes(&file_request(file, 7, 1 << 20, 0)).unwrap();
+        assert_eq!(&*warm, &data[7..7 + (1 << 20)]);
+        let at = warm.as_ptr();
+        drop(warm);
+        let small = read_file_bytes(&file_request(file, 1000, 16, 0)).unwrap();
+        assert_eq!(small.as_ptr(), at, "the next read reuses the idle buffer");
+        assert_eq!(&*small, &data[1000..1016]);
+        drop(small);
+
+        // A short read (the range runs past the end) fails and gives its
+        // buffer back; the next read is whole.
+        assert_eq!(
+            read_file_bytes(&file_request(file, len as u64 - 8, 16, 0)).err(),
+            Some(END_OF_FILE)
+        );
+        let tail = read_file_bytes(&file_request(file, len as u64 - 8, 8, 0)).unwrap();
+        assert_eq!(&*tail, &data[len - 8..]);
+        drop(tail);
+        assert!(scratch::idle_bytes() <= scratch::RETAIN_CAP);
+
+        release::<File>(file.cast());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// zlib before BCPack: the inflated bytes are exactly what the stream
+    /// held, in a buffer of the intermediate size reused from the request
+    /// before; a stream that fails to inflate fails its request alone.
+    #[test]
+    fn the_zlib_stage_shows_only_what_it_inflated_and_a_bad_stream_fails_alone() {
+        scratch::clear_idle();
+        let bc1 = 1 << 1;
+        let big = vec![0xeeu8; 256 << 10];
+        let small: Vec<u8> = (0..300u32).map(|i| (i % 7) as u8).collect();
+        let (packed_big, packed_small) = (zlib(&big), zlib(&small));
+        let request = |packed: &[u8], intermediate: usize| Request {
+            options: ZLIB | bc1 | MEMORY_SOURCE,
+            destination: std::ptr::null_mut(),
+            _page_offset: 0,
+            destination_size: 0,
+            source: packed.as_ptr().cast(),
+            offset: 0,
+            source_size: packed.len() as u32,
+            intermediate_size: intermediate as u32,
+            tag: 0,
+            name: std::ptr::null(),
+        };
+        let (r1, r2, r3) = (
+            request(&packed_big, big.len()),
+            request(&packed_small, big.len()),
+            request(&packed_small, small.len()),
+        );
+        let first = unpacked_source(&r1, 1).unwrap();
+        assert_eq!(&*first, &big[..]);
+        let at = first.as_ptr();
+        drop(first);
+        let second = unpacked_source(&r2, 1).unwrap();
+        assert_eq!(second.as_ptr(), at);
+        assert_eq!(&*second, &small[..]);
+        drop(second);
+
+        let mut corrupt = packed_small.clone();
+        corrupt[4] ^= 0xff;
+        assert_eq!(
+            unpacked_source(&request(&corrupt, small.len()), 1).err(),
+            Some(INVALID_DATA)
+        );
+        let third = unpacked_source(&r3, 1).unwrap();
+        assert_eq!(&*third, &small[..]);
+    }
+
+    /// An uncompressed file read holds its source size of the staging limit
+    /// while it runs (it is read beside and copied in), and gives it back
+    /// when it ends, failed or not; one from memory holds none.
+    #[test]
+    fn uncompressed_file_reads_count_against_staging_until_they_end() {
+        let mut lanes = test_lanes(8 << 20);
+        lanes.lanes.insert(1, Lane::new(0, 8));
+        push_read(&mut lanes, 1, 6 << 20);
+        push_read(&mut lanes, 1, 6 << 20);
+        let first = lanes.start().expect("the first plain read starts");
+        assert_eq!((first.staging, lanes.staged), (6 << 20, 6 << 20));
+        assert!(
+            lanes.start().is_none(),
+            "a second 6 MiB plain read does not fit in 8 MiB"
+        );
+        assert!(lanes.starved);
+        lanes.finish(&first, Err(END_OF_FILE));
+        assert_eq!(lanes.staged, 0);
+        let mut second = lanes
+            .start()
+            .expect("the failed read gave its staging back");
+        assert_eq!(lanes.staged, 6 << 20);
+        lanes.release_staging(&mut second);
+        assert_eq!(lanes.staged, 0);
+        lanes.finish(&second, Ok(()));
+        assert_eq!(lanes.staged, 0);
+
+        let memory = test_req(6 << 20, MEMORY_SOURCE);
+        assert_eq!(staging_bytes(&memory), 0);
     }
 }

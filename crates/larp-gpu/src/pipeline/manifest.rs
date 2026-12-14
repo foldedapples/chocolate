@@ -10,18 +10,33 @@
 //! description of the state: [`description_sources`]), the translation's settings ([`translation_settings`]), the
 //! shader replacements, the driver, the static samplers' places
 //! (`super::samplers`), the host's D3D12 runtime and the environment's
-//! switches. The file holds a hash of all of them ([`Parts`]); a file of
-//! another identity is not read, and the next save writes it anew. A name
-//! with this run's own sampler places is never kept ([`note`]). A pipeline
-//! passed over by the manifest still has its blob checked on disk
+//! switches. A hash of all of them ([`Parts`]) is the manifest's identity,
+//! and each identity has a file of its own: a run under another setting
+//! starts its own manifest and leaves the others as they are, so going back
+//! to a configuration used before (up to [`KEEP_MANIFESTS`] of them) passes
+//! its pipelines over again instead of describing them all anew. The
+//! identity holds the blobs' folder, which is itself per adapter, driver and
+//! PIX mode (`super::blobs`), so a manifest is never read for another host.
+//! A name with this run's own sampler places is never kept ([`note`]). A
+//! pipeline passed over by the manifest still has its blob checked on disk
 //! (`super::blobs::on_disk`), so a missing or deleted blob is made as before.
 //!
-//! The file, `warm-manifest-v1.bin` beside the blobs: [`MAGIC`], the
-//! identity (32 bytes), then records of 32 bytes: the title pipeline's key
-//! and its blob's name, 16 bytes each (both are 32 hex digits). A torn last
-//! record is ignored; of two records of one key the later wins. It is written
-//! whole, to a temporary name renamed over it, by whoever saves the list of
-//! creations (`super::blobs::save_created`), when something changed.
+//! Each `warm-manifest-v2-<identity>.bin` beside the blobs: [`MAGIC`], the
+//! identity (32 bytes), records of 32 bytes in strictly increasing key
+//! order (the title pipeline's key and its blob's name, 16 bytes each; both
+//! are 32 hex digits), then the BLAKE3 digest of everything before it. A
+//! file that is cut short, damaged or not wholly ours is not read at all:
+//! a wrong name could name another pipeline's blob. It is written whole, to
+//! a temporary name renamed over it, by whoever saves the list of creations
+//! (`super::blobs::save_created`), when something changed; a failed or
+//! interrupted write leaves the file before it whole. After its first write
+//! in a run, the manifests beyond the [`KEEP_MANIFESTS`] used last (a load
+//! counts as a use) are removed. The format before this one
+//! (`warm-manifest-v1.bin`) is neither read nor removed.
+//!
+//! Per-configuration manifests, the digest and their retention are adapted
+//! from VODKA (`skuza-oss/vodka` v0.7.1 `pipeline/manifest.rs`, GPL-3.0;
+//! wh0am-i, skuza-oss/vodka#1314).
 //!
 //! `LARP_WARM_MANIFEST` (read as `larp_core::switch::word_in` reads a word):
 //! unset, empty, `1`, `on`, `true` or `yes` on; `0`, `off`, `false` or `no`
@@ -32,21 +47,25 @@
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, Once, OnceLock};
 
-const FILE: &str = "warm-manifest-v1.bin";
-const MAGIC: &[u8; 8] = b"VICMAN01";
+/// A manifest's file name: this, its identity in hex, `.bin`.
+const FILE_PREFIX: &str = "warm-manifest-v2-";
+/// The configurations whose manifests are kept in one blobs' folder, this
+/// run's among them: a few settings switched back and forth keep theirs, and
+/// a file per release is not kept for ever (each is ~32 bytes a pipeline).
+const KEEP_MANIFESTS: usize = 8;
+const MAGIC: &[u8; 8] = b"VICMAN02";
 /// The first of the identity's parts: a change of the format or of what a
 /// name follows from changes it.
-const VERSION: &[u8] = b"warm-manifest-v1";
+const VERSION: &[u8] = b"warm-manifest-v2";
 const IDENTITY: usize = 32;
 const HEADER: usize = MAGIC.len() + IDENTITY;
 const RECORD: usize = 32;
-/// [`load`]'s word for a manifest of another identity.
-const STALE: &str = "another build's, replaced at the next save";
+const DIGEST: usize = blake3::OUT_LEN;
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
@@ -154,6 +173,8 @@ struct Loaded {
     path: PathBuf,
     identity: [u8; IDENTITY],
     state: Mutex<State>,
+    /// The other configurations' manifests were trimmed ([`trim_manifests`]).
+    trimmed: Once,
 }
 
 struct State {
@@ -188,37 +209,97 @@ pub(crate) fn load() {
     };
     let began = std::time::Instant::now();
     let Some(identity) = identity_now(dir) else { return };
-    let path = dir.join(FILE);
-    let (entries, found) = match std::fs::read(&path) {
-        Ok(bytes) => match decode(&bytes, &identity) {
-            Some(entries) => (entries, "this build's"),
-            None => (Entries::new(), STALE),
-        },
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (Entries::new(), "none"),
-        Err(e) => {
-            tracing::warn!(error = %e, path = %path.display(), "pipeline warm manifest: not read, written anew");
-            (Entries::new(), "unreadable")
-        }
-    };
-    let count = entries.len();
-    let loaded = Loaded { mode, path, identity, state: Mutex::new(State { entries, dirty: false }) };
+    let (loaded, found) = load_from(dir, identity, mode);
+    let count = state(&loaded).entries.len();
     if MANIFEST.set(loaded).is_err() {
         return;
     }
     let ms = began.elapsed().as_millis() as u64;
     if count > 0 {
         tracing::info!(entries = count, ?mode, ms, "pipeline warm manifest: loaded, pipelines with a blob on disk are passed over undescribed");
-    } else if found == STALE {
+    } else {
         // Every pipeline is then described again (a minute or more): say
         // so where a release build's log shows it.
         tracing::info!(
+            file = found,
+            others = other_manifests(dir, &identity),
             ?mode,
             ms,
-            "pipeline warm manifest: made under another build, driver or another setting a pipeline depends on; not used, written anew"
+            "pipeline warm manifest: none for this build, driver and the settings a pipeline depends on; one is written for them, the other configurations' are kept"
         );
-    } else {
-        tracing::debug!(file = found, ?mode, ms, "pipeline warm manifest: no entries");
     }
+}
+
+/// The manifest of `identity` in the blobs' folder `dir`.
+fn manifest_path(dir: &Path, identity: &[u8; IDENTITY]) -> PathBuf {
+    let hex = blake3::Hash::from_bytes(*identity).to_hex();
+    dir.join(format!("{FILE_PREFIX}{hex}.bin"))
+}
+
+/// The identity a file of `dir` named as a manifest is of, if it is one
+/// ([`manifest_path`] of that identity).
+fn manifest_identity(dir: &Path, file: &std::fs::DirEntry) -> Option<[u8; IDENTITY]> {
+    let name = file.file_name();
+    let hex = name
+        .to_str()?
+        .strip_prefix(FILE_PREFIX)?
+        .strip_suffix(".bin")?;
+    let identity = *blake3::Hash::from_hex(hex).ok()?.as_bytes();
+    (file.path() == manifest_path(dir, &identity)).then_some(identity)
+}
+
+/// How many manifests of other configurations `dir` holds (for the log).
+fn other_manifests(dir: &Path, identity: &[u8; IDENTITY]) -> usize {
+    let Ok(files) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    files
+        .flatten()
+        .filter(|file| manifest_identity(dir, file).is_some_and(|other| other != *identity))
+        .count()
+}
+
+/// The manifest of `identity` in `dir`, and what was found: `current`,
+/// `none`, `invalid manifest` or `unreadable`. One that is missing or not
+/// whole starts empty, and its pipelines are described as without one.
+fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'static str) {
+    let path = manifest_path(dir, &identity);
+    let read = match std::fs::read(&path) {
+        Ok(bytes) => decode(&bytes, &identity).ok_or("invalid manifest"),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err("none"),
+        Err(e) => {
+            tracing::warn!(error = %e, path = %path.display(), "pipeline warm manifest: not read, written anew");
+            Err("unreadable")
+        }
+    };
+    let (entries, found) = match read {
+        Ok(entries) => {
+            // A configuration whose every pipeline is passed over writes
+            // nothing: its use is its modification time, which the trimming
+            // keeps the latest of. A folder that cannot be written is still read.
+            if path.symlink_metadata().is_ok_and(|m| m.is_file())
+                && let Ok(file) = File::options().write(true).open(&path)
+            {
+                let _ = file.set_modified(std::time::SystemTime::now());
+            }
+            (entries, "current")
+        }
+        Err(found) => (Entries::new(), found),
+    };
+    let state = Mutex::new(State {
+        entries,
+        dirty: false,
+    });
+    (
+        Loaded {
+            mode,
+            path,
+            identity,
+            state,
+            trimmed: Once::new(),
+        },
+        found,
+    )
 }
 
 /// The mode of a loaded manifest; [`Mode::Off`] without one.
@@ -293,7 +374,12 @@ pub(crate) fn verified(key: &str, expected: &str, actual: Option<&str>) -> bool 
 /// entries written, `None` without a manifest or a change. A failed write
 /// is tried again at the next save.
 pub(crate) fn flush() -> Option<io::Result<usize>> {
-    let loaded = MANIFEST.get()?;
+    flush_loaded(MANIFEST.get()?)
+}
+
+/// [`flush`] of `loaded`; the first write trims the other configurations'
+/// manifests ([`trim_manifests`]).
+fn flush_loaded(loaded: &Loaded) -> Option<io::Result<usize>> {
     let _one = FLUSHING.lock().unwrap_or_else(|e| e.into_inner());
     let entries: Vec<([u8; 16], [u8; 16])> = {
         let mut state = state(loaded);
@@ -307,6 +393,7 @@ pub(crate) fn flush() -> Option<io::Result<usize>> {
     let bytes = encode(&loaded.identity, entries);
     match write_whole(&loaded.path, &bytes) {
         Ok(()) => {
+            loaded.trimmed.call_once(|| trim_manifests(&loaded.path));
             tracing::debug!(
                 entries = count,
                 skipped = SKIPPED.load(Ordering::Relaxed),
@@ -322,18 +409,34 @@ pub(crate) fn flush() -> Option<io::Result<usize>> {
     }
 }
 
-/// The file's entries, if it is a manifest of `identity`.
+/// Whether a file's first bytes are those of a manifest of `identity`
+/// (enough for [`trim_manifests`]; reading one takes [`decode`]).
+fn matches_header(header: &[u8; HEADER], identity: &[u8; IDENTITY]) -> bool {
+    header.starts_with(MAGIC) && header[MAGIC.len()..] == identity[..]
+}
+
+/// The file's entries, if it is a whole manifest of `identity`: its header,
+/// whole records in strictly increasing key order and the digest of both.
+/// Anything else is not read at all, not even its first records.
 fn decode(bytes: &[u8], identity: &[u8; IDENTITY]) -> Option<Entries> {
-    if bytes.len() < HEADER || &bytes[..MAGIC.len()] != MAGIC || bytes[MAGIC.len()..HEADER] != identity[..] {
+    let (body, digest) = bytes.split_last_chunk::<DIGEST>()?;
+    let (header, payload) = body.split_first_chunk::<HEADER>()?;
+    let (records, tail) = payload.as_chunks::<RECORD>();
+    if !matches_header(header, identity)
+        || !tail.is_empty()
+        || blake3::hash(body).as_bytes() != digest
+    {
         return None;
     }
-    let mut entries = Entries::new();
-    // `chunks_exact` leaves a torn last record out.
-    for record in bytes[HEADER..].chunks_exact(RECORD) {
-        let (key, name) = record.split_at(16);
-        if let (Ok(key), Ok(name)) = (key.try_into(), name.try_into()) {
-            entries.insert(key, name);
+    let mut entries = Entries::with_capacity(records.len());
+    let mut previous: Option<&[u8; 16]> = None;
+    for record in records {
+        let (key, name) = record.split_first_chunk::<16>()?;
+        if previous.is_some_and(|last| last >= key) {
+            return None;
         }
+        previous = Some(key);
+        entries.insert(*key, name.try_into().ok()?);
     }
     Some(entries)
 }
@@ -341,20 +444,25 @@ fn decode(bytes: &[u8], identity: &[u8; IDENTITY]) -> Option<Entries> {
 /// The file of `entries` (in sorted order, so that one content is one file).
 fn encode(identity: &[u8; IDENTITY], mut entries: Vec<([u8; 16], [u8; 16])>) -> Vec<u8> {
     entries.sort_unstable();
-    let mut bytes = Vec::with_capacity(HEADER + entries.len() * RECORD);
+    let mut bytes = Vec::with_capacity(HEADER + entries.len() * RECORD + DIGEST);
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(identity);
     for (key, name) in entries {
         bytes.extend_from_slice(&key);
         bytes.extend_from_slice(&name);
     }
+    let digest = blake3::hash(&bytes);
+    bytes.extend_from_slice(digest.as_bytes());
     bytes
 }
 
 /// Writes `bytes` to a temporary name beside `path`, renamed over it when
 /// whole: the file under `path` is always a whole one.
 fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_file_name(format!("warm-manifest-v1.{}.tmp", std::process::id()));
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let written = File::create(&tmp)
         .and_then(|mut file| {
             file.write_all(bytes)?;
@@ -365,6 +473,54 @@ fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     written
+}
+
+/// Removes the manifests of other configurations beyond the
+/// [`KEEP_MANIFESTS`] used last (by modification time, `current`'s among
+/// them), best effort. Only files named as a manifest whose header is one of
+/// the identity in their name: not the blobs, the older format, temporary
+/// files, links or folders. A file modified since it was looked at (another
+/// run's save) is left.
+fn trim_manifests(current: &Path) {
+    let Some(dir) = current.parent() else { return };
+    let Ok(files) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut others: Vec<_> = files
+        .flatten()
+        .filter_map(|file| {
+            let identity = manifest_identity(dir, &file)?;
+            let path = file.path();
+            if path == current || !file.file_type().ok()?.is_file() {
+                return None;
+            }
+            Some((file.metadata().ok()?.modified().ok()?, path, identity))
+        })
+        .collect();
+    if others.len() < KEEP_MANIFESTS {
+        return;
+    }
+    others.sort_unstable();
+    let mut kept = 1;
+    for (modified, path, identity) in others.into_iter().rev() {
+        let mut header = [0; HEADER];
+        if File::open(&path)
+            .and_then(|mut f| f.read_exact(&mut header))
+            .is_err()
+            || !matches_header(&header, &identity)
+        {
+            continue;
+        }
+        if kept < KEEP_MANIFESTS {
+            kept += 1;
+            continue;
+        }
+        if std::fs::symlink_metadata(&path)
+            .is_ok_and(|m| m.is_file() && m.modified().ok() == Some(modified))
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// 32 lower-case hex digits as 16 bytes; `None` for anything else.
@@ -831,46 +987,309 @@ mod tests {
         [n; 16]
     }
 
+    /// A new folder under the system's temporary folder, of this test only.
+    fn fixture(label: &str) -> io::Result<PathBuf> {
+        let nonce = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "larp-manifest-{label}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir)?;
+        Ok(dir)
+    }
+
+    /// Two configurations sharing one blobs' folder (a setting switched and
+    /// switched back) each keep their own manifest: the third run, under the
+    /// first configuration again, passes its pipelines over.
     #[test]
-    fn the_file_round_trips_and_reads_safely() {
+    fn a_setting_switched_and_switched_back_keeps_both_manifests() -> io::Result<()> {
+        let dir = fixture("shared")?;
+        let identity = |value: &str| {
+            let mut p = parts();
+            p.env =
+                blob_env([(OsString::from("LARP_RESOLUTION"), OsString::from(value))].into_iter());
+            p.identity()
+        };
+        let a = identity("1920x1080");
+        let b = identity("3840x2160");
+        assert_ne!(a, b);
+        for (id, blob) in [(a, name(2)), (b, name(3))] {
+            let (loaded, found) = load_from(&dir, id, Mode::On);
+            assert_eq!(found, "none");
+            assert!(state(&loaded).entries.is_empty());
+            assert!(
+                flush_loaded(&loaded).is_none(),
+                "nothing changed, nothing written"
+            );
+            *state(&loaded) = State {
+                entries: Entries::from([(name(1), blob)]),
+                dirty: true,
+            };
+            assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
+        }
+        for (id, blob) in [(a, name(2)), (b, name(3))] {
+            let (loaded, found) = load_from(&dir, id, Mode::On);
+            assert_eq!(found, "current");
+            let listed = state(&loaded).entries.get(&name(1)).copied();
+            assert_eq!(listed, Some(blob));
+            assert_eq!(
+                warm_decision(loaded.mode, true, listed.is_some(), false),
+                Warm::Normal
+            );
+            assert_eq!(
+                warm_decision(loaded.mode, true, listed.is_some(), true),
+                Warm::Skip
+            );
+            assert!(flush_loaded(&loaded).is_none());
+        }
+        assert_eq!(other_manifests(&dir, &a), 1);
+        assert_eq!(std::fs::read_dir(&dir)?.count(), 2);
+        std::fs::remove_dir_all(dir)
+    }
+
+    /// The format before this one is neither read nor overwritten, also when
+    /// a write fails and is tried again.
+    #[test]
+    fn the_older_format_is_never_read_or_overwritten() -> io::Result<()> {
+        let dir = fixture("older")?;
+        let identity = parts().identity();
+        let v1_path = dir.join("warm-manifest-v1.bin");
+        let mut v1 = b"VICMAN01".to_vec();
+        v1.extend_from_slice(&identity);
+        v1.extend_from_slice(&name(1));
+        v1.extend_from_slice(&name(2));
+        std::fs::write(&v1_path, &v1)?;
+
+        let (loaded, found) = load_from(&dir, identity, Mode::Verify);
+        assert_eq!(found, "none");
+        assert_eq!(loaded.path, manifest_path(&dir, &identity));
+        assert!(state(&loaded).entries.is_empty());
+        *state(&loaded) = State {
+            entries: Entries::from([(name(1), name(3))]),
+            dirty: true,
+        };
+        // A folder in the file's place fails the rename after the
+        // temporary file was written: nothing is lost, it is tried again.
+        std::fs::create_dir(&loaded.path)?;
+        assert!(flush_loaded(&loaded).unwrap().is_err());
+        assert!(state(&loaded).dirty);
+        assert_eq!(
+            std::fs::read_dir(&dir)?.count(),
+            2,
+            "no temporary file left"
+        );
+        std::fs::remove_dir(&loaded.path)?;
+        assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
+        let (again, found) = load_from(&dir, identity, Mode::On);
+        assert_eq!(found, "current");
+        assert_eq!(state(&again).entries, Entries::from([(name(1), name(3))]));
+        assert_eq!(std::fs::read(&v1_path)?, v1);
+        std::fs::remove_dir_all(dir)
+    }
+
+    /// A manifest cut short or damaged (an interrupted write, a bad sector)
+    /// is not read at all, and is written anew from new descriptions only.
+    #[test]
+    fn a_damaged_manifest_is_rebuilt_from_new_descriptions_only() -> io::Result<()> {
+        let dir = fixture("damaged")?;
+        let id = parts().identity();
+        let path = manifest_path(&dir, &id);
+        std::fs::create_dir(&path)?;
+        let (unreadable, found) = load_from(&dir, id, Mode::On);
+        assert_eq!(found, "unreadable");
+        assert!(state(&unreadable).entries.is_empty());
+        std::fs::remove_dir(&path)?;
+        let mut damaged = encode(&id, vec![(name(1), name(2)), (name(5), name(6))]);
+        let mut cut = damaged.clone();
+        cut.drain(HEADER + RECORD..HEADER + 2 * RECORD);
+        damaged[HEADER + RECORD + 16] ^= 1;
+        let zeroed = vec![0; damaged.len()];
+        for bytes in [
+            damaged,
+            cut,
+            zeroed,
+            vec![0; HEADER - 1],
+            encode(&[8; IDENTITY], vec![(name(1), name(3))]),
+        ] {
+            std::fs::write(&path, bytes)?;
+            let (loaded, found) = load_from(&dir, id, Mode::On);
+            assert_eq!(found, "invalid manifest");
+            assert!(state(&loaded).entries.is_empty());
+            let listed = state(&loaded).entries.contains_key(&name(1));
+            assert_eq!(warm_decision(loaded.mode, true, listed, true), Warm::Normal);
+            assert!(flush_loaded(&loaded).is_none());
+            *state(&loaded) = State {
+                entries: Entries::from([(name(1), name(4))]),
+                dirty: true,
+            };
+            assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
+            let (recovered, found) = load_from(&dir, id, Mode::On);
+            assert_eq!(found, "current");
+            assert_eq!(
+                state(&recovered).entries,
+                Entries::from([(name(1), name(4))])
+            );
+        }
+        std::fs::remove_dir_all(dir)
+    }
+
+    /// The first write of a run keeps the [`KEEP_MANIFESTS`] manifests used
+    /// last, this run's among them, and removes the older ones; a manifest
+    /// loaded (and not written) counts as used. Nothing that is not a
+    /// manifest of the identity in its name is touched.
+    #[test]
+    fn only_the_manifests_used_last_are_kept() -> io::Result<()> {
+        use std::time::{Duration, UNIX_EPOCH};
+        let dir = fixture("retention")?;
+        let old = |i: usize| manifest_path(&dir, &[i as u8; IDENTITY]);
+        for i in 1..=KEEP_MANIFESTS + 1 {
+            std::fs::write(old(i), encode(&[i as u8; IDENTITY], vec![]))?;
+            let time = UNIX_EPOCH + Duration::from_secs(1_700_000_000 + i as u64 * 60);
+            File::options()
+                .write(true)
+                .open(old(i))?
+                .set_modified(time)?;
+        }
+        let long_ago = UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+        let untouched = [
+            dir.join("warm-manifest-v1.bin"),
+            // Named as one identity's, holding another's.
+            old(90),
+            old(91).with_extension("123.tmp"),
+        ];
+        for path in &untouched {
+            std::fs::write(path, encode(&[92; IDENTITY], vec![]))?;
+            File::options()
+                .write(true)
+                .open(path)?
+                .set_modified(long_ago)?;
+        }
+        std::fs::create_dir(old(93))?;
+        // The oldest is used again, with nothing new to save.
+        let (warm, found) = load_from(&dir, [1; IDENTITY], Mode::On);
+        assert_eq!(found, "current");
+        assert!(flush_loaded(&warm).is_none());
+        let (loaded, _) = load_from(&dir, [99; IDENTITY], Mode::On);
+        state(&loaded).dirty = true;
+        assert_eq!(flush_loaded(&loaded).unwrap()?, 0);
+        assert!(loaded.path.is_file());
+        // Kept: this run's, 1 (just loaded) and 4..=9; 2 and 3 removed.
+        for i in 1..=KEEP_MANIFESTS + 1 {
+            assert_eq!(old(i).is_file(), i == 1 || i > 3, "file {i}");
+        }
+        assert!(old(93).is_dir());
+        assert!(untouched.iter().all(|path| path.is_file()));
+        // Trimmed once a run: a later write removes nothing more.
+        std::fs::write(old(50), encode(&[50; IDENTITY], vec![]))?;
+        state(&loaded).dirty = true;
+        assert_eq!(flush_loaded(&loaded).unwrap()?, 0);
+        assert!(old(4).is_file());
+        std::fs::remove_dir_all(dir)
+    }
+
+    /// A write that fails (here, a file where the folder is to be) keeps
+    /// the entries to write at the next save.
+    #[test]
+    fn a_failed_write_is_tried_again() -> io::Result<()> {
+        let nonce = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "larp-manifest-retry-{}-{nonce}",
+            std::process::id()
+        ));
+        let entries = Entries::from([(name(1), name(2))]);
+        let (loaded, _) = load_from(&dir, [7; IDENTITY], Mode::On);
+        *state(&loaded) = State {
+            entries: entries.clone(),
+            dirty: true,
+        };
+        std::fs::write(&dir, b"occupied")?;
+        assert!(flush_loaded(&loaded).unwrap().is_err());
+        assert!(state(&loaded).dirty);
+        std::fs::remove_file(&dir)?;
+        assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
+        assert_eq!(
+            decode(&std::fs::read(&loaded.path)?, &loaded.identity),
+            Some(entries)
+        );
+        assert!(!state(&loaded).dirty);
+        assert!(flush_loaded(&loaded).is_none());
+        std::fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn the_file_round_trips_and_is_replaced_whole() -> io::Result<()> {
         let identity = [7u8; IDENTITY];
         let entries = vec![(name(1), name(2)), (name(3), name(4)), (name(5), name(6))];
         let bytes = encode(&identity, entries.clone());
-        assert_eq!(bytes.len(), HEADER + 3 * RECORD);
+        assert_eq!(bytes.len(), HEADER + 3 * RECORD + DIGEST);
+        let (body, digest) = bytes.split_at(HEADER + 3 * RECORD);
+        assert_eq!(&body[..MAGIC.len()], b"VICMAN02");
+        assert_eq!(digest, blake3::hash(body).as_bytes());
         let expected: Entries = entries.iter().copied().collect();
-        assert_eq!(decode(&bytes, &identity), Some(expected.clone()));
+        assert_eq!(decode(&bytes, &identity), Some(expected));
         // Sorted: one content is one file.
         assert_eq!(bytes, encode(&identity, entries.iter().rev().copied().collect()));
-
-        // A torn last record is left out.
-        let mut torn = bytes.clone();
-        torn.extend_from_slice(&[9; RECORD - 1]);
-        assert_eq!(decode(&torn, &identity), Some(expected.clone()));
-
-        // Another build's, another format's, or no manifest at all.
         assert_eq!(decode(&bytes, &[8u8; IDENTITY]), None);
-        let mut magic = bytes.clone();
-        magic[0] ^= 1;
-        assert_eq!(decode(&magic, &identity), None);
-        assert_eq!(decode(&bytes[..HEADER - 1], &identity), None);
-        assert_eq!(decode(&bytes[..HEADER], &identity), Some(Entries::new()));
+        let empty = encode(&identity, vec![]);
+        assert_eq!(decode(&empty, &identity), Some(Entries::new()));
 
-        // Of two records of one key, the later wins.
-        let mut twice = bytes.clone();
-        twice.extend_from_slice(&name(3));
-        twice.extend_from_slice(&name(9));
-        assert_eq!(decode(&twice, &identity).unwrap().get(&name(3)), Some(&name(9)));
+        let dir = fixture("replace")?;
+        let path = manifest_path(&dir, &identity);
+        write_whole(&path, &bytes)?;
+        write_whole(&path, &empty)?;
+        assert_eq!(std::fs::read(&path)?, empty);
+        assert_eq!(
+            std::fs::read_dir(&dir)?.count(),
+            1,
+            "no temporary file left"
+        );
+        std::fs::remove_dir_all(dir)
+    }
 
-        // Written whole and read back.
-        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos();
-        let dir = std::env::temp_dir().join(format!("larp-manifest-test-{}-{nonce}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(FILE);
-        write_whole(&path, &bytes).unwrap();
-        write_whole(&path, &twice).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), twice);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left");
-        let _ = std::fs::remove_dir_all(&dir);
+    #[test]
+    fn any_damaged_byte_cut_or_extra_bytes_reject_the_whole_file() {
+        let id = parts().identity();
+        let mut bytes = encode(&id, vec![(name(1), name(2)), (name(3), name(4))]);
+        for i in 0..bytes.len() {
+            assert!(decode(&bytes[..i], &id).is_none(), "cut to {i} bytes");
+            bytes[i] ^= 1;
+            assert!(decode(&bytes, &id).is_none(), "flipped byte {i}");
+            bytes[i] ^= 1;
+        }
+        for n in 1..=RECORD {
+            bytes.push(9);
+            assert!(decode(&bytes, &id).is_none(), "{n} extra bytes");
+        }
+    }
+
+    #[test]
+    fn a_matching_digest_still_needs_the_header_and_whole_sorted_unique_records() {
+        let id = parts().identity();
+        let check_invalid = |mut body: Vec<u8>| {
+            let digest = blake3::hash(&body);
+            body.extend_from_slice(digest.as_bytes());
+            assert!(decode(&body, &id).is_none());
+        };
+        let mut body = encode(&id, vec![(name(1), name(2)), (name(3), name(4))]);
+        body.truncate(HEADER + 2 * RECORD);
+        let mut v1 = body.clone();
+        v1[..MAGIC.len()].copy_from_slice(b"VICMAN01");
+        check_invalid(v1);
+        let mut torn = body.clone();
+        torn.pop();
+        check_invalid(torn);
+        // Two records of one key.
+        body[HEADER..HEADER + 16].copy_from_slice(&name(3));
+        check_invalid(body.clone());
+        // Out of order.
+        body[HEADER..HEADER + 16].copy_from_slice(&name(5));
+        check_invalid(body);
     }
 
     #[test]

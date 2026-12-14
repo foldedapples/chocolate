@@ -11,7 +11,7 @@ one of them involves the graphics driver's compiler, which is where almost all o
 |---|---|---|---|---|
 | Translated shaders (portable: no driver, no adapter) | `%LOCALAPPDATA%\chocolate\cache\shaders` | each program's bytes, plus the translator's identity (`shader_cache.rs` `build`: every `larp_shader::sources()` file, `shader_cache.rs` itself, the loop limit, view-heap limits, wave32, float mode, NVIDIA, translation switches) | a change to any translator source; one of those settings | CPU only (our translator) |
 | Pipeline blobs (driver-specific) | `cache\pipelines\blobs-windows-v1-<adapter>-<driver>-<mode>` | a hash of the host description (`blobs.rs` `name`: root signature, DXIL, state text) | a new adapter or driver (folder scope, PR #376); DXIL that changed | the driver's compiler: the expensive part |
-| Warm manifest | `warm-manifest-v1.bin` beside the blobs | title pipeline key → blob name | its identity (`manifest.rs` `Parts`) | CPU: translate (or read the translation) and describe every pipeline again to learn the names |
+| Warm manifest | `warm-manifest-v2-<identity>.bin` beside the blobs, the 8 configurations used last | title pipeline key → blob name | its identity (`manifest.rs` `Parts`) | CPU: translate (or read the translation) and describe every pipeline again to learn the names |
 
 The blob layer is content-addressed. If a new translator produces the same DXIL for a program,
 its blob is found and the driver is not called. The shader layer cannot do the same: until a

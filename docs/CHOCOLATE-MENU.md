@@ -184,9 +184,16 @@ gave no answer in 60 seconds (`timed out`, for example while the game is paused)
 action whose session ends (the engine detaches or is switched off) is dropped as `UNAVAILABLE`.
 Every switch (God Mode, Unlimited Ammo, Never Wanted and the rest), All Toggles Off, Reset All
 Effects, Game Speed and a pack's abilities say `SENT` and `sent, unverified`: the menu sets the
-engine's switch or the clock and does not read the game to see that it took. Rows the menu
-cannot read back at all (Heal, Repair, weapons, weather and the like) stay at
-`queued for the game`, never "done": look at the game. Each outcome is written once to
+engine's switch or the clock and does not read the game to see that it took. So do the rows the
+menu cannot read back at all (Heal, Repair, weather and the like): `SENT`, never "done": look at
+the game. `QUEUED` is only for an action whose answer the menu waits for, and the row pressed
+shows `QUEUED` itself at once, until the answer comes. Pressing it again meanwhile sends
+nothing twice (`still being given`, `still fitting`, `still putting it on`); a part stepped
+twice before the game answers fits the one after the one being fitted. Weapons given are
+confirmed by the game's own check that the character has them, and their ammo refilled only
+then; Add Ammo is confirmed when the inventory takes the ammo. With the menu open the game is
+asked once a second to read what the pages show (outfit, wanted level, cash); closed, it is asked
+only for an action under way. Each outcome is written once to
 `play.log`, as a `menu` line: `<WORD> <row>: <what was said>`. Menu rows, favorites and the first page all
 go through this one checked path; there are no other shortcuts.
 
@@ -197,7 +204,7 @@ Motion) are left out of the menu, not shown greyed.
 
 | Page | What is on it |
 |---|---|
-| **Player & Movement** | God Mode, Unlimited Stamina, Clear Wanted Level, Never Wanted, Wanted Level, Heal, Refill Stamina & Cores, Clear Bounty & Heat, Max All Stats, Clean Player, Super Jump, Fast Run, Fast Swim, No Ragdoll, Seatbelt, Invisible, Ignored by Everyone, Never Drown |
+| **Player & Movement** | God Mode, Unlimited Stamina, Clear Wanted Level, Never Wanted, Wanted Level, Heal, Refill Stamina & Cores, Clear Bounty & Heat, Refill & Clean (No Penalties), Clean Player, Super Jump, Fast Run, Fast Swim, No Ragdoll, Seatbelt, Invisible, Ignored by Everyone, Never Drown |
 | **Health & Consumables** | your health and its most (read from the game), Heal, Refill Stamina & Cores, and items given through the game's own inventory: what the game files under Medical & Buffs (Adrenaline, First Aid Kit, Trauma Kit, the Manifesticks, and also its Ammo Pack and Explosives Pack) and food (Zombix and the rest), asked by an Amount of 1, 5, 10 or 25 (Left and Right on an item change it). A gift is `APPLIED` when the game's inventory takes it (a transaction it issues; it may be a carried sub-inventory, and on the engine's fallback path only one may be added). Heal and Refill work as an animal; items do not. How many you then hold is not read (there is no verified count), so there is no "unlimited" or "maximum" for items |
 | **Body & Physique** (from Wardrobe) | for Lucia and Jason apart: the game's body fat (-1 to 1) and muscle (-0.5 to 1), and its 27 body morphs in their own ranges, the lower body first (Buttocks Size, Weight and Muscle; Hips Width and Muscle; Waist; Thighs; Calves), then torso, bust, back and shoulders, arms, neck. Presets: Default, Slim, Fit, Athletic, Curvy, Muscular, Max Muscle, Heavy, Max Fat, Max Lower Body, Random. Copy From the other lead, Save Physique and Load Saved Physique (kept in `chocolate-menu.toml`), Restore Default. Changes say `SENT`: the game gives no read-back of a shape. The body only: the profile's Muscle and Body Fat figures and the save's stats are not written. When the lead played changes, that lead's physique is given to the body |
 | **Money & Banking** | the BuckMe bank and pocket cash balances, the amount (presets, or Custom Amount typed in), Deposit to BuckMe Bank, Add to Pocket Cash, Unlock Cash Caps |
@@ -325,8 +332,9 @@ the footer word, the menu's message and the `menu` lines of `play.log`.
   layer's settings, `chocolate-menu.toml` and the engine's folder `menu-engine\` (saved looks,
   saved places, `protagonist-swap.ini`). Better still, test on a copy: copy the whole `data`
   folder elsewhere and start with `LARP_DATA_DIR` pointing at the copy, so nothing the menu
-  does reaches your own saves. Deposits, Max All Stats and weapons given are written into the
-  save when the game saves; there is no undo for them.
+  does reaches your own saves. Deposits and weapons given are written into the
+  save when the game saves; there is no undo for them. (Refill & Clean writes no stat: see its
+row.)
 - **Story Lead Swap is kept across runs** (`menu-engine\protagonist-swap.ini`); turn it off
   with Back to the Story's Characters before ending a test, or delete that file from the copy.
 - **Write down** the Chocolate version (window title, or `chocolate.exe --version`), the commit
@@ -365,8 +373,9 @@ the footer word, the menu's message and the `menu` lines of `play.log`.
    money as before.
 2. **A named character.** Play As > Search, type `cal`, Enter on the result, Play As Cal:
    `APPLIED`, and you control Cal. Swap to another, then Restore: the first character is back.
-3. **Weapon and ammo.** Weapons & Ammo > Search, give a pistol; Ammo Amount 250, Add Ammo: the
-   weapon is in the wheel with the ammo added.
+3. **Weapon and ammo.** Weapons & Ammo > Search, give a pistol: `QUEUED` then `APPLIED` ("given
+   (the game reads it in your inventory)"); it is in the wheel with full ammo. Ammo Amount 250,
+   Add Ammo: `APPLIED` when the inventory takes it, and the reserve is 250 more.
 4. **Unlimited Ammo.** On (the footer says `SENT`, not `APPLIED`: check it in the game): fire a
    full magazine and reload; the reserve does not fall. No Reload
    on: the magazine does not empty. Each off: ammo falls again.
@@ -440,7 +449,7 @@ switch was set, not that the game was read (D3); judge by the game.
 
 | Row | Expected on | Expected off |
 |---|---|---|
-| Heal | health full (`QUEUED`) | |
+| Heal | health full (`SENT`) | |
 | Refill Stamina & Cores | stamina and cores full | |
 | God Mode | no damage from falls, fire, gunfire | damage again |
 | Unlimited Stamina | sprint a minute without slowing | stamina drains |
@@ -455,7 +464,7 @@ switch was set, not that the game was read (D3); judge by the game.
 | Invisible | your character is not drawn; people do not react | drawn |
 | Ignored by Everyone | police and people ignore a crime | they react |
 | Never Drown | stay under water two minutes | drowns |
-| Max All Stats | the game's stats screen at maximum (kept in the save) | none |
+| Refill & Clean (No Penalties) | health, cores and armour full, blood gone, reloads at full speed (the engine's `MaxAllPlayerStats`: it raises no stat; Strength, Cardio and Focus are not in the menu, there being no verified stat identifiers for them) | none |
 | Clean Player | blood and dirt gone | |
 
 **Health & Consumables**
@@ -495,8 +504,8 @@ switch was set, not that the game was read (D3); judge by the game.
 |---|---|---|---|---|
 | Next Outfit, Browse Outfits, Outfits Of | step Outfits Of to the other lead; browse; Enter | `APPLIED` and worn | yes | Restore Original Outfit |
 | Restore Original Outfit | after any of the rows above | `APPLIED` "Original outfit restored" | yes | Fails expected after a change on one lead, a switch to the other, then Restore (D7); and "nothing to compare with" after Random Outfit alone (D7) |
-| Save Current Look, Saved Looks | save a look; change outfit; Saved Looks > the look | outfit back. **Watch the body**: expected to come back thin and short (fat 0, muscle 0, 120 cm, D2) | no | Restore Original Character |
-| Random Outfit, Slot 1..6 | Enter; Left/Right on each slot | pieces change at once (`QUEUED`) | no | Restore |
+| Save Current Look, Saved Looks | save a look; change outfit; Saved Looks > the look | outfit back, at the character's own height (180 cm, scale 1), with the fat and muscle this menu set (neutral if none) | no | Restore Original Character |
+| Random Outfit, Slot 1..6 | Enter; Left/Right on each slot | pieces change at once (`SENT`) | no | Restore |
 | Remove Item, Remove All Clothing | each piece in turn; then all | those pieces come off; the model's own body layers stay | no | Restore Original Outfit |
 | Clean Clothes | after a fight | clean | no | |
 
@@ -511,15 +520,15 @@ switch was set, not that the game was read (D3); judge by the game.
 | Customize | in a car, open it: the categories are listed (a bike, a boat, a plane too); Left/Right on Hood / Bonnet, Tyres, Rims, Front Bumper, Spoiler; Read Parts Again; get out, open it | each part seen on the car as it is fitted, APPLIED in the log; a category with one part, or none fitted, offers None; on foot it says so | None takes an optional part off; the parts stay as fitted |
 | Vehicle God Mode, Auto Repair, Infinite Fuel, Rainbow Paint | on, drive into a wall / for minutes | no damage; repairs itself; fuel stays; colours cycle | off: normal; Rainbow leaves the last colour |
 | Into Nearest Vehicle | on foot near a parked car | you are in it | |
-| Delete This Vehicle | in a car you spawned | it is gone at one press (D16: no second press asked) | |
+| Delete This Vehicle | in a car you spawned | the first Enter asks; the second removes it | |
 
 **Weapons & Ammo**
 
 | Row | Steps | Expected | Off |
 |---|---|---|---|
-| Give Weapon (a kind, Search) | give one of each kind | in the wheel, equipped, with ammo | |
+| Give Weapon (a kind, Search) | give one of each kind | `APPLIED` once the game reads it in the inventory; in the wheel, equipped, with ammo | |
 | Save Loadout, Give Saved Loadout | give three, save; Remove All Weapons; Give Saved Loadout | the three are back | |
-| Ammo Amount, Add Ammo | 250, Add Ammo | reserve +250 | |
+| Ammo Amount, Add Ammo | 250, Add Ammo | `APPLIED` when the inventory takes it; reserve +250 | |
 | Refill Equipped Weapon, Refill All Weapons | after firing | full | |
 | Unlimited Ammo, No Reload | as scenario 4 | | as scenario 4 |
 | One-Hit Kill, Explosive Ammo, Fire Ammo, Explosive Melee | shoot or hit a target | one hit; explosions; fire; explosions | normal |

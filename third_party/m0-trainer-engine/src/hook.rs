@@ -4741,6 +4741,10 @@ static DIAG_RAGDOLL_COMP: AtomicU64 = AtomicU64::new(0);
 static DIAG_INV_PTR: AtomicU64 = AtomicU64::new(0);
 static DIAG_INV_ITEM_COUNT: AtomicU32 = AtomicU32::new(0);
 static DIAG_HAS_WEP_HITS: AtomicU32 = AtomicU32::new(0);
+/// Chocolate: the checks of a weapon asked by `ProbeRefreshDiag` that found it, alone.
+/// `DIAG_HAS_WEP_HITS` also counts the hand-equip retries after a give, so a caller that
+/// asked a check could not tell its hit from an equip's.
+static DIAG_PROBE_WEP_HITS: AtomicU32 = AtomicU32::new(0);
 static DIAG_WEP_MGR: AtomicU64 = AtomicU64::new(0);
 static DIAG_CUR_WEP: AtomicU64 = AtomicU64::new(0);
 static DIAG_CUR_CLIP: AtomicU32 = AtomicU32::new(0);
@@ -4870,6 +4874,8 @@ pub struct LiveDiagSnapshot {
     pub inv_ptr: u64,
     pub inv_item_count: u32,
     pub has_wep_hits: u32,
+    /// Chocolate: the hits of `ProbeRefreshDiag`'s weapon checks only.
+    pub probe_wep_hits: u32,
     pub wep_mgr: u64,
     pub cur_wep: u64,
     pub cur_clip: i32,
@@ -4985,6 +4991,7 @@ pub fn live_diag_snapshot() -> LiveDiagSnapshot {
         inv_ptr: DIAG_INV_PTR.load(Ordering::Relaxed),
         inv_item_count: DIAG_INV_ITEM_COUNT.load(Ordering::Relaxed),
         has_wep_hits: DIAG_HAS_WEP_HITS.load(Ordering::Relaxed),
+        probe_wep_hits: DIAG_PROBE_WEP_HITS.load(Ordering::Relaxed),
         wep_mgr: DIAG_WEP_MGR.load(Ordering::Relaxed),
         cur_wep: DIAG_CUR_WEP.load(Ordering::Relaxed),
         cur_clip: DIAG_CUR_CLIP.load(Ordering::Relaxed) as i32,
@@ -13425,7 +13432,7 @@ fn refresh_probe_diag(base: u64, rvas: &RvaTable, check_weapon_hash: u32) {
         let _ = read_weapon_clip_counts(cur, rvas);
     }
     if check_weapon_hash != 0 && has_ped_got_weapon_native(base, rvas, ped, check_weapon_hash) {
-        DIAG_HAS_WEP_HITS.fetch_add(1, Ordering::Relaxed);
+        count_weapon_found(WeaponCheck::Probe);
     }
     refresh_cash_balances(base, rvas);
 }
@@ -13703,6 +13710,23 @@ fn add_inventory_item_by_hash(base: u64, rvas: &RvaTable, inv: u64, item_hash32:
     out_tx_id
 }
 
+/// Chocolate: who found a weapon in the character's inventory.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum WeaponCheck {
+    /// A `ProbeRefreshDiag` asked with the weapon's hash.
+    Probe,
+    /// The hand-equip after a give, or its deferred retries.
+    Equip,
+}
+
+/// Chocolate: counts a weapon found; only a probe's counts in `DIAG_PROBE_WEP_HITS`.
+fn count_weapon_found(by: WeaponCheck) {
+    DIAG_HAS_WEP_HITS.fetch_add(1, Ordering::Relaxed);
+    if by == WeaponCheck::Probe {
+        DIAG_PROBE_WEP_HITS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 fn force_equip_weapon_in_hand(base: u64, rvas: &RvaTable, ped: u64, hash32: u32) -> bool {
     if ped < 0x10000 || hash32 == 0 || rvas.fn_equip_ped_weapon == 0 {
         return false;
@@ -13710,7 +13734,7 @@ fn force_equip_weapon_in_hand(base: u64, rvas: &RvaTable, ped: u64, hash32: u32)
     if !has_ped_got_weapon_native(base, rvas, ped, hash32) {
         return false;
     }
-    DIAG_HAS_WEP_HITS.fetch_add(1, Ordering::Relaxed);
+    count_weapon_found(WeaponCheck::Equip);
     // SAFETY: verified 7-arg `EquipPedWeapon(ped, hash32, bEquipNow=1, attachPoint=0, bForceInHand=1, bSkipCheck=1, reason=0)`.
     let equip_fn: extern "system" fn(u64, u32, u8, i32, u8, u8, u32) =
         unsafe { std::mem::transmute((base + rvas.fn_equip_ped_weapon) as usize) };
@@ -44742,6 +44766,23 @@ fn step_goofy_systems(base: u64, rvas: &RvaTable, tick: u64, loops_ex: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chocolate: an equip after a give finds the weapon too, but only a probe's check counts
+    /// as one the caller asked; before, both counted in one counter, and a deferred equip
+    /// stood in for a weapon the game had refused.
+    #[test]
+    fn only_a_probes_weapon_check_counts_as_asked() {
+        let before = live_diag_snapshot();
+        count_weapon_found(WeaponCheck::Equip);
+        let after_equip = live_diag_snapshot();
+        assert_eq!(after_equip.probe_wep_hits, before.probe_wep_hits);
+        assert!(after_equip.has_wep_hits != before.has_wep_hits);
+        count_weapon_found(WeaponCheck::Probe);
+        assert_eq!(
+            live_diag_snapshot().probe_wep_hits,
+            before.probe_wep_hits.wrapping_add(1)
+        );
+    }
 
     /// Chocolate: a full queue takes no more, and says so.
     #[test]

@@ -17,10 +17,6 @@
 
 mod submitzones;
 // `build.rs`'s reading of `Cargo.lock`, compiled here for its tests.
-#[cfg(test)]
-#[path = "../build_support/lock.rs"]
-mod build_lock;
-pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
 mod allocators;

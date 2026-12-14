@@ -66,8 +66,16 @@ version = \"0.1.0\"
 
     #[test]
     fn a_dependency_change_still_changes_it() {
-        for changed in [LOCK.replace("1.0.98", "1.0.99"), LOCK.replace("e16d", "f00d"), LOCK.replace(" \"larp-gpu\",\n", "")] {
-            assert_ne!(without_own_versions(&changed), without_own_versions(LOCK), "{changed}");
+        for changed in [
+            LOCK.replace("1.0.98", "1.0.99"),
+            LOCK.replace("e16d", "f00d"),
+            LOCK.replace(" \"larp-gpu\",\n", ""),
+        ] {
+            assert_ne!(
+                without_own_versions(&changed),
+                without_own_versions(LOCK),
+                "{changed}"
+            );
         }
     }
 
@@ -75,7 +83,10 @@ version = \"0.1.0\"
     fn only_the_own_packages_version_lines_go() {
         let read = without_own_versions(LOCK);
         assert!(read.contains("version = \"1.0.98\""));
-        assert!(read.starts_with("version = 4\n"), "the file's own format version stays");
+        assert!(
+            read.starts_with("version = 4\n"),
+            "the file's own format version stays"
+        );
         assert!(!read.contains("0.1.0-alpha.12"));
         assert!(!read.contains("version = \"0.1.0\""));
         assert!(read.contains("name = \"chocolate\""));

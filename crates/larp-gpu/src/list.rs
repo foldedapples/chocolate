@@ -227,8 +227,20 @@ pub(crate) fn host_parts(this: This) -> Vec<usize> {
         .collect()
 }
 
-/// The host list behind a title list, if there is a host GPU.
+/// The host list behind a title list, if there is a host GPU. The call
+/// may record work that writes a depth texture or its twin: no copy
+/// between the two recorded before it stands for one after
+/// ([`crate::host::HostList::twin_sync_lost`]). The title's barrier calls,
+/// which change no texture's contents, take [`barrier_host_list`].
 pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
+    let host = barrier_host_list(this)?;
+    host.twin_sync_lost();
+    Some(host)
+}
+
+/// [`host_list`] for a barrier call of the title's: a copy between a depth
+/// texture and its twin recorded before it still stands.
+fn barrier_host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
     if this.is_null() {
         return None;
     }
@@ -269,6 +281,7 @@ pub(crate) fn with_recording<R>(
     // SAFETY: one of our lists, by its table.
     let list = unsafe { &*this.cast::<List>() };
     let host = list.host.as_ref()?;
+    host.twin_sync_lost();
     let mut state = list.state.lock().unwrap_or_else(|e| e.into_inner());
     state.mark_used();
     Some(f(host, &mut state))
@@ -1152,11 +1165,15 @@ const UAV_BARRIER: Barrier = Barrier {
 /// Returns the console's barrier "actions" (none).
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
     let _zone = larp_tracy::zone_fine!("list: barrier");
-    if let Some(list) = host_list(this)
+    if let Some(list) = barrier_host_list(this)
         && !barriers.is_null()
     {
         // SAFETY: the title passes `count` barriers.
         let barriers = unsafe { std::slice::from_raw_parts(barriers, count as usize) };
+        // An aliasing barrier hands memory to another resource.
+        if barriers.iter().any(|b| b.kind == 1) {
+            list.twin_sync_lost();
+        }
         let mut host: Vec<Barrier> = barriers
             .iter()
             .filter_map(|b| host_barrier(list, b))
@@ -2150,7 +2167,7 @@ extern "system" fn set_pipeline(this: This, pipeline: This) {
 /// make memory visible).
 extern "system" fn sync_cache(this: This, flags: u32, control: u32, _address: u64, _size: u64) {
     #[cfg(feature = "diagnostics")]
-    if let Some(list) = host_list(this) {
+    if let Some(list) = barrier_host_list(this) {
         crate::barriers::sync_seen(list, true, flags, control, "nothing recorded");
     }
     let _ = (this, flags, control);
@@ -2163,7 +2180,7 @@ extern "system" fn sync_wait(this: This, flags: u32, control: u32, _address: u64
         // SAFETY: the title passes one of our lists.
         unsafe { &*this.cast::<List>() }.syncs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    if let Some(list) = host_list(this) {
+    if let Some(list) = barrier_host_list(this) {
         #[cfg(feature = "diagnostics")]
         crate::barriers::sync_seen(list, false, flags, control, "a global barrier ALL>ALL access COMMON>COMMON");
         crate::barriers::sync_wait(list);
@@ -2732,7 +2749,7 @@ extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
         crate::copystat::add(crate::copystat::C::WaitsForGroups, 1);
     }
     if count > 0
-        && let Some(list) = host_list(this)
+        && let Some(list) = barrier_host_list(this)
     {
         let _orders = crate::barriers::title_groups(list, count, groups);
         #[cfg(feature = "diagnostics")]
@@ -3182,6 +3199,43 @@ mod pix_table_tests {
         assert_eq!(newer[142], state::quad_mask as *const ());
         assert_eq!(newer[146], barrier_groups as *const ());
         assert_eq!(newer[148], allocate_upload as *const ());
+    }
+
+    #[test]
+    fn only_the_titles_barrier_calls_keep_a_twin_copy_standing() {
+        use crate::host::pix_test_support::MockListPixOp;
+        let (host, log) = mock_host_list();
+        let mut list = test_list(host);
+        let this: This = std::ptr::from_mut::<List>(&mut *list).cast();
+        let recorded = || list.host.as_ref().unwrap();
+        recorded().twin_synced_for_test();
+        assert!(recorded().twin_sync_stands());
+
+        // The title's barrier calls, each reaching the host list: nothing
+        // written between. (A group of no entries is taken as a full
+        // barrier, recorded as one global barrier; so is the wait.)
+        let none: [Barrier; 0] = [];
+        assert_eq!(barrier(this, 0, none.as_ptr()), 0);
+        let empty_group = [0u64; 2];
+        barrier_groups(this, 1, empty_group.as_ptr().cast());
+        sync_wait(this, 0, 0, 0, 0);
+        sync_cache(this, 0, 0, 0, 0);
+        assert_eq!(
+            *log.ops.lock().unwrap_or_else(|e| e.into_inner()),
+            [MockListPixOp::Barrier(1), MockListPixOp::Barrier(1)]
+        );
+        let failures = log.failures.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(failures.is_empty(), "{failures:?}");
+        drop(failures);
+        assert!(recorded().twin_sync_stands());
+
+        // Any other call into the list may write the depth texture or its twin.
+        assert!(host_list(this).is_some());
+        assert!(!recorded().twin_sync_stands());
+
+        recorded().twin_synced_for_test();
+        assert!(with_recording(this, |_, _| ()).is_some());
+        assert!(!recorded().twin_sync_stands());
     }
 
     #[test]

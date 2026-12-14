@@ -3926,6 +3926,13 @@ pub(crate) struct HostList {
     /// signature, pipeline, target, viewport, scissor and topology
     /// ([`HostList::pass_state_left`]).
     pass_state: std::sync::atomic::AtomicBool,
+    /// What the list's last copy between a depth texture and its twin left
+    /// equal ([`HostList::twin_copy`]); it holds while `twin_synced` is
+    /// set, which every title call into the list but its barriers clears
+    /// ([`HostList::twin_sync_lost`]). The list holds both textures for the
+    /// recording (`named`, `twins`), so their addresses name them.
+    twin_sync: Mutex<Option<TwinSync>>,
+    twin_synced: std::sync::atomic::AtomicBool,
     /// How often the last use of a texture the list names changed
     /// ([`HostList::uses_key`]), and how often to one that writes it
     /// ([`HostList::texture_writes`]).
@@ -4450,7 +4457,7 @@ fn record_twin_copy(
     twin: &crate::resource::Twin,
     sub: [u32; 6],
     colour: bool,
-) {
+) -> bool {
     let whole = sub == crate::barriers::WHOLE;
     let [mips, slices, _] = depth.shape();
     let depth = &depth.texture;
@@ -4488,7 +4495,7 @@ fn record_twin_copy(
                 }
             }
         }
-        return;
+        return true;
     };
     // A stencil plane and its twin: each mip and slice of the plane goes
     // into the buffer, laid out as the host lays the plane out for copies,
@@ -4498,7 +4505,7 @@ fn record_twin_copy(
     let rows = &twin.through_rows;
     let planes = rows.len() as u32;
     if planes == 0 {
-        return;
+        return false;
     }
     let (first_from, first_to) = if colour { (planes, 0) } else { (0, planes) };
     let placed = |row: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT| D3D12_TEXTURE_COPY_LOCATION {
@@ -4528,6 +4535,200 @@ fn record_twin_copy(
             list.CopyTextureRegion(&subresource(to, index), 0, 0, 0, &placed(row), None);
         }
         list.ResourceBarrier(&[transition(through, source, common)]);
+    }
+    true
+}
+
+/// The subresources a copy between a depth texture and its twin
+/// ([`HostList::twin_copy`]) left equal on both: the two textures, by
+/// address, and the mips and slices, each `[first, end)`. None for a copy
+/// whose range is not known to lie inside the texture, of a texture with
+/// a stencil plane but for the whole of it, or of a twin whose depth plane
+/// a pass draws into the texture ([`record_plane_pass`]): there equality
+/// of the copied plane says nothing of the other.
+///
+/// Ported from VODKA v0.7.1 (`crates/larp-gpu/src/host.rs`, commits 94e8ede,
+/// 3898acf and 4880fc4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TwinSync {
+    depth: usize,
+    colour: usize,
+    mips: [u32; 2],
+    slices: [u32; 2],
+}
+
+impl TwinSync {
+    /// The subresources of depth texture `depth` of `shape` (mips, slices,
+    /// planes) that a copy of the barrier range `sub` with twin `colour`
+    /// makes equal; `has_plane_pass`: the twin has a depth plane drawn by a
+    /// pass ([`crate::resource::Twin::plane`]).
+    fn for_copy(
+        depth: usize,
+        colour: usize,
+        sub: [u32; 6],
+        shape: [u32; 3],
+        has_plane_pass: bool,
+    ) -> Option<Self> {
+        let [mips, slices, planes] = shape;
+        if has_plane_pass || mips == 0 || slices == 0 {
+            return None;
+        }
+        let [
+            first_mip,
+            mip_count,
+            first_slice,
+            slice_count,
+            first_plane,
+            plane_count,
+        ] = sub;
+        let (mips, slices) = if sub == crate::barriers::WHOLE {
+            ([0, mips], [0, slices])
+        } else if planes != 1 {
+            return None;
+        } else if mip_count == 0 {
+            // With no mip count, the first field is a subresource index.
+            let (mip, slice) = (first_mip % mips, first_mip / mips);
+            if slice >= slices {
+                return None;
+            }
+            ([mip, mip + 1], [slice, slice + 1])
+        } else {
+            let end_mip = first_mip.checked_add(mip_count)?;
+            let end_slice = first_slice.checked_add(slice_count)?;
+            if end_mip > mips
+                || end_slice > slices
+                || slice_count == 0
+                || first_plane != 0
+                || plane_count != 1
+            {
+                return None;
+            }
+            ([first_mip, end_mip], [first_slice, end_slice])
+        };
+        Some(Self {
+            depth,
+            colour,
+            mips,
+            slices,
+        })
+    }
+
+    /// Whether `next`, of the same two textures, lies inside this.
+    fn covers(self, next: Self) -> bool {
+        self.depth == next.depth
+            && self.colour == next.colour
+            && self.mips[0] <= next.mips[0]
+            && next.mips[1] <= self.mips[1]
+            && self.slices[0] <= next.slices[0]
+            && next.slices[1] <= self.slices[1]
+    }
+
+    /// Whether the copy of `next` ([`TwinSync::for_copy`]) changes
+    /// nothing, with `standing` what the list's last copy left equal while
+    /// nothing since may have written either texture
+    /// ([`HostList::twin_copy`]). An untracked copy (`next` None) is
+    /// always recorded.
+    fn skips(standing: Option<Self>, next: Option<Self>) -> bool {
+        matches!((standing, next), (Some(standing), Some(next)) if standing.covers(next))
+    }
+
+    /// What stands after a copy of `next` that was not skipped, with
+    /// `standing` before it; `copied`: the copy recorded anything (a
+    /// stencil twin with no footprints records nothing). A recorded,
+    /// tracked copy stands alone; one that recorded nothing changes
+    /// nothing; an untracked one writes only its own pair, where it makes
+    /// what it copies equal (a pair whose twin has a plane pass, which
+    /// also writes the depth texture, is never tracked), so what stood
+    /// still stands.
+    fn after(standing: Option<Self>, next: Option<Self>, copied: bool) -> Option<Self> {
+        match next {
+            Some(next) if copied => Some(next),
+            _ => standing,
+        }
+    }
+}
+
+#[cfg(test)]
+const TWIN_SYNC_FOR_TEST: TwinSync = TwinSync {
+    depth: 1,
+    colour: 2,
+    mips: [0, 1],
+    slices: [0, 1],
+};
+
+#[cfg(test)]
+mod twin_sync_tests {
+    use super::TwinSync;
+
+    #[test]
+    fn a_twin_copy_covers_only_contained_subresources_of_the_same_pair() {
+        let whole = crate::barriers::WHOLE;
+        let shape = [3, 4, 1];
+        let region = [1, 2, 1, 2, 0, 1];
+        let flat = [5, 0, 0, 0, 0, 0];
+        let pair = |sub| TwinSync::for_copy(1, 2, sub, shape, false).unwrap();
+        let synced = pair(region);
+        assert!(pair(whole).covers(synced));
+        assert!(synced.covers(pair(flat)));
+        assert_eq!(pair(flat), pair([2, 1, 1, 1, 0, 1]));
+        assert!(!synced.covers(pair([2, 1, 1, 3, 0, 1])));
+        assert!(!synced.covers(pair([0, 1, 1, 1, 0, 1])));
+        assert!(!synced.covers(pair(whole)));
+        assert!(!synced.covers(TwinSync::for_copy(3, 2, flat, shape, false).unwrap()));
+        assert!(!synced.covers(TwinSync::for_copy(1, 3, flat, shape, false).unwrap()));
+        let one = |sub| TwinSync::for_copy(1, 2, sub, [1, 1, 1], false);
+        assert_eq!(one(whole), one([0; 6]));
+        assert_eq!(one(whole), one([0, 1, 0, 1, 0, 1]));
+    }
+
+    #[test]
+    fn a_twin_copy_is_not_tracked_where_it_may_leave_the_pair_unequal() {
+        let whole = crate::barriers::WHOLE;
+        let shape = [3, 4, 1];
+        // A twin of a depth plane drawn by a pass.
+        assert_eq!(TwinSync::for_copy(1, 2, whole, shape, true), None);
+        // A range of a texture with a stencil plane.
+        let range = |sub, shape| TwinSync::for_copy(1, 2, sub, shape, false);
+        assert_eq!(range([5, 0, 0, 0, 0, 0], [3, 4, 2]), None);
+        // An index past the texture's subresources.
+        assert_eq!(range([12, 0, 0, 0, 0, 0], shape), None);
+        // A range of another plane.
+        assert_eq!(range([0, 1, 0, 1, 1, 1], shape), None);
+        // Counts of all that remain (`u32::MAX`), or past the texture.
+        assert_eq!(range([1, u32::MAX, 0, 1, 0, 1], shape), None);
+        assert_eq!(range([0, 4, 0, 1, 0, 1], shape), None);
+        assert_eq!(range([0, 1, 0, 0, 0, 1], shape), None);
+        // An empty texture.
+        assert_eq!(TwinSync::for_copy(1, 2, whole, [0, 4, 1], false), None);
+    }
+
+    #[test]
+    fn only_a_recorded_tracked_copy_stands_and_only_it_is_skipped() {
+        let shape = [3, 4, 1];
+        let pair = |depth, sub| TwinSync::for_copy(depth, 2, sub, shape, false);
+        let whole = pair(1, crate::barriers::WHOLE);
+        let one = pair(1, [5, 0, 0, 0, 0, 0]);
+        let other = pair(3, [5, 0, 0, 0, 0, 0]);
+
+        // Nothing standing, or an untracked copy: recorded.
+        assert!(!TwinSync::skips(None, one));
+        assert!(!TwinSync::skips(whole, None));
+        // A copy inside the standing one: skipped; of another pair or
+        // outside it: recorded.
+        assert!(TwinSync::skips(whole, one));
+        assert!(!TwinSync::skips(one, whole));
+        assert!(!TwinSync::skips(whole, other));
+
+        // A recorded, tracked copy replaces what stood.
+        assert_eq!(TwinSync::after(whole, one, true), one);
+        assert_eq!(TwinSync::after(None, other, true), other);
+        // One that recorded nothing (a stencil twin without footprints)
+        // makes nothing equal: what stood stands, and nothing new.
+        assert_eq!(TwinSync::after(None, whole, false), None);
+        assert_eq!(TwinSync::after(other, whole, false), other);
+        // An untracked copy leaves what stood.
+        assert_eq!(TwinSync::after(whole, None, true), whole);
+        assert_eq!(TwinSync::after(None, None, true), None);
     }
 }
 
@@ -8547,6 +8748,8 @@ impl Host {
                 dirty: std::sync::atomic::AtomicBool::new(lease.is_some()),
                 twins: Mutex::default(),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
+                twin_sync: Mutex::new(None),
+                twin_synced: std::sync::atomic::AtomicBool::new(false),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
                 prelude,
@@ -12646,6 +12849,7 @@ impl HostList {
         if let Err(e) = self.open_side(LEASE_LIST, &self.list) {
             fail(format_args!("a host command list did not reset ({e})"));
         }
+        self.twin_sync_lost();
     }
 
     /// Once the list's last submission finished, with the list closed: what
@@ -12711,6 +12915,7 @@ impl HostList {
         self.dirty.store(false, Ordering::Relaxed);
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pass_state.store(false, Ordering::Relaxed);
+        self.twin_sync_lost();
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.rt_read.store(false, Ordering::Relaxed);
@@ -12939,6 +13144,52 @@ impl HostList {
         }
     }
 
+    /// A title call into the list other than its barriers, or a barrier
+    /// that discards a texture's contents (`crate::barriers`), may change
+    /// what a depth texture or its twin holds: no earlier copy between the
+    /// two stands for a later one ([`HostList::twin_copy`]).
+    #[inline]
+    pub(crate) fn twin_sync_lost(&self) {
+        if self.twin_synced.load(Ordering::Relaxed) {
+            self.twin_synced.store(false, Ordering::Relaxed);
+        }
+    }
+
+    /// What a copy between a depth texture and its twin recorded since the
+    /// last [`HostList::twin_sync_lost`] left equal on both, if one was.
+    fn twin_sync_standing(&self) -> Option<TwinSync> {
+        if !self.twin_synced.load(Ordering::Relaxed) {
+            return None;
+        }
+        *self.twin_sync.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether a copy between a depth texture and its twin recorded since
+    /// the last [`HostList::twin_sync_lost`] left `sync`'s subresources
+    /// equal on both (tests: `twin_copy` asks [`TwinSync::skips`]).
+    #[cfg(test)]
+    fn twin_sync_covers(&self, sync: TwinSync) -> bool {
+        TwinSync::skips(self.twin_sync_standing(), Some(sync))
+    }
+
+    /// A copy between a depth texture and its twin left `sync`'s
+    /// subresources equal on both.
+    fn twin_synced(&self, sync: TwinSync) {
+        *self.twin_sync.lock().unwrap_or_else(|e| e.into_inner()) = Some(sync);
+        self.twin_synced.store(true, Ordering::Relaxed);
+    }
+
+    /// Tests: a copy of a whole one-mip, one-slice depth texture with its
+    /// twin was recorded; and whether one still stands.
+    #[cfg(test)]
+    pub(crate) fn twin_synced_for_test(&self) {
+        self.twin_synced(TWIN_SYNC_FOR_TEST);
+    }
+    #[cfg(test)]
+    pub(crate) fn twin_sync_stands(&self) -> bool {
+        self.twin_sync_covers(TWIN_SYNC_FOR_TEST)
+    }
+
     /// The list's commands name the twin of a depth texture (a view of it,
     /// a copy): held until the list is reset, whatever the title releases.
     pub(crate) fn holds_twin(&self, twin: &std::sync::Arc<crate::resource::Twin>) {
@@ -12950,7 +13201,10 @@ impl HostList {
     /// texture, the depth texture in the common layout
     /// (`crate::barriers`); the twin from its resting state and back.
     /// False, counted and said once, for a range of a depth texture with a
-    /// stencil plane: its planes' twins are copied whole.
+    /// stencil plane: its planes' twins are copied whole. False, counted,
+    /// where a copy recorded since the list's last title call other than a
+    /// barrier already left the range equal on both ([`TwinSync`]): no
+    /// command between wrote either, so the copy would change nothing.
     fn twin_copy(
         &self,
         depth: &std::sync::Arc<crate::resource::HostTexture>,
@@ -12974,6 +13228,19 @@ impl HostList {
             });
             return false;
         }
+        let sync = TwinSync::for_copy(
+            depth.texture.as_raw() as usize,
+            twin.colour.texture.as_raw() as usize,
+            sub,
+            depth.shape(),
+            twin.plane.is_some(),
+        );
+        let standing = self.twin_sync_standing();
+        if TwinSync::skips(standing, sync) {
+            #[cfg(feature = "diagnostics")]
+            crate::barriers::stats::add(crate::barriers::stats::TWINS_SKIPPED, 1);
+            return false;
+        }
         self.holds_twin(twin);
         if !colour {
             let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
@@ -12981,8 +13248,13 @@ impl HostList {
         }
         crate::cardzones::own(self, "layer: depth textures and their twins");
         self.own_use(&twin.colour, if colour { COPY_DEST } else { COPY_SOURCE });
-        record_twin_copy(&self.list, depth, twin, sub, colour);
+        let copied = record_twin_copy(&self.list, depth, twin, sub, colour);
         self.own_use(&twin.colour, UNORDERED_ACCESS);
+        if let Some(after) = TwinSync::after(standing, sync, copied)
+            && Some(after) != standing
+        {
+            self.twin_synced(after);
+        }
         true
     }
 
@@ -20281,6 +20553,8 @@ pub(crate) mod pix_test_support {
         BeginEvent(String),
         EndEvent,
         Close,
+        /// `ID3D12GraphicsCommandList7::Barrier`, with its group count.
+        Barrier(u32),
     }
 
     const VTBL_SLOTS: usize = size_of::<ID3D12GraphicsCommandList7_Vtbl>() / size_of::<*const ()>();
@@ -20296,6 +20570,8 @@ pub(crate) mod pix_test_support {
         offset_of!(ID3D12GraphicsCommandList_Vtbl, BeginEvent) / size_of::<*const ()>();
     const SLOT_END_EVENT: usize =
         offset_of!(ID3D12GraphicsCommandList_Vtbl, EndEvent) / size_of::<*const ()>();
+    const SLOT_BARRIER: usize =
+        offset_of!(ID3D12GraphicsCommandList7_Vtbl, Barrier) / size_of::<*const ()>();
 
     #[repr(C)]
     struct MockD3D12List {
@@ -20427,6 +20703,18 @@ pub(crate) mod pix_test_support {
             .push(MockListPixOp::EndEvent);
     }
 
+    unsafe extern "system" fn mock_barrier(
+        this: *mut c_void,
+        count: u32,
+        _groups: *const D3D12_BARRIER_GROUP,
+    ) {
+        let obj = unsafe { &*this.cast::<MockD3D12List>() };
+        obj.ops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(MockListPixOp::Barrier(count));
+    }
+
     unsafe extern "system" fn mock_unexpected(this: *mut c_void) -> usize {
         UNEXPECTED_MOCK_CALLS.fetch_add(1, Ordering::Relaxed);
         if !this.is_null() {
@@ -20448,6 +20736,7 @@ pub(crate) mod pix_test_support {
         t[SLOT_SET_MARKER] = mock_set_marker as *const ();
         t[SLOT_BEGIN_EVENT] = mock_begin_event as *const ();
         t[SLOT_END_EVENT] = mock_end_event as *const ();
+        t[SLOT_BARRIER] = mock_barrier as *const ();
         t
     }
 
@@ -20485,6 +20774,8 @@ pub(crate) mod pix_test_support {
             dirty: std::sync::atomic::AtomicBool::new(false),
             twins: Mutex::default(),
             pass_state: std::sync::atomic::AtomicBool::new(false),
+            twin_sync: Mutex::new(None),
+            twin_synced: std::sync::atomic::AtomicBool::new(false),
             uses_changed: std::sync::atomic::AtomicU64::new(0),
             texture_writes: std::sync::atomic::AtomicU64::new(0),
             prelude: OnceLock::new(),
@@ -20585,6 +20876,34 @@ pub(crate) mod pix_test_support {
 
         crate::query::reset(&host_list);
         assert!(host_list.skippable_after_steps());
+    }
+
+    #[test]
+    fn a_twin_copy_stands_for_a_later_one_only_until_other_work_or_a_reset() {
+        let (host_list, _log) = mock_host_list();
+        let sync = |depth, sub| super::TwinSync::for_copy(depth, 2, sub, [3, 4, 1], false).unwrap();
+        let whole = sync(1, crate::barriers::WHOLE);
+        let one = sync(1, [5, 0, 0, 0, 0, 0]);
+        assert!(!host_list.twin_sync_covers(one));
+
+        host_list.twin_synced(whole);
+        assert!(host_list.twin_sync_covers(whole));
+        assert!(host_list.twin_sync_covers(one));
+        assert!(!host_list.twin_sync_covers(sync(3, [5, 0, 0, 0, 0, 0])));
+
+        // A title call that may write either texture.
+        host_list.twin_sync_lost();
+        assert!(!host_list.twin_sync_covers(one));
+
+        // Only the last copy stands, and only for what it copied.
+        host_list.twin_synced(whole);
+        host_list.twin_synced(one);
+        assert!(host_list.twin_sync_covers(one));
+        assert!(!host_list.twin_sync_covers(whole));
+
+        // A new recording starts with nothing copied.
+        host_list.clear();
+        assert!(!host_list.twin_sync_covers(one));
     }
 }
 

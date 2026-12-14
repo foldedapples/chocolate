@@ -34,9 +34,12 @@ const REPEAT_EVERY: Duration = Duration::from_millis(80);
 /// While open, the panel is made anew this often (values read from the
 /// game, an action's answer) when it changed.
 const REFRESH: Duration = Duration::from_millis(250);
-/// The game is looked at this often for the actions under way.
 /// How long the game's state read for the abilities is used.
 const POWER_FACTS: Duration = Duration::from_millis(50);
+/// The game is looked at this often while only watched (playing as
+/// another character, a body the menu changed); an action that awaits its
+/// answer is looked for at every poll of the input, so that it settles at
+/// the game's next tick, not at the next tenth of a second.
 const POLL: Duration = Duration::from_millis(100);
 
 /// The most rows of a page in view: the list scrolls past that.
@@ -372,7 +375,11 @@ fn poll(s: &mut State, keys: &[u8], pads: &mut [Option<Pad>; PADS], prompts: Pro
     // An action's answer is looked for whether the menu shows or not, so
     // that one sent just before it closed is known when it opens again.
     let mut changed = false;
-    if s.menu.actions.watching() && s.menu.polled.is_none_or(|at| now.duration_since(at) >= POLL) {
+    let due = s.menu.actions.working()
+        || s.menu
+            .polled
+            .is_none_or(|at| now.saturating_duration_since(at) >= POLL);
+    if s.menu.actions.watching() && due {
         s.menu.polled = Some(now);
         changed = answers(s, now);
     }
@@ -1333,6 +1340,23 @@ mod tests {
         s.menu.open = true;
         run(&mut s, 375);
         assert_eq!(reads(&game), 3);
+        // A deposit's two steps each follow the game's next ticks, not a
+        // timer of the menu's: the credit is sent within two polls.
+        act_on(&mut s, CONFIRM);
+        let credits = |g: &Shared| {
+            g.stage()
+                .game
+                .sent
+                .iter()
+                .filter(|c| matches!(c, Cmd::AddStoryCashAccount { .. }))
+                .count()
+        };
+        assert_eq!(credits(&game), 0);
+        run(&mut s, 2);
+        assert_eq!(credits(&game), 1);
+        run(&mut s, 3);
+        assert!(!s.menu.actions.working());
+        assert_eq!(s.menu.note.as_ref().map(|n| n.mark), Some(Mark::Confirmed));
     }
 
     #[test]

@@ -1029,7 +1029,9 @@ fn copy_runs_core(n: usize, get: impl Fn(usize) -> (usize, u64, u64)) -> Vec<Vec
 
 #[cfg(test)]
 mod oversized_generation_tests {
-    use super::{downscaled, oversized_generation_warning};
+    use super::{
+        downscaled, oversized_generation_warning, oversized_output_warning, warn_once_if_downscaled,
+    };
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9
@@ -1083,6 +1085,56 @@ mod oversized_generation_tests {
             oversized_generation_warning((1920, 1080), (2560, 1440)),
             None
         );
+        assert_eq!(oversized_output_warning((1920, 1080), (1920, 1080)), None);
+        assert_eq!(oversized_output_warning((1920, 1080), (2560, 1440)), None);
+    }
+
+    /// Without frame generation too: a 1440p output on a 1080p display
+    /// renders 44% of its pixels for nothing (measured on an RTX 5070 Ti
+    /// that was 95-99% busy the whole frame).
+    #[test]
+    fn a_rendered_output_larger_than_its_window_is_named() {
+        let said = oversized_output_warning((2560, 1440), (1920, 1080)).unwrap();
+        assert!(
+            said.starts_with(
+                "the title renders 2560x1440 frames shown in a 1920x1080 window, which scales them down (to 75% of their width and 75% of their height): 44% of each frame's pixels"
+            ),
+            "{said}"
+        );
+        // The window's size is named as a limit, never as a value the
+        // Resolution row may not have (a 1600x900 window).
+        assert!(
+            said.contains("no larger than 1920x1080 in the F10 Resolution row"),
+            "{said}"
+        );
+        let said = oversized_output_warning((1920, 1080), (1600, 900)).unwrap();
+        assert!(!said.contains("LARP_RESOLUTION=1600x900"), "{said}");
+        // The Series X's own 4K output in that window: three quarters.
+        let said = oversized_output_warning((3840, 2160), (1920, 1080)).unwrap();
+        assert!(said.contains(": 75% of each frame's pixels"), "{said}");
+    }
+
+    /// The check reads the window first after 256 calls, then every 256th,
+    /// and says its warning once.
+    #[test]
+    fn the_window_check_waits_and_says_once() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        let (said, seen, calls) = (
+            AtomicBool::new(false),
+            AtomicBool::new(false),
+            AtomicU64::new(0),
+        );
+        // No window in a test: nothing is read, nothing said.
+        for _ in 0..1024 {
+            warn_once_if_downscaled(&said, &seen, &calls, oversized_output_warning);
+        }
+        assert!(!seen.load(Ordering::Relaxed));
+        assert!(!said.load(Ordering::Relaxed));
+        assert_eq!(calls.load(Ordering::Relaxed), 1024);
+        // Once said, a call is a load and nothing more.
+        said.store(true, Ordering::Relaxed);
+        warn_once_if_downscaled(&said, &seen, &calls, oversized_output_warning);
+        assert_eq!(calls.load(Ordering::Relaxed), 1024);
     }
 }
 
@@ -15434,14 +15486,62 @@ fn client_size(hwnd: isize) -> Option<(u32, u32)> {
     })
 }
 
+/// The warning for the title rendering `output`-sized frames shown in a
+/// `client`-sized window, if the window scales them down: on a card busy
+/// the whole frame, the pixels it never shows cost frame rate.
+fn oversized_output_warning(output: (u32, u32), client: (u32, u32)) -> Option<String> {
+    let (kw, kh, surplus) = downscaled(output, client)?;
+    Some(format!(
+        "the title renders {}x{} frames shown in a {}x{} window, which scales them down (to {:.0}% of their width and {:.0}% of their height): {:.0}% of each frame's pixels are rendered and never shown, and a card busy the whole frame spends that time on them. Pick an output no larger than {}x{} in the F10 Resolution row or LARP_RESOLUTION (1920x1080, 1664x936, 1280x720 and the other sizes it lists)",
+        output.0,
+        output.1,
+        client.0,
+        client.1,
+        kw * 100.0,
+        kh * 100.0,
+        surplus * 100.0,
+        client.0,
+        client.1
+    ))
+}
+
+/// Called at each of the title's presents: once a run, warns if the swap
+/// chain is larger than the window it is shown in
+/// ([`oversized_output_warning`]).
+fn presented_output_check() {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    warn_once_if_downscaled(&SAID, &SEEN, &CALLS, oversized_output_warning);
+}
+
 /// Called when frame generation made a frame: once a run, warns if the
 /// swap chain is larger than the window it is shown in
-/// ([`oversized_generation_warning`]), the window read every 256th frame
-/// (it may be resized, or made the whole screen, while frames are made).
+/// ([`oversized_generation_warning`]).
 pub(crate) fn frames_generated() {
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    if SAID.load(Ordering::Relaxed) || !CALLS.fetch_add(1, Ordering::Relaxed).is_multiple_of(256) {
+    warn_once_if_downscaled(&SAID, &SEEN, &CALLS, oversized_generation_warning);
+}
+
+/// Every 256th call, the first after 256 (the window may still be taking
+/// its size at the first frames, and may be resized or made the whole
+/// screen later), reads the window and says `warning` for the swap chain's
+/// size in it, once a run (`said`), when two readings in a row (`seen`:
+/// the last one) found it: a window caught in a resize says nothing. Past
+/// that, one load a call.
+fn warn_once_if_downscaled(
+    said: &std::sync::atomic::AtomicBool,
+    seen: &std::sync::atomic::AtomicBool,
+    calls: &std::sync::atomic::AtomicU64,
+    warning: fn((u32, u32), (u32, u32)) -> Option<String>,
+) {
+    if said.load(Ordering::Relaxed) {
+        return;
+    }
+    let n = calls.fetch_add(1, Ordering::Relaxed);
+    if n == 0 || !n.is_multiple_of(256) {
         return;
     }
     let (hwnd, size) = (
@@ -15452,9 +15552,11 @@ pub(crate) fn frames_generated() {
         return;
     }
     let output = ((size >> 32) as u32, size as u32);
-    if let Some(warning) =
-        client_size(hwnd).and_then(|client| oversized_generation_warning(output, client))
-        && !SAID.swap(true, Ordering::Relaxed)
+    let found = client_size(hwnd).and_then(|client| warning(output, client));
+    let before = seen.swap(found.is_some(), Ordering::Relaxed);
+    if let Some(warning) = found
+        && before
+        && !said.swap(true, Ordering::Relaxed)
     {
         tracing::warn!("{warning}");
     }
@@ -18586,6 +18688,7 @@ pub(crate) fn shown_dpi() -> Option<(u32, u32)> {
 /// why only there.
 pub(crate) fn presented(result: windows::core::HRESULT) {
     crate::overlay::perf::presented();
+    presented_output_check();
     if result.0 == 0 {
         return;
     }

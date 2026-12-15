@@ -132,6 +132,37 @@ pub enum Guard {
     AboveMb(u64),
     /// Only while this value is set.
     Is(&'static str),
+    /// Only while an output size larger than this one along either axis is
+    /// set ([`output_size`]: `default` is the Series X's own 3840x2160).
+    LargerOutput(&'static str),
+}
+
+/// The output size `value` of the Resolution row names, read as the
+/// settings file reads it (`2560x1440`, or `1440p`, `4k`): the Series X's
+/// own 3840x2160 for `default`. A proposal that picks the Series S, whose
+/// own is 1080p, caps its line at that ([`propose`]).
+fn output_size(value: &str) -> Option<(u32, u32)> {
+    if value.trim().eq_ignore_ascii_case("default") {
+        return Some((3840, 2160));
+    }
+    let (w, h) = super::output_size_alias(value).split_once(['x', 'X'])?;
+    Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+}
+
+/// The largest 16:9 size of the Resolution row that fits `display` along
+/// both axes; none for a display wider than 16:9, which has native
+/// ultrawide sizes of its own to be picked by the player.
+fn display_output(display: &larp_gpu::hwinfo::Display) -> Option<&'static str> {
+    if u64::from(display.width) * 9 > u64::from(display.height) * 16 {
+        return None;
+    }
+    let row = SETTINGS.iter().find(|s| s.key == "resolution")?;
+    row.choices
+        .iter()
+        .map(|c| (c.text, larp_game::settings::size_of(c.value)))
+        .filter(|&(_, (w, h))| w * 9 == h * 16 && w <= display.width && h <= display.height)
+        .max_by_key(|&(_, (w, h))| u64::from(w) * u64::from(h))
+        .map(|(text, _)| text)
 }
 
 /// One recommended `key = value`.
@@ -211,7 +242,7 @@ const fn line(place: Place, key: &'static str, value: &'static str, guard: Guard
 ///
 /// Pure: the same PC gives the same lines, and nothing is read or changed.
 pub fn propose(hw: &Hardware, heap: Option<Option<u32>>) -> Proposal {
-    use Guard::{AboveMb, Always, Is};
+    use Guard::{AboveMb, Always, Is, LargerOutput};
     use Place::{Menu, Settings};
     let (family, tier) = (family(hw), tier(hw.vram_mb));
     let mut lines = Vec::new();
@@ -260,6 +291,15 @@ pub fn propose(hw: &Hardware, heap: Option<Option<u32>>) -> Proposal {
             lines.push(line(Settings, "resolution", "1920x1080", Is("3840x2160"), "recommend.why.resolution_1080", "settings-by-spec: Series X at 4K on 8-12 GB cards gives 2 to 12 fps (4 reports)"));
         } else if wide {
             lines.push(line(Settings, "resolution", "2560x1440", Always, "recommend.why.resolution_1440", "settings-by-spec: 7 reports (RTX 3080, 4070, 4070 Super, 4070 Ti, 4070 Ti Super, RX 6700, RX 9060 XT 16 GB)"));
+        } else if let Some(fit) = hw.display.as_ref().and_then(display_output)
+            // With the Series S proposed above, its own output is 1080p:
+            // this line only ever lowers the output, never raises it.
+            && (tier > Tier::Gb12 || output_size(fit).is_some_and(|(w, h)| w <= 1920 && h <= 1080))
+        {
+            // A display smaller than the output: the swap chain scales the
+            // picture down into it, and every pixel past the display's is
+            // rendered and never shown (larp_gpu::host::downscaled).
+            lines.push(line(Settings, "resolution", fit, LargerOutput(fit), "recommend.why.resolution_display", "measured: RTX 5070 Ti 95-99% busy the whole frame at 2560x1440 output on a 1920x1080 display, which shows 56% of its pixels"));
         }
         // The upscaler's mode: it barely moves the frame rate (the processor
         // is the limit), so it follows the card's memory.
@@ -416,6 +456,10 @@ pub fn changes(p: &Proposal, current: &dyn Fn(Place, &str) -> String) -> Vec<Cha
                 Guard::Always => true,
                 Guard::AboveMb(mb) => from.parse::<u64>().is_ok_and(|now| now > mb),
                 Guard::Is(v) => from.eq_ignore_ascii_case(v),
+                Guard::LargerOutput(v) => match (output_size(&from), output_size(v)) {
+                    (Some((w, h)), Some((most_w, most_h))) => w > most_w || h > most_h,
+                    _ => false,
+                },
             };
             (applies && !from.eq_ignore_ascii_case(line.value)).then_some(Change { line, from, fixed: None })
         })
@@ -931,12 +975,114 @@ mod tests {
         assert_eq!(value(&p, "resolution"), Some("2560x1440"));
         assert_eq!(value(&p, "frame_generation"), Some("2x"));
         assert_eq!(value(&p, "texture_detail"), None);
-        // A 1080p display, an ultrawide one and one not known: the size is left alone.
-        for display in [Some(Display { width: 1920, height: 1080, refresh_hz: 60, hdr: false }), Some(Display { width: 3440, height: 1440, refresh_hz: 165, hdr: false }), None] {
+        // An ultrawide display and one not known: the size is left alone.
+        for display in [
+            Some(Display {
+                width: 3440,
+                height: 1440,
+                refresh_hz: 165,
+                hdr: false,
+            }),
+            None,
+        ] {
             let mut hw = pc("NVIDIA GeForce RTX 4070", Vendor::Nvidia, 12282);
             hw.display = display;
             assert_eq!(value(&propose(&hw, None), "resolution"), None, "{display:?}");
         }
+    }
+
+    /// A display smaller than the output gets its own size, on every card
+    /// above 8 GB: the pixels the window does not show are rendered for
+    /// nothing. Only an output larger than the display is changed.
+    #[test]
+    fn a_display_smaller_than_the_output_gets_its_size() {
+        let at = |width, height| Display {
+            width,
+            height,
+            refresh_hz: 164,
+            hdr: false,
+        };
+        for (name, vram) in [
+            ("NVIDIA GeForce RTX 4070", 12282),
+            ("NVIDIA GeForce RTX 5070 Ti", 16303),
+            ("NVIDIA GeForce RTX 5090", 32607),
+        ] {
+            let mut hw = pc(name, Vendor::Nvidia, vram);
+            hw.display = Some(at(1920, 1080));
+            let p = propose(&hw, None);
+            assert_eq!(value(&p, "resolution"), Some("1920x1080"), "{name}");
+            let set = |v: &'static str| {
+                move |_: Place, key: &str| {
+                    if key == "resolution" {
+                        v.to_owned()
+                    } else {
+                        String::new()
+                    }
+                }
+            };
+            let resolution = |list: Vec<Change>| {
+                list.into_iter()
+                    .find(|c| c.line.key == "resolution")
+                    .map(|c| c.from)
+            };
+            // The Series X's own 4K, and 1440p, are larger: changed.
+            assert_eq!(
+                resolution(changes(&p, &nothing_set)).as_deref(),
+                Some("default"),
+                "{name}"
+            );
+            assert_eq!(
+                resolution(changes(&p, &set("2560x1440"))).as_deref(),
+                Some("2560x1440"),
+                "{name}"
+            );
+            // What fits the display is the player's: kept.
+            for kept in ["1920x1080", "1664x936", "1280x720"] {
+                assert_eq!(resolution(changes(&p, &set(kept))), None, "{name} {kept}");
+            }
+        }
+        // A 16:10 display gets the largest 16:9 size inside it; a 1600x900
+        // one the largest listed below it.
+        let mut hw = pc("NVIDIA GeForce RTX 5070 Ti", Vendor::Nvidia, 16303);
+        hw.display = Some(at(1920, 1200));
+        assert_eq!(value(&propose(&hw, None), "resolution"), Some("1920x1080"));
+        hw.display = Some(at(1600, 900));
+        assert_eq!(value(&propose(&hw, None), "resolution"), Some("1280x720"));
+        // A shorthand larger than the display is changed too.
+        hw.display = Some(at(1920, 1080));
+        let p1080 = propose(&hw, None);
+        let shorthand = |_: Place, key: &str| {
+            if key == "resolution" {
+                "1440p".to_owned()
+            } else {
+                String::new()
+            }
+        };
+        assert!(
+            changes(&p1080, &shorthand)
+                .iter()
+                .any(|c| c.line.key == "resolution")
+        );
+        // A 12 GB card is proposed the Series S, whose own output is 1080p:
+        // a 1920x1200 display keeps it, a 2560x1600 one is not raised to 1440p.
+        let mut hw = pc("NVIDIA GeForce RTX 4070", Vendor::Nvidia, 12282);
+        hw.display = Some(at(1920, 1200));
+        assert_eq!(value(&propose(&hw, None), "resolution"), Some("1920x1080"));
+        hw.display = Some(at(2560, 1600));
+        assert_eq!(value(&propose(&hw, None), "resolution"), None);
+    }
+
+    #[test]
+    fn output_sizes_read_as_the_row_writes_them() {
+        assert_eq!(output_size("default"), Some((3840, 2160)));
+        assert_eq!(output_size("2560x1440"), Some((2560, 1440)));
+        assert_eq!(output_size(" 1920X1080 "), Some((1920, 1080)));
+        // The settings file's shorthands, as it reads them.
+        assert_eq!(output_size("1440p"), Some((2560, 1440)));
+        assert_eq!(output_size("4K"), Some((3840, 2160)));
+        assert_eq!(output_size("720p"), Some((1280, 720)));
+        assert_eq!(output_size("big"), None);
+        assert_eq!(output_size(""), None);
     }
 
     /// RTX 20 and 30 have no DLSS frame generation of their own: none is

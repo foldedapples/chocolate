@@ -75,8 +75,16 @@ pub const FIXED: u32 = 64;
 /// half has a lane where every lane is in EXEC (`lower.rs`,
 /// `v_readfirstlane_b32`).
 pub const FIRST: u32 = 32;
-/// Native bitfield, bit count and lane-read idioms, and float joins.
-pub const IDIOMS: u32 = 1024;
+/// [`IDIOMS`]' bit count and lane-read idioms.
+pub const LANES: u32 = 1024;
+/// [`IDIOMS`]' native bitfield extracts (`Ibfe`, `Ubfe`).
+pub const BITFIELD: u32 = 2048;
+/// [`IDIOMS`]' float joins: phis and selects that carry a float's bits
+/// carry the float.
+pub const FLOAT_JOINS: u32 = 4096;
+/// Native bitfield, bit count and lane-read idioms, and float joins: each
+/// its own bit, so `LARP_SHADER_OPT` can leave one out to measure it.
+pub const IDIOMS: u32 = LANES | BITFIELD | FLOAT_JOINS;
 /// The passes over the module.
 pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED | IDIOMS;
 /// Every pass.
@@ -531,7 +539,7 @@ impl Module {
                 }
             }
         }
-        if passes & IDIOMS != 0 && self.retype_float_joins() {
+        if passes & FLOAT_JOINS != 0 && self.retype_float_joins() {
             dead_clean = false;
         }
         if passes & DEAD != 0 {
@@ -1248,16 +1256,22 @@ impl Module {
         }
     }
 
-    /// [`IDIOMS`]: the value instruction `i` has without it, if any; or it
-    /// becomes the one operation of an idiom (`changed` says so).
-    fn fold_idiom(&mut self, i: u32, uniform: &[bool], changed: &mut bool) -> Option<V> {
-        if let Some((opcode, width, offset, value)) = self.bitfield_extract(i) {
+    /// [`IDIOMS`] of `passes` ([`BITFIELD`], [`LANES`]): the value
+    /// instruction `i` has without it, if any; or it becomes the one
+    /// operation of an idiom (`changed` says so).
+    fn fold_idiom(&mut self, i: u32, passes: u32, uniform: &[bool], changed: &mut bool) -> Option<V> {
+        if passes & BITFIELD != 0
+            && let Some((opcode, width, offset, value)) = self.bitfield_extract(i)
+        {
             let i32t = self.int(32);
             let f = self.dx_op_fn("dx.op.tertiary.i32", i32t, vec![i32t; 4]);
             let code = self.i32(opcode);
             let width = self.i32(width);
             self.insts[i as usize].op = Op::Call(f, vec![code, width, offset, value]);
             *changed = true;
+            return None;
+        }
+        if passes & LANES == 0 {
             return None;
         }
         if let Op::Bin(Bin::Add, a, b) = self.insts[i as usize].op
@@ -2186,7 +2200,7 @@ impl Module {
         let tree = self.dominator_tree();
         // Whether every buffer read is of memory the program cannot change
         // (it stores to none), and the intrinsics that tell.
-        let fixed_funcs = (passes & (FIXED | IDIOMS) != 0)
+        let fixed_funcs = (passes & (FIXED | LANES | BITFIELD) != 0)
             .then(|| (!self.stores_to_buffers(), self.fixed_funcs()));
         let fixed = if passes & FIXED != 0 {
             fixed_funcs.as_ref()
@@ -2194,7 +2208,7 @@ impl Module {
             None
         };
         // [`IDIOMS`]: per instruction walked, whether every lane has the same value.
-        let mut uniform = (passes & IDIOMS != 0).then(|| vec![false; self.insts.len()]);
+        let mut uniform = (passes & (LANES | BITFIELD) != 0).then(|| vec![false; self.insts.len()]);
         let raw_buf_load_fn: Vec<bool> = self
             .funcs
             .iter()
@@ -2397,7 +2411,7 @@ impl Module {
                     continue;
                 }
                 if let Some(uniform) = &mut uniform {
-                    if let Some(v) = self.fold_idiom(i, uniform, &mut changed) {
+                    if let Some(v) = self.fold_idiom(i, passes, uniform, &mut changed) {
                         repl[i as usize] = Some(v);
                         changed = true;
                         continue;
@@ -7518,5 +7532,38 @@ mod tests {
             assert_eq!(inputs.map(|x| eval_integer(&m, v, x)), expected);
         }
         assert!(matches!(instruction(&m, rejected), Op::Bin(Bin::And, ..)));
+    }
+
+    /// Each of the idioms' bits runs its own rewrite and no other's, so
+    /// `LARP_SHADER_OPT` can leave one out to measure what it costs: a
+    /// bitfield extract is made only with [`BITFIELD`].
+    #[test]
+    fn each_idiom_bit_runs_only_its_own_rewrite() {
+        let build = || {
+            let mut m = Module::default();
+            let b = m.new_block();
+            let i32t = m.int(32);
+            let ptr = m.global("input", i32t, 3);
+            let v = m.load(b, ptr);
+            let three = m.i32(3);
+            let shifted = m.bin(b, Bin::LShr, v, three);
+            let mask = m.i32(3);
+            let field = m.bin(b, Bin::And, shifted, mask);
+            m.terminate(b, Term::Ret);
+            (m, field)
+        };
+        for (passes, folded) in [
+            (IDIOMS, true),
+            (BITFIELD, true),
+            (LANES | FLOAT_JOINS, false),
+            (LANES, false),
+            (FLOAT_JOINS, false),
+        ] {
+            let (mut m, field) = build();
+            m.optimise(passes);
+            assert_eq!(m.call_args(field, "dx.op.tertiary.i32").is_some(), folded, "{passes:#x}");
+        }
+        assert_eq!(IDIOMS, LANES | BITFIELD | FLOAT_JOINS);
+        assert_eq!(MODULE & IDIOMS, IDIOMS);
     }
 }

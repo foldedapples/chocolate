@@ -1,9 +1,91 @@
 # Changelog
 
-What changed for players, newest first. Each published release is a tag `v0.1.0-alpha.N` with a
-Windows FULL zip on the [Releases page](https://github.com/foldedapples/chocolate/releases). The
+What changed for players, newest first. Each published version is a tag with a Windows FULL zip
+on the [Releases page](https://github.com/foldedapples/chocolate/releases): `vX.Y.Z` is a release
+that has been played (GitHub's "Latest"), `vX.Y.Z-alpha.N` a prerelease that has not yet. The
 section for a version is that release's notes; `docs/agents/releasing.md` says how one is made.
 Chocolate Menu's own number (0.6) is the menu's revision, not the release's.
+
+## v0.1.0-alpha.13
+
+**Experimental (prerelease).** Chocolate Menu gets three new pages (Customize for vehicle parts, Health & Consumables, Body & Physique) and a new look. Its pad shortcut is now Menu + Y, the engine reads the pad while the menu is closed, and spawned vehicles no longer bounce. `runtimes.cmd` works again on a stock Windows 11, the warm pipeline list is now tied to the graphics code instead of the exact `chocolate.exe`, and `chocolate.exe cache` checks and clears the caches. The translated-shader cache is kept. Everything here passed unit tests only; nothing was played, and no FPS, RAM or VRAM change was measured. See *Not verified yet*.
+
+### Installing and updating
+
+- **Extract the zip to a new folder or over the old one.** Extracting over the old folder never overwrites `options.ini`, `data\`, `mods\` or `cache\`. If you extract to a new folder beside the old one (what Windows' "Extract All" does), run the new folder's `configure.cmd`. It finds the earlier Chocolate beside it and offers to copy `options.ini`, `data\` and `mods\` (the old version keeps working) and to move `cache\`, so the first start does not build every pipeline again. Delete the old folder when you no longer need it. See SETUP.txt, *Updating*.
+
+### Chocolate Menu
+
+- **Vehicles > Customize** lists the parts of the vehicle you are in, one row per category the game offers (hood, bumpers, spoiler, skirts, rims, tyres, engine, brakes, suspension and the rest), with the fitted part on the right. Left and Right fit the part before or after it, and None removes an optional part. A part says `APPLIED` only when the game's own list of fitted parts shows it.
+- **Health & Consumables**, a page after Player & Movement. It shows your health and its maximum as the game reports them, and has Heal, Refill Stamina & Cores, and rows for the game's medical items and food, given in amounts of 1, 5, 10 or 25 through the game's own inventory. A gift says `APPLIED` when the game's inventory takes it. How many you then hold is not read, so there is no "unlimited" or "maximum" for items. Items cannot be given while you play as an animal; Heal and Refill still work.
+- **Wardrobe > Body & Physique** changes the body through the game's own body system, kept separately for each of the two leads: body fat, muscle and the game's 27 body morphs, each within the game's own range. It also has presets (Slim, Fit, Athletic, Curvy, Muscular, Max Lower Body and others), Copy From the other lead, Save and Load Physique (kept in `chocolate-menu.toml`) and Restore Default. When the game switches leads, that lead's own shape is applied. Changes say `SENT` because the game gives no way to read a shape back. The save's stats and the profile's Muscle and Body Fat figures are not written.
+- **A new look:** a darker panel with rounded corners, a header, the path to the current page (`MAIN MENU > WARDROBE`), section icons on the main menu, an amber band on the selected row, on/off switches and the pad's buttons shown as key caps. Every row, page and action works as before. The panel is still drawn only when something changes and costs nothing while the menu is closed. One redraw now takes 1.2 ms at 1080p and 3.6 ms at 4K, up from 0.66 and 2.26 ms (the CPU time of one paint, release build, timed outside the game on a Ryzen 9 9950X3D), and it runs only in the frame after a change. A header picture of your own (`chocolate-menu-banner.png`) is now stretched to 440 x 74.
+- **The pad shortcut is Menu + Y** (Options + Triangle on a DualSense) instead of View + RS, which players did not find. A settings file that already names two buttons keeps them. `chocolate-menu.toml` also accepts Cross, Circle, Square and Triangle as button names.
+- **Pad-driven effects work on a controller.** The menu's engine was never given the pad, so Car Jump (RB), Horn Boost (L3), Fast Run (stick forward + A) and an animal's sprint, jump and steering did nothing on a pad; the keyboard worked. Now the engine reads the pad while the menu is closed. While the menu is open it sees a pad at rest, so paging with RB does not make the car jump.
+- **`SENT` instead of `APPLIED`** for actions whose effect the menu cannot read back from the game: the 26 effect switches, All Toggles Off, Reset All Effects, Game Speed and pack abilities. `APPLIED` now means the game's own state confirmed the change. An action the game does not answer within 60 seconds (for example while paused or loading) ends as `FAILED: timed out`, so the row can be pressed again. One the game never answers before the session ends is dropped as `UNAVAILABLE`. Each outcome is written once to `play.log`.
+- **Spawned vehicles no longer bounce.** They were placed about 0.8 m in the air (or into the road on higher ground) and fell. Now the menu finds the ground under the vehicle's front, middle and rear and places the vehicle on the highest point, at rest, at its own model's height, so bikes, cars and trucks each sit right and slopes and curbs are followed. This applies to Spawn, Spawn & Enter, Duplicate & Enter and Saved Builds.
+
+### Runtimes (DLSS, FSR, Streamline)
+
+- **`runtimes.cmd` and the menu's Settings > Runtimes work under Windows PowerShell 5.1**, the one Windows 11 comes with. Before, the script stopped before it ran ("Cannot bind argument to parameter 'Path' because it is an empty string"), so neither installed DLSS, FSR, Streamline or the Agility SDK.
+- **The log's hint when no `dlss\` or `fsr\` folder is found** no longer says the FULL zip carries them; it does not. The FULL zip has the D3D12 runtime only. The hint now names `runtimes.cmd -Action All` and the menu's Runtimes page.
+
+### Shader cache
+
+- **Translated shaders are kept.** Nothing in the translator or the shaders changed (one line of text in `shaders\replace\README.md`, which is not part of the cache key). Pipeline blobs are kept too: no driver compiling is needed.
+- **The warm pipeline list (`warm-manifest-v1.bin`) is rebuilt once.** It was tied to the exact `chocolate.exe`, so every release threw it away, even one that changed only the menu or audio. It is now tied to the code that describes pipelines (the graphics crates and the crates under them, `Cargo.lock`, the toolchain and the build settings). This release changes that code, so the list is rebuilt once. The first start takes longer than usual to prepare pipelines: Chocolate goes through every pipeline again, reads its cached translation and finds its blob on disk. The driver does not compile them again, so this is not a full rebuild. Later starts are as before. Chocolate's own version number is left out of it, so from this release on a release that changes nothing in the graphics code keeps the list. A change to Chocolate Menu's look counts as graphics code, since the panel is drawn there. The time this costs at the first start has not been measured.
+- **`chocolate.exe cache`** shows each cache (shaders, pipelines per graphics card and driver, the warm list, images, DirectStorage) with its file count and size. `cache validate` reads every translated shader and pipeline blob and lists damaged ones and leftovers of interrupted writes. `cache clear <part>|all` moves a part aside (the next start rebuilds it) and deletes nothing, and `cache purge` deletes only what a clear moved aside. Saves, settings and mods cannot be named. Use this instead of deleting the cache folder by hand.
+
+### Chocolate's name
+
+- `zip-logs` writes `chocolate-logs-<time>.zip`, and F10's settings export writes `chocolate-settings-export.ini` (exports from LarpCity still import). The unsupported-graphics-card message points to Chocolate's troubleshooting page, and console text, `play.log` warnings and the bug report form name `chocolate.exe`. The sample launchers in `docs\launchers\` start `bin\chocolate.exe`: they ran `bin\larp.exe`, which a Chocolate package does not have, so they could not start the game.
+
+### Logs
+
+- **The game's large memory requests are logged** (from LarpCity, its author credited). Every request of 256 MiB or more is named in `play.log`, and a running total of memory requested is kept. Nothing is refused or changed.
+
+### Linux
+
+- On AMD with FSR frame generation, `run.sh` looked for a Windows 11 setting under the old exe name, never found it, and wrote it again (an extra `umu-run`) at every start. It now finds it.
+
+### For contributors
+
+- Contribution standards, a PR template, and a CI job that blocks clippy and rustfmt findings on changed lines only. `main` requires a pull request and the five CI checks.
+- `tools\dev\dev.ps1` and `devreport.py` for local profiling and before/after comparisons (`docs/perf/local-profiling.md`). `tools/pace-bench` measures how late frames are released by the frame limiter under load: idle results are recorded, and the load results are incomplete.
+- A Chocolate Menu feature audit (`docs/CHOCOLATE-MENU-AUDIT.md`) and a per-page runtime checklist in `docs/CHOCOLATE-MENU.md`.
+- With `LARP_CARD_TIMES=1`, the GPU-time report splits the time a queue waits for the copy queue by the kind of copy still unfinished (from LarpCity, its author credited).
+- No build warnings with Rust 1.100 stable (an unused workspace dependency removed; the atomics' deprecated `fetch_update` replaced by a shared helper). Broken doc links and old command names fixed. Security reports go through GitHub's private vulnerability reporting.
+
+### Known issues
+
+- Chocolate Menu's newer pages (Customize, Health & Consumables, Body & Physique) and its new look have unit tests only and have not been played. The same applies to the pad changes, `SENT` and the timeout, and vehicle placement.
+- Customize, Health & Consumables and Body & Physique depend on the game's own part, inventory and body systems as the engine reads them. A part, item or shape may not show up in the game even when the menu sends it, so check what the game shows.
+- Vehicle placement reads each vehicle model's size from an offset not yet checked for vehicles. If that reading is wrong, the menu falls back to 0.85 m above the ground found, which is still lower than before.
+- Body & Physique: when the leads switch, the other lead may briefly show the first one's shape before its own is applied. Whether the game later restores its own fat and muscle after Restore Default has not been checked.
+- With the pad shortcut, Menu (Pause) or Y (Enter or Exit Vehicle) pressed on its own reaches the game 0.06 s late.
+- Engine effects bound to pad buttons now fire along with the game's own action for that button. For example, Car Jump on RB also triggers the game's RB action, just as Space does on the keyboard.
+- A model swap or spawn that takes more than 60 s with the game frozen now ends as `FAILED: timed out`, even if the game completes it afterwards.
+- Windows AMD and Linux/Proton were not run for this build.
+
+### Not verified yet
+
+- **Customize:** in a car, a bike, a boat and a plane, fit hood, tyres, rims, front bumper and spoiler with Left and Right, and remove a part with None. Each part should appear on the vehicle and say `APPLIED` in the log.
+- **Health & Consumables:** Heal after taking damage. Give 5 of a medical item and a food item, then open the game's inventory and check that the count went up by 5. Items should be refused while playing as an animal.
+- **Body & Physique:** Max Lower Body on one lead, then single morphs stepping to the end of their range, body fat and muscle, separation across a story lead switch, Save, Restore Default and Load, and how the shape holds with outfits, in cutscenes and after a save and load.
+- **The new look over a real frame:** text, icons and switches at 1080p, 1440p, 4K and ultrawide, in HDR, and with a custom header.
+- **Pads** (Xbox and DualSense, USB and Bluetooth): Menu + Y opens the menu on foot and while driving, with no pause and no vehicle entry. Car Jump on RB, Horn Boost on L3, Fast Run with the stick and A, and an animal's sprint, jump and steering all work on the pad. Paging with RB while the menu is open does not make the car jump.
+- **`SENT`, the timeout and the log:** the footer words for switches and confirmed actions, and a deposit or spawn just before a loading screen.
+- **Spawned vehicles:** a car, a truck and a motorbike on flat ground, on a slope and next to a curb, with no bounce.
+- **`runtimes.cmd` and Settings > Runtimes** installing DLSS, FSR and Streamline on a stock Windows 11 (tested only up to the status check, without downloading).
+- **The warm list:** first-start time after this update.
+- **`chocolate.exe cache`** against a cache from a real game (tested on temporary caches only).
+- **The memory log lines** in a real session.
+- **The fix in `run.sh`** on Linux with an AMD card (tested with fixture files under Git Bash only).
+- Everything still listed under v0.1.0-alpha.12.
+
+### Download
+
+`chocolate-v0.1.0-alpha.13-windows-x64-FULL.zip`; its SHA-256 is in the `.sha256` file beside it and at the end of the release's notes.
 
 ## v0.1.0-alpha.12
 

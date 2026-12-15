@@ -42,6 +42,7 @@ blake3.workspace = true
 larp-shader = { workspace = true, features = ["host"] }
 # Turns `test-shim` on for this crate's tests and for nothing else.
 larp-gpu = { path = ".", features = ["test-shim"] }
+loom = "0.7"
 
 [features]
 # Debugging switches (frame capture, the host debug layer, per-draw data).

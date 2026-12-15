@@ -972,7 +972,15 @@ mod tests {
         assert_eq!(value(&p, "frame_generation"), Some("2x"));
         assert_eq!(value(&p, "texture_detail"), None);
         // An ultrawide display and one not known: the size is left alone.
-        for display in [Some(Display { width: 3440, height: 1440, refresh_hz: 165, hdr: false }), None] {
+        for display in [
+            Some(Display {
+                width: 3440,
+                height: 1440,
+                refresh_hz: 165,
+                hdr: false,
+            }),
+            None,
+        ] {
             let mut hw = pc("NVIDIA GeForce RTX 4070", Vendor::Nvidia, 12282);
             hw.display = display;
             assert_eq!(value(&propose(&hw, None), "resolution"), None, "{display:?}");
@@ -984,17 +992,46 @@ mod tests {
     /// nothing. Only an output larger than the display is changed.
     #[test]
     fn a_display_smaller_than_the_output_gets_its_size() {
-        let at = |width, height| Display { width, height, refresh_hz: 164, hdr: false };
-        for (name, vram) in [("NVIDIA GeForce RTX 4070", 12282), ("NVIDIA GeForce RTX 5070 Ti", 16303), ("NVIDIA GeForce RTX 5090", 32607)] {
+        let at = |width, height| Display {
+            width,
+            height,
+            refresh_hz: 164,
+            hdr: false,
+        };
+        for (name, vram) in [
+            ("NVIDIA GeForce RTX 4070", 12282),
+            ("NVIDIA GeForce RTX 5070 Ti", 16303),
+            ("NVIDIA GeForce RTX 5090", 32607),
+        ] {
             let mut hw = pc(name, Vendor::Nvidia, vram);
             hw.display = Some(at(1920, 1080));
             let p = propose(&hw, None);
             assert_eq!(value(&p, "resolution"), Some("1920x1080"), "{name}");
-            let set = |v: &'static str| move |_: Place, key: &str| if key == "resolution" { v.to_owned() } else { String::new() };
-            let resolution = |list: Vec<Change>| list.into_iter().find(|c| c.line.key == "resolution").map(|c| c.from);
+            let set = |v: &'static str| {
+                move |_: Place, key: &str| {
+                    if key == "resolution" {
+                        v.to_owned()
+                    } else {
+                        String::new()
+                    }
+                }
+            };
+            let resolution = |list: Vec<Change>| {
+                list.into_iter()
+                    .find(|c| c.line.key == "resolution")
+                    .map(|c| c.from)
+            };
             // The Series X's own 4K, and 1440p, are larger: changed.
-            assert_eq!(resolution(changes(&p, &nothing_set)).as_deref(), Some("default"), "{name}");
-            assert_eq!(resolution(changes(&p, &set("2560x1440"))).as_deref(), Some("2560x1440"), "{name}");
+            assert_eq!(
+                resolution(changes(&p, &nothing_set)).as_deref(),
+                Some("default"),
+                "{name}"
+            );
+            assert_eq!(
+                resolution(changes(&p, &set("2560x1440"))).as_deref(),
+                Some("2560x1440"),
+                "{name}"
+            );
             // What fits the display is the player's: kept.
             for kept in ["1920x1080", "1664x936", "1280x720"] {
                 assert_eq!(resolution(changes(&p, &set(kept))), None, "{name} {kept}");

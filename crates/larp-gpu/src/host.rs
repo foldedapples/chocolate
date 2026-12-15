@@ -1029,7 +1029,9 @@ fn copy_runs_core(n: usize, get: impl Fn(usize) -> (usize, u64, u64)) -> Vec<Vec
 
 #[cfg(test)]
 mod oversized_generation_tests {
-    use super::{downscaled, oversized_generation_warning, oversized_output_warning, warn_once_if_downscaled};
+    use super::{
+        downscaled, oversized_generation_warning, oversized_output_warning, warn_once_if_downscaled,
+    };
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9

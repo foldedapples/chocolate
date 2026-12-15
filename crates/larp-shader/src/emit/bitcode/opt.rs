@@ -1259,7 +1259,13 @@ impl Module {
     /// [`IDIOMS`] of `passes` ([`BITFIELD`], [`LANES`]): the value
     /// instruction `i` has without it, if any; or it becomes the one
     /// operation of an idiom (`changed` says so).
-    fn fold_idiom(&mut self, i: u32, passes: u32, uniform: &[bool], changed: &mut bool) -> Option<V> {
+    fn fold_idiom(
+        &mut self,
+        i: u32,
+        passes: u32,
+        uniform: &[bool],
+        changed: &mut bool,
+    ) -> Option<V> {
         if passes & BITFIELD != 0
             && let Some((opcode, width, offset, value)) = self.bitfield_extract(i)
         {
@@ -7561,7 +7567,11 @@ mod tests {
         ] {
             let (mut m, field) = build();
             m.optimise(passes);
-            assert_eq!(m.call_args(field, "dx.op.tertiary.i32").is_some(), folded, "{passes:#x}");
+            assert_eq!(
+                m.call_args(field, "dx.op.tertiary.i32").is_some(),
+                folded,
+                "{passes:#x}"
+            );
         }
         assert_eq!(IDIOMS, LANES | BITFIELD | FLOAT_JOINS);
         assert_eq!(MODULE & IDIOMS, IDIOMS);

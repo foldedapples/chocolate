@@ -314,10 +314,24 @@ pub fn run(
          LDS accesses: {} meetings made, {} left out where no LDS write lies since they met (listed with --list)",
         t.lds_split, t.lds_meetings[0], t.lds_meetings[1]
     );
-    let size = |s: [u64; 3]| format!("{} instructions, {} memory reads, {} blocks", s[0], s[1], s[2]);
-    let all = t.emitted_size.iter().fold([0; 3], |a, s| [a[0] + s[0], a[1] + s[1], a[2] + s[2]]);
-    println!("emitted      {} (after the clean-up, before replacements)", size(all));
-    for (name, s) in ["vertex", "pixel", "compute", "other"].iter().zip(t.emitted_size) {
+    let size = |s: [u64; 3]| {
+        format!(
+            "{} instructions, {} memory reads, {} blocks",
+            s[0], s[1], s[2]
+        )
+    };
+    let all = t
+        .emitted_size
+        .iter()
+        .fold([0; 3], |a, s| [a[0] + s[0], a[1] + s[1], a[2] + s[2]]);
+    println!(
+        "emitted      {} (after the clean-up, before replacements)",
+        size(all)
+    );
+    for (name, s) in ["vertex", "pixel", "compute", "other"]
+        .iter()
+        .zip(t.emitted_size)
+    {
         println!("  {name:<10} {}", size(s));
     }
     let [_, refused, untranslated] = shader_replace::counts();

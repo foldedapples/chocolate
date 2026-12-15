@@ -137,15 +137,15 @@ pub enum Guard {
     LargerOutput(&'static str),
 }
 
-/// The output size `value` of the Resolution row names: `WxH`, or the
-/// Series X's own 3840x2160 for `default` (a Series S makes 1080p of it,
-/// which a line guarded by [`Guard::LargerOutput`] then names again:
-/// nothing changes).
+/// The output size `value` of the Resolution row names, read as the
+/// settings file reads it (`2560x1440`, or `1440p`, `4k`): the Series X's
+/// own 3840x2160 for `default`. A proposal that picks the Series S, whose
+/// own is 1080p, caps its line at that ([`propose`]).
 fn output_size(value: &str) -> Option<(u32, u32)> {
-    if value.eq_ignore_ascii_case("default") {
+    if value.trim().eq_ignore_ascii_case("default") {
         return Some((3840, 2160));
     }
-    let (w, h) = value.trim().split_once(['x', 'X'])?;
+    let (w, h) = super::output_size_alias(value).split_once(['x', 'X'])?;
     Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
 }
 
@@ -291,7 +291,11 @@ pub fn propose(hw: &Hardware, heap: Option<Option<u32>>) -> Proposal {
             lines.push(line(Settings, "resolution", "1920x1080", Is("3840x2160"), "recommend.why.resolution_1080", "settings-by-spec: Series X at 4K on 8-12 GB cards gives 2 to 12 fps (4 reports)"));
         } else if wide {
             lines.push(line(Settings, "resolution", "2560x1440", Always, "recommend.why.resolution_1440", "settings-by-spec: 7 reports (RTX 3080, 4070, 4070 Super, 4070 Ti, 4070 Ti Super, RX 6700, RX 9060 XT 16 GB)"));
-        } else if let Some(fit) = hw.display.as_ref().and_then(display_output) {
+        } else if let Some(fit) = hw.display.as_ref().and_then(display_output)
+            // With the Series S proposed above, its own output is 1080p:
+            // this line only ever lowers the output, never raises it.
+            && (tier > Tier::Gb12 || output_size(fit).is_some_and(|(w, h)| w <= 1920 && h <= 1080))
+        {
             // A display smaller than the output: the swap chain scales the
             // picture down into it, and every pixel past the display's is
             // rendered and never shown (larp_gpu::host::downscaled).
@@ -1044,6 +1048,28 @@ mod tests {
         assert_eq!(value(&propose(&hw, None), "resolution"), Some("1920x1080"));
         hw.display = Some(at(1600, 900));
         assert_eq!(value(&propose(&hw, None), "resolution"), Some("1280x720"));
+        // A shorthand larger than the display is changed too.
+        hw.display = Some(at(1920, 1080));
+        let p1080 = propose(&hw, None);
+        let shorthand = |_: Place, key: &str| {
+            if key == "resolution" {
+                "1440p".to_owned()
+            } else {
+                String::new()
+            }
+        };
+        assert!(
+            changes(&p1080, &shorthand)
+                .iter()
+                .any(|c| c.line.key == "resolution")
+        );
+        // A 12 GB card is proposed the Series S, whose own output is 1080p:
+        // a 1920x1200 display keeps it, a 2560x1600 one is not raised to 1440p.
+        let mut hw = pc("NVIDIA GeForce RTX 4070", Vendor::Nvidia, 12282);
+        hw.display = Some(at(1920, 1200));
+        assert_eq!(value(&propose(&hw, None), "resolution"), Some("1920x1080"));
+        hw.display = Some(at(2560, 1600));
+        assert_eq!(value(&propose(&hw, None), "resolution"), None);
     }
 
     #[test]
@@ -1051,7 +1077,11 @@ mod tests {
         assert_eq!(output_size("default"), Some((3840, 2160)));
         assert_eq!(output_size("2560x1440"), Some((2560, 1440)));
         assert_eq!(output_size(" 1920X1080 "), Some((1920, 1080)));
-        assert_eq!(output_size("1440p"), None);
+        // The settings file's shorthands, as it reads them.
+        assert_eq!(output_size("1440p"), Some((2560, 1440)));
+        assert_eq!(output_size("4K"), Some((3840, 2160)));
+        assert_eq!(output_size("720p"), Some((1280, 720)));
+        assert_eq!(output_size("big"), None);
         assert_eq!(output_size(""), None);
     }
 

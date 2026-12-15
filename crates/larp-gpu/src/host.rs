@@ -1101,7 +1101,14 @@ mod oversized_generation_tests {
             ),
             "{said}"
         );
-        assert!(said.contains("LARP_RESOLUTION=1920x1080"), "{said}");
+        // The window's size is named as a limit, never as a value the
+        // Resolution row may not have (a 1600x900 window).
+        assert!(
+            said.contains("no larger than 1920x1080 in the F10 Resolution row"),
+            "{said}"
+        );
+        let said = oversized_output_warning((1920, 1080), (1600, 900)).unwrap();
+        assert!(!said.contains("LARP_RESOLUTION=1600x900"), "{said}");
         // The Series X's own 4K output in that window: three quarters.
         let said = oversized_output_warning((3840, 2160), (1920, 1080)).unwrap();
         assert!(said.contains(": 75% of each frame's pixels"), "{said}");
@@ -1112,16 +1119,21 @@ mod oversized_generation_tests {
     #[test]
     fn the_window_check_waits_and_says_once() {
         use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-        let (said, calls) = (AtomicBool::new(false), AtomicU64::new(0));
+        let (said, seen, calls) = (
+            AtomicBool::new(false),
+            AtomicBool::new(false),
+            AtomicU64::new(0),
+        );
         // No window in a test: nothing is read, nothing said.
         for _ in 0..1024 {
-            warn_once_if_downscaled(&said, &calls, oversized_output_warning);
+            warn_once_if_downscaled(&said, &seen, &calls, oversized_output_warning);
         }
+        assert!(!seen.load(Ordering::Relaxed));
         assert!(!said.load(Ordering::Relaxed));
         assert_eq!(calls.load(Ordering::Relaxed), 1024);
         // Once said, a call is a load and nothing more.
         said.store(true, Ordering::Relaxed);
-        warn_once_if_downscaled(&said, &calls, oversized_output_warning);
+        warn_once_if_downscaled(&said, &seen, &calls, oversized_output_warning);
         assert_eq!(calls.load(Ordering::Relaxed), 1024);
     }
 }
@@ -15480,7 +15492,7 @@ fn client_size(hwnd: isize) -> Option<(u32, u32)> {
 fn oversized_output_warning(output: (u32, u32), client: (u32, u32)) -> Option<String> {
     let (kw, kh, surplus) = downscaled(output, client)?;
     Some(format!(
-        "the title renders {}x{} frames shown in a {}x{} window, which scales them down (to {:.0}% of their width and {:.0}% of their height): {:.0}% of each frame's pixels are rendered and never shown, and a card busy the whole frame spends that time on them. Set the output to the window's size: LARP_RESOLUTION={}x{} or the F10 Resolution row",
+        "the title renders {}x{} frames shown in a {}x{} window, which scales them down (to {:.0}% of their width and {:.0}% of their height): {:.0}% of each frame's pixels are rendered and never shown, and a card busy the whole frame spends that time on them. Pick an output no larger than {}x{} in the F10 Resolution row or LARP_RESOLUTION (1920x1080, 1664x936, 1280x720 and the other sizes it lists)",
         output.0,
         output.1,
         client.0,
@@ -15498,8 +15510,9 @@ fn oversized_output_warning(output: (u32, u32), client: (u32, u32)) -> Option<St
 /// ([`oversized_output_warning`]).
 fn presented_output_check() {
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    warn_once_if_downscaled(&SAID, &CALLS, oversized_output_warning);
+    warn_once_if_downscaled(&SAID, &SEEN, &CALLS, oversized_output_warning);
 }
 
 /// Called when frame generation made a frame: once a run, warns if the
@@ -15507,16 +15520,20 @@ fn presented_output_check() {
 /// ([`oversized_generation_warning`]).
 pub(crate) fn frames_generated() {
     static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    warn_once_if_downscaled(&SAID, &CALLS, oversized_generation_warning);
+    warn_once_if_downscaled(&SAID, &SEEN, &CALLS, oversized_generation_warning);
 }
 
 /// Every 256th call, the first after 256 (the window may still be taking
 /// its size at the first frames, and may be resized or made the whole
 /// screen later), reads the window and says `warning` for the swap chain's
-/// size in it, once a run (`said`). Past that, one load a call.
+/// size in it, once a run (`said`), when two readings in a row (`seen`:
+/// the last one) found it: a window caught in a resize says nothing. Past
+/// that, one load a call.
 fn warn_once_if_downscaled(
     said: &std::sync::atomic::AtomicBool,
+    seen: &std::sync::atomic::AtomicBool,
     calls: &std::sync::atomic::AtomicU64,
     warning: fn((u32, u32), (u32, u32)) -> Option<String>,
 ) {
@@ -15535,7 +15552,10 @@ fn warn_once_if_downscaled(
         return;
     }
     let output = ((size >> 32) as u32, size as u32);
-    if let Some(warning) = client_size(hwnd).and_then(|client| warning(output, client))
+    let found = client_size(hwnd).and_then(|client| warning(output, client));
+    let before = seen.swap(found.is_some(), Ordering::Relaxed);
+    if let Some(warning) = found
+        && before
         && !said.swap(true, Ordering::Relaxed)
     {
         tracing::warn!("{warning}");

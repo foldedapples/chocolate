@@ -25,6 +25,10 @@ struct Tally {
     programs: usize,
     translated: usize,
     instructions: usize,
+    /// The emitted programs' instructions, memory reads and blocks after
+    /// the clean-up ([`emit::emitted_counts`]), by stage: vertex, pixel,
+    /// compute, other.
+    emitted_size: [[u64; 3]; 4],
     structured: usize,
     vector: usize,
     guarded: usize,
@@ -109,6 +113,11 @@ impl Tally {
         self.programs += other.programs;
         self.translated += other.translated;
         self.instructions += other.instructions;
+        for (mine, theirs) in self.emitted_size.iter_mut().zip(other.emitted_size) {
+            for (a, b) in mine.iter_mut().zip(theirs) {
+                *a += b;
+            }
+        }
         self.structured += other.structured;
         self.vector += other.vector;
         self.guarded += other.guarded;
@@ -305,6 +314,26 @@ pub fn run(
          LDS accesses: {} meetings made, {} left out where no LDS write lies since they met (listed with --list)",
         t.lds_split, t.lds_meetings[0], t.lds_meetings[1]
     );
+    let size = |s: [u64; 3]| {
+        format!(
+            "{} instructions, {} memory reads, {} blocks",
+            s[0], s[1], s[2]
+        )
+    };
+    let all = t
+        .emitted_size
+        .iter()
+        .fold([0; 3], |a, s| [a[0] + s[0], a[1] + s[1], a[2] + s[2]]);
+    println!(
+        "emitted      {} (after the clean-up, before replacements)",
+        size(all)
+    );
+    for (name, s) in ["vertex", "pixel", "compute", "other"]
+        .iter()
+        .zip(t.emitted_size)
+    {
+        println!("  {name:<10} {}", size(s));
+    }
     let [_, refused, untranslated] = shader_replace::counts();
     println!(
         "replaced     {} programs by our own code; {refused} replacements refused, {untranslated} for programs that do not translate",
@@ -484,6 +513,15 @@ fn translate_program(
                     Ok(mut shader) => {
                         *counter(t, p.stage, 1) += 1;
                         emitted = true;
+                        let at = match p.stage {
+                            HwStage::Vs => 0,
+                            HwStage::Ps => 1,
+                            HwStage::Cs => 2,
+                            _ => 3,
+                        };
+                        for (a, b) in t.emitted_size[at].iter_mut().zip(emit::emitted_counts()) {
+                            *a += b;
+                        }
                         // Kills whose killed lanes go on with their quad.
                         let [by_quad, on] = emit::live_quads_lowered();
                         if by_quad + on > 0 {

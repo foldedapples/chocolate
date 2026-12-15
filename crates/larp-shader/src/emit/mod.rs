@@ -187,7 +187,8 @@ pub fn loop_report() -> bool {
 ///   32 a first-lane read of two host waves without the round that asks
 ///   which half has a lane (where every lane has one).
 ///   64 one read for one place of a buffer the program cannot change,
-///   over the blocks above it.
+///   over the blocks above it; 1024 native bitfield, bit count and
+///   lane-read idioms, and float joins.
 ///
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
@@ -453,6 +454,22 @@ thread_local! {
 /// with the error of the attempt that had them go on; taken once.
 pub fn live_quads_fell_back() -> Option<ShaderError> {
     FELL_BACK.take()
+}
+
+thread_local! {
+    static EMITTED: std::cell::Cell<[u64; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+fn count_emitted(counts: [u64; 3]) {
+    EMITTED.set(counts);
+}
+
+/// The size of the last emission on this thread after its clean-up
+/// ([`emit`]): its instructions, of them the calls that read memory
+/// (loads, samples, buffer reads), and its blocks. Zero when the clean-up
+/// is off. For `translate`'s tally: how much work the shaders ask of the card.
+pub fn emitted_counts() -> [u64; 3] {
+    EMITTED.take()
 }
 
 /// The kills of the last emission on this thread ([`emit`]) whose branch a lane takes by its
